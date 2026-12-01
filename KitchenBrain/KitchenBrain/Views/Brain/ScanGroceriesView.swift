@@ -107,6 +107,8 @@ struct ScanGroceriesView: View {
     @MainActor
     private func loadPhoto(_ item: PhotosPickerItem?) async {
         guard let item else { return }
+        // Clear the selection so picking the same photo again (e.g. after an error) triggers a new scan.
+        photoItem = nil
         do {
             guard let data = try await item.loadTransferable(type: Data.self),
                   let photo = UIImage(data: data) else {

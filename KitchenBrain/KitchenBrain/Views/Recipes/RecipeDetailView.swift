@@ -5,12 +5,17 @@ import SwiftData
 struct RecipeDetailView: View {
     @Environment(\.modelContext) private var context
     @Query private var groceries: [GroceryItem]
+    @Query private var savedRecipes: [Recipe]
 
     let draft: RecipeDraft
     let saved: Recipe?
 
-    @State private var justSaved = false
     @State private var toast: String?
+
+    /// True once a recipe with this title is in Recipes, so the same idea can't be saved twice.
+    private var alreadySaved: Bool {
+        savedRecipes.contains { $0.title == draft.title }
+    }
 
     var body: some View {
         List {
@@ -29,7 +34,7 @@ struct RecipeDetailView: View {
             }
 
             Section("Ingredients") {
-                ForEach(draft.ingredients) { ingredient in
+                ForEach(Array(draft.ingredients.enumerated()), id: \.offset) { _, ingredient in
                     HStack(spacing: 10) {
                         Image(systemName: ingredient.inPantry ? "checkmark.circle.fill" : "cart.circle")
                             .foregroundStyle(ingredient.inPantry ? Color.green : Color.orange)
@@ -76,12 +81,11 @@ struct RecipeDetailView: View {
                         Label("Favorite", systemImage: saved.isFavorite ? "heart.fill" : "heart")
                     }
                 } else {
-                    Button(justSaved ? "Saved" : "Save") {
+                    Button(alreadySaved ? "Saved" : "Save") {
                         context.insert(Recipe(draft: draft))
-                        justSaved = true
                         toast = "Saved to Recipes"
                     }
-                    .disabled(justSaved)
+                    .disabled(alreadySaved)
                 }
             }
         }

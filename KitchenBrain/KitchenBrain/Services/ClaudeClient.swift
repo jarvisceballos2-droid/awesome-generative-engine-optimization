@@ -173,7 +173,8 @@ struct ClaudeClient {
                     continue
                 }
                 return (data, status)
-            } catch let error as URLError where attempt < 2 && error.code != .cancelled {
+            } catch let error as URLError where attempt < 2 && error.code != .cancelled && error.code != .timedOut {
+                // A timeout already waited 5 minutes on a request that may have been billed, so don't resend it.
                 attempt += 1
                 try await Task.sleep(for: .seconds(pow(2, Double(attempt))))
             }

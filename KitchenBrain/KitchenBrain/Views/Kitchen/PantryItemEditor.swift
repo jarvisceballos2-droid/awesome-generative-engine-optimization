@@ -16,8 +16,8 @@ struct PantryItemEditor: View {
     @State private var hasExpiry = false
     @State private var expiresOn = Calendar.current.date(byAdding: .day, value: 7, to: .now) ?? .now
     @State private var notes = ""
-    /// The category last picked automatically from the name; once the user picks another, we stop guessing.
-    @State private var autoCategory: FoodCategory = .other
+    /// Fill in details from the name until the user sets category, storage or expiry themselves.
+    @State private var autoFill = true
     @State private var loaded = false
 
     private var trimmedName: String {
@@ -44,12 +44,12 @@ struct PantryItemEditor: View {
                 }
 
                 Section {
-                    Picker("Category", selection: $category) {
+                    Picker("Category", selection: userEdit($category)) {
                         ForEach(FoodCategory.allCases) { category in
                             Text("\(category.emoji) \(category.label)").tag(category)
                         }
                     }
-                    Picker("Stored in", selection: $location) {
+                    Picker("Stored in", selection: userEdit($location)) {
                         ForEach(StorageLocation.allCases) { location in
                             Label(location.label, systemImage: location.symbol).tag(location)
                         }
@@ -57,9 +57,9 @@ struct PantryItemEditor: View {
                 }
 
                 Section {
-                    Toggle("Expiration date", isOn: $hasExpiry.animation())
+                    Toggle("Expiration date", isOn: userEdit($hasExpiry).animation())
                     if hasExpiry {
-                        DatePicker("Good until", selection: $expiresOn, displayedComponents: .date)
+                        DatePicker("Good until", selection: userEdit($expiresOn), displayedComponents: .date)
                     }
                 }
 
@@ -107,11 +107,21 @@ struct PantryItemEditor: View {
         notes = item.notes
     }
 
+    /// Wraps a binding so a change made by the user turns off auto-fill.
+    private func userEdit<Value>(_ binding: Binding<Value>) -> Binding<Value> {
+        Binding(
+            get: { binding.wrappedValue },
+            set: { newValue in
+                binding.wrappedValue = newValue
+                autoFill = false
+            }
+        )
+    }
+
     /// While adding, fill in category, storage and a typical expiry from the name.
     private func guessDetails(from newName: String) {
-        guard item == nil, category == autoCategory else { return }
+        guard item == nil, autoFill else { return }
         let guess = CategoryGuesser.guess(newName)
-        autoCategory = guess
         category = guess
         location = guess.defaultLocation
         if let days = guess.typicalShelfLifeDays,
