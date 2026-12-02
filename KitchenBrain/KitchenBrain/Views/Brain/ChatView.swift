@@ -69,6 +69,7 @@ struct ChatView: View {
         }
         .navigationTitle("Ask the kitchen")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
         .sheet(item: $paywall) { reason in
             PlansView(reason: reason)
         }

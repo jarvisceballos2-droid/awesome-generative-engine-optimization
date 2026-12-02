@@ -65,6 +65,7 @@ struct SettingsView: View {
         }
         .paperBackground()
         .navigationTitle("Settings")
+        .toolbar(.visible, for: .navigationBar)
         .onAppear {
             keySource = APIKeyStore.source
         }
