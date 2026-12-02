@@ -2,12 +2,12 @@ import SwiftUI
 import SwiftData
 
 enum AppTab: String, Hashable {
-    case kitchen, groceries, brain, recipes, settings
+    case kitchen, groceries, cook, recipes, settings
 }
 
 struct ContentView: View {
     @Environment(\.modelContext) private var context
-    @State private var selection: AppTab = LaunchOptions.startTab ?? .brain
+    @State private var selection: AppTab = LaunchOptions.startTab ?? .cook
 
     var body: some View {
         TabView(selection: $selection) {
@@ -16,15 +16,15 @@ struct ContentView: View {
                 .tag(AppTab.kitchen)
 
             GroceryListView()
-                .tabItem { Label("Groceries", systemImage: "cart") }
+                .tabItem { Label("List", systemImage: "checklist") }
                 .tag(AppTab.groceries)
 
             BrainView()
-                .tabItem { Label("Brain", systemImage: "brain") }
-                .tag(AppTab.brain)
+                .tabItem { Label("Cook", systemImage: "fork.knife") }
+                .tag(AppTab.cook)
 
             RecipesView()
-                .tabItem { Label("Recipes", systemImage: "book") }
+                .tabItem { Label("Recipes", systemImage: "book.closed") }
                 .tag(AppTab.recipes)
 
             NavigationStack {
@@ -33,6 +33,7 @@ struct ContentView: View {
             .tabItem { Label("Settings", systemImage: "gearshape") }
             .tag(AppTab.settings)
         }
+        .tint(Theme.basil)
         .task {
             LaunchOptions.loadSampleKitchenIfRequested(into: context)
         }

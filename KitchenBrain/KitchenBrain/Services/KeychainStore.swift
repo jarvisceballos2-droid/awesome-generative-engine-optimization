@@ -38,13 +38,37 @@ enum KeychainStore {
     }
 }
 
-/// Where the user's Anthropic API key lives.
+/// Where the Anthropic API key comes from: a key pasted in Settings (stored in the Keychain)
+/// wins over a demo key bundled with the app.
 enum APIKeyStore {
+    enum Source {
+        case personal, demo, missing
+    }
+
     private static let account = "anthropic-api-key"
 
-    static var key: String? { KeychainStore.read(account) }
+    /// A key the user pasted in Settings.
+    static var personalKey: String? {
+        nonEmpty(KeychainStore.read(account))
+    }
 
-    static var hasKey: Bool { !(key ?? "").isEmpty }
+    /// A key bundled with the build for demos. Put it in `KitchenBrain/DemoKey.txt`, which is git-ignored.
+    /// Anyone with the app file can extract it, so use a key with a spending limit and never ship it publicly.
+    static var demoKey: String? {
+        guard let url = Bundle.main.url(forResource: "DemoKey", withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        return nonEmpty(text)
+    }
+
+    static var key: String? { personalKey ?? demoKey }
+
+    static var hasKey: Bool { key != nil }
+
+    static var source: Source {
+        if personalKey != nil { return .personal }
+        if demoKey != nil { return .demo }
+        return .missing
+    }
 
     @discardableResult
     static func save(_ key: String) -> Bool {
@@ -53,5 +77,12 @@ enum APIKeyStore {
 
     static func clear() {
         KeychainStore.delete(account)
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 }

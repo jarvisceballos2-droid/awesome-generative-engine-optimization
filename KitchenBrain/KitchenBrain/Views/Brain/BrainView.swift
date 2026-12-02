@@ -1,13 +1,12 @@
 import SwiftUI
 import SwiftData
 
-/// The AI hub: recipe ideas from what's in the kitchen, photo scanning, and chat.
+/// The Cook tab: recipe ideas from what's in the kitchen, photo scanning, and chat.
 struct BrainView: View {
     @Query(sort: \PantryItem.name) private var pantry: [PantryItem]
-    @Query private var groceries: [GroceryItem]
 
     @State private var hasKey = APIKeyStore.hasKey
-    @State private var mealType: MealType = .dinner
+    @State private var mealType: MealType = .forNow
     @State private var preferences = ""
     @State private var prioritizeExpiring = true
     @State private var ideas: [RecipeDraft] = []
@@ -15,25 +14,33 @@ struct BrainView: View {
     @State private var errorMessage: String?
     @State private var selectedIdea: RecipeDraft?
     @State private var showingScanner = false
+    @State private var showingChat = false
+    @State private var paywall: PaywallReason?
 
-    private var expiringCount: Int { pantry.filter { $0.freshness.needsAttention }.count }
-    private var toBuyCount: Int { groceries.filter { !$0.isChecked }.count }
+    private var membership: Membership { .shared }
+
+    private var expiring: [PantryItem] {
+        pantry
+            .filter { $0.freshness.needsAttention }
+            .sorted { ($0.daysUntilExpiry ?? Int.max) < ($1.daysUntilExpiry ?? Int.max) }
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    stats
+                VStack(alignment: .leading, spacing: 18) {
+                    header
 
                     if !hasKey {
                         connectCard
                     }
 
-                    cookCard
+                    useItUp
+                    planner
 
                     if !ideas.isEmpty {
-                        Text("Ideas for you")
-                            .font(.title3.bold())
+                        SectionLabel(title: "Ideas for you", detail: "\(ideas.count)")
+                            .padding(.top, 6)
                         ForEach(ideas) { idea in
                             Button {
                                 selectedIdea = idea
@@ -44,12 +51,19 @@ struct BrainView: View {
                         }
                     }
 
-                    toolsCard
+                    SectionLabel(title: "More from Kitchen Brain")
+                        .padding(.top, 6)
+                    tools
                 }
-                .padding()
+                .padding(.horizontal, 20)
+                .padding(.bottom, 32)
             }
-            .background(Color(.systemGroupedBackground))
-            .navigationTitle("Kitchen Brain")
+            .background(Theme.paper)
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(isPresented: $showingChat) {
+                ChatView()
+            }
             .sheet(item: $selectedIdea) { idea in
                 NavigationStack {
                     RecipeDetailView(draft: idea, saved: nil)
@@ -62,6 +76,9 @@ struct BrainView: View {
             }
             .sheet(isPresented: $showingScanner) {
                 ScanGroceriesView()
+            }
+            .sheet(item: $paywall) { reason in
+                PlansView(reason: reason)
             }
             .alert("Kitchen Brain hit a snag", isPresented: errorIsPresented) {
                 Button("OK", role: .cancel) {}
@@ -76,100 +93,144 @@ struct BrainView: View {
 
     // MARK: Sections
 
-    private var stats: some View {
-        HStack(spacing: 12) {
-            StatTile(value: pantry.count, label: "in kitchen", symbol: "refrigerator", tint: .teal)
-            StatTile(value: expiringCount, label: "use soon", symbol: "clock", tint: expiringCount > 0 ? .orange : .secondary)
-            StatTile(value: toBuyCount, label: "to buy", symbol: "cart", tint: .green)
+    private var header: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day()).uppercased())
+                    .font(.caption.weight(.semibold))
+                    .tracking(0.8)
+                    .foregroundStyle(Theme.inkSecondary)
+                Text(mealType.headline)
+                    .font(Theme.display(32))
+                    .foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 12)
+            Button {
+                paywall = .browse
+            } label: {
+                CreditPill(remaining: membership.creditsRemaining)
+            }
+            .buttonStyle(.plain)
         }
+        .padding(.top, 16)
     }
 
     private var connectCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("Connect Claude", systemImage: "key.fill")
+        VStack(alignment: .leading, spacing: 10) {
+            Label("AI isn't connected yet", systemImage: "key")
                 .font(.headline)
-            Text("Kitchen Brain uses Claude to plan meals and read your photos. Add your Anthropic API key to turn it on.")
+                .foregroundStyle(Theme.ink)
+            Text("Add an Anthropic API key in Settings to turn on recipe ideas, scanning and chat.")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.inkSecondary)
             NavigationLink {
                 SettingsView()
             } label: {
                 Text("Open Settings")
-                    .fontWeight(.semibold)
             }
+            .buttonStyle(.secondary)
         }
-        .card()
+        .surfaceCard()
     }
 
-    private var cookCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label("What should I cook?", systemImage: "fork.knife")
-                .font(.title3.bold())
-
-            Picker("Meal", selection: $mealType) {
-                ForEach(MealType.allCases) { meal in
-                    Text(meal.label).tag(meal)
+    private var useItUp: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionLabel(title: "Use it up", detail: expiring.isEmpty ? nil : "\(expiring.count)")
+            if expiring.isEmpty {
+                Text(pantry.isEmpty
+                     ? "Add what's in your kitchen and Kitchen Brain will plan around it."
+                     : "Nothing is about to go bad.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.inkSecondary)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(expiring.prefix(8))) { item in
+                            ExpiringChip(item: item)
+                        }
+                    }
                 }
             }
-            .pickerStyle(.segmented)
+        }
+        .surfaceCard()
+    }
+
+    private var planner: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SectionLabel(title: "Plan a meal")
+
+            HStack(spacing: 6) {
+                ForEach(MealType.allCases) { meal in
+                    let isSelected = meal == mealType
+                    Button {
+                        mealType = meal
+                    } label: {
+                        Text(meal.label)
+                            .font(.footnote.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .foregroundStyle(isSelected ? Theme.paper : Theme.ink)
+                            .background(isSelected ? Theme.ink : Theme.paper, in: Capsule())
+                            .overlay(Capsule().strokeBorder(isSelected ? Color.clear : Theme.hairline))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
 
             TextField("Anything specific? Quick, spicy, kid-friendly…", text: $preferences, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
+                .lineLimit(1...3)
+                .font(.subheadline)
+                .padding(12)
+                .background(Theme.paper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.hairline))
 
-            Toggle("Use up what's expiring first", isOn: $prioritizeExpiring)
+            Toggle(isOn: $prioritizeExpiring) {
+                Text("Use expiring items first")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.ink)
+            }
+            .tint(Theme.basil)
 
-            Button(action: getIdeas) {
-                HStack {
+            Button(action: suggest) {
+                HStack(spacing: 8) {
                     if isThinking {
                         ProgressView()
-                            .tint(.white)
+                            .tint(Theme.onBasil)
+                        Text("Planning…")
                     } else {
-                        Image(systemName: "sparkles")
+                        Text("Suggest recipes")
+                        Text("· \(AIFeature.recipeIdeas.credits) credits")
+                            .fontWeight(.regular)
+                            .opacity(0.75)
                     }
-                    Text(isThinking ? "Thinking…" : "Get recipe ideas")
                 }
-                .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
+            .buttonStyle(.primary)
             .disabled(isThinking || pantry.isEmpty)
-
-            if pantry.isEmpty {
-                Text("Add a few things to your kitchen first, or load the sample kitchen in Settings.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
         }
-        .card()
+        .surfaceCard()
     }
 
-    private var toolsCard: some View {
-        VStack(spacing: 0) {
-            Button {
-                showingScanner = true
-            } label: {
-                ToolRow(
-                    symbol: "camera.viewfinder",
-                    title: "Scan groceries",
-                    subtitle: "Snap a receipt, haul or fridge to fill your kitchen"
-                )
-            }
-
-            Divider()
-                .padding(.leading, 52)
-
-            NavigationLink {
-                ChatView()
-            } label: {
-                ToolRow(
-                    symbol: "bubble.left.and.text.bubble.right",
-                    title: "Ask Kitchen Brain",
-                    subtitle: "Substitutions, storage, meal plans"
-                )
-            }
+    private var tools: some View {
+        HStack(alignment: .top, spacing: 12) {
+            ToolTile(
+                symbol: AIFeature.photoScan.symbol,
+                title: "Scan groceries",
+                subtitle: "Receipt, haul or fridge photo",
+                isLocked: !membership.plan.includes(.photoScan),
+                action: openScanner
+            )
+            ToolTile(
+                symbol: AIFeature.chat.symbol,
+                title: "Ask the kitchen",
+                subtitle: "Swaps, storage, meal plans",
+                isLocked: !membership.plan.includes(.chat),
+                action: openChat
+            )
         }
-        .buttonStyle(.plain)
-        .card()
     }
 
     private var errorIsPresented: Binding<Bool> {
@@ -182,15 +243,25 @@ struct BrainView: View {
     // MARK: Actions
 
     @MainActor
-    private func getIdeas() {
+    private func suggest() {
+        if let reason = membership.paywallReason(for: .recipeIdeas) {
+            paywall = reason
+            return
+        }
         let inventory = pantry.promptInventory
         let household = HouseholdProfile.current()
-        let request = RecipeRequest(mealType: mealType, preferences: preferences, prioritizeExpiring: prioritizeExpiring)
+        let request = RecipeRequest(
+            mealType: mealType,
+            preferences: preferences,
+            prioritizeExpiring: prioritizeExpiring,
+            count: membership.plan.recipesPerAsk
+        )
         isThinking = true
         Task {
             do {
                 let ai = try KitchenAI.make()
                 let recipes = try await ai.suggestRecipes(inventory: inventory, household: household, request: request)
+                membership.charge(.recipeIdeas)
                 withAnimation {
                     ideas = recipes
                 }
@@ -200,56 +271,83 @@ struct BrainView: View {
             isThinking = false
         }
     }
-}
 
-struct StatTile: View {
-    let value: Int
-    let label: String
-    let symbol: String
-    let tint: Color
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Image(systemName: symbol)
-                .foregroundStyle(tint)
-            Text("\(value)")
-                .font(.title2.bold())
-                .contentTransition(.numericText())
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+    private func openScanner() {
+        if let reason = membership.paywallReason(for: .photoScan) {
+            paywall = reason
+        } else {
+            showingScanner = true
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func openChat() {
+        if let reason = membership.paywallReason(for: .chat) {
+            paywall = reason
+        } else {
+            showingChat = true
+        }
     }
 }
 
-struct ToolRow: View {
+// MARK: - Pieces
+
+struct ExpiringChip: View {
+    let item: PantryItem
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(item.freshness.color)
+                .frame(width: 7, height: 7)
+            Text(item.name)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Theme.ink)
+            if let badge = item.freshness.badgeText {
+                Text(badge)
+                    .font(.caption)
+                    .foregroundStyle(item.freshness.color)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(item.freshness.color.opacity(0.1), in: Capsule())
+    }
+}
+
+struct ToolTile: View {
     let symbol: String
     let title: String
     let subtitle: String
+    let isLocked: Bool
+    let action: () -> Void
 
     var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: symbol)
-                .font(.title3)
-                .foregroundStyle(.tint)
-                .frame(width: 38)
-            VStack(alignment: .leading, spacing: 2) {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top) {
+                    Image(systemName: symbol)
+                        .font(.title3)
+                        .foregroundStyle(Theme.basil)
+                        .frame(width: 40, height: 40)
+                        .background(Theme.basilSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    Spacer()
+                    if isLocked {
+                        Image(systemName: "lock.fill")
+                            .font(.caption)
+                            .foregroundStyle(Theme.inkTertiary)
+                    }
+                }
                 Text(title)
                     .font(.headline)
+                    .foregroundStyle(Theme.ink)
                 Text(subtitle)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.inkSecondary)
+                    .lineLimit(2, reservesSpace: true)
             }
-            Spacer()
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.tertiary)
+            .surfaceCard(padding: 14)
         }
-        .padding(.vertical, 10)
-        .contentShape(Rectangle())
+        .buttonStyle(.plain)
     }
 }
 
@@ -257,31 +355,50 @@ struct RecipeCard: View {
     let draft: RecipeDraft
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(draft.title)
-                .font(.headline)
-            Text(draft.summary)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(3)
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
                 Label("\(draft.minutes) min", systemImage: "clock")
                 Label("Serves \(draft.servings)", systemImage: "person.2")
-                if draft.missingIngredients.isEmpty {
-                    Label("You have it all", systemImage: "checkmark.seal.fill")
-                        .foregroundStyle(.green)
-                } else {
-                    Label("Need \(draft.missingIngredients.count)", systemImage: "cart")
-                        .foregroundStyle(.orange)
-                }
+                Text(draft.difficulty.capitalized)
             }
-            .font(.caption)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(Theme.inkSecondary)
+
+            Text(draft.title)
+                .font(Theme.display(21))
+                .foregroundStyle(Theme.ink)
+                .multilineTextAlignment(.leading)
+
+            Text(draft.summary)
+                .font(.subheadline)
+                .foregroundStyle(Theme.inkSecondary)
+                .lineLimit(2)
+
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(height: 1)
+
+            if draft.missingIngredients.isEmpty {
+                Label("You have everything", systemImage: "checkmark.circle.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.basil)
+            } else {
+                Label(
+                    "Missing \(draft.missingIngredients.count): \(draft.missingIngredients.map(\.name).joined(separator: ", "))",
+                    systemImage: "cart"
+                )
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.tomato)
+                .lineLimit(1)
+            }
+
             if !draft.usesExpiring.isEmpty {
-                Text("Uses up: \(draft.usesExpiring.joined(separator: ", "))")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.orange)
+                Text("Uses up \(draft.usesExpiring.joined(separator: ", "))")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.amber)
+                    .lineLimit(2)
             }
         }
-        .card()
+        .surfaceCard(padding: 18)
     }
 }

@@ -15,44 +15,53 @@ struct RecipesView: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(shown) { recipe in
-                    NavigationLink {
-                        RecipeDetailView(draft: recipe.draft, saved: recipe)
-                    } label: {
-                        RecipeRow(recipe: recipe)
+                if !recipes.isEmpty {
+                    Section {
+                        HStack(spacing: 8) {
+                            Chip(title: "All", isSelected: !favoritesOnly) { favoritesOnly = false }
+                            Chip(title: "Favorites", symbol: "heart", isSelected: favoritesOnly) { favoritesOnly = true }
+                        }
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
                 }
-                .onDelete { offsets in
-                    let current = shown
-                    for index in offsets {
-                        context.delete(current[index])
+
+                Section {
+                    ForEach(shown) { recipe in
+                        NavigationLink {
+                            RecipeDetailView(draft: recipe.draft, saved: recipe)
+                        } label: {
+                            RecipeRow(recipe: recipe)
+                        }
+                        .listRowBackground(Theme.surface)
+                        .listRowSeparatorTint(Theme.hairline)
+                    }
+                    .onDelete { offsets in
+                        let current = shown
+                        for index in offsets {
+                            context.delete(current[index])
+                        }
                     }
                 }
             }
+            .paperBackground()
             .overlay {
                 if recipes.isEmpty {
-                    ContentUnavailableView(
-                        "No saved recipes yet",
-                        systemImage: "book",
-                        description: Text("Ask Kitchen Brain for ideas and save the ones you like.")
+                    EmptyState(
+                        symbol: "book.closed",
+                        title: "No saved recipes yet",
+                        message: "Ask for ideas on the Cook tab and save the ones you like."
                     )
                 } else if shown.isEmpty {
-                    ContentUnavailableView(
-                        "No favorites yet",
-                        systemImage: "heart",
-                        description: Text("Tap the heart on a recipe to keep it here.")
+                    EmptyState(
+                        symbol: "heart",
+                        title: "No favorites yet",
+                        message: "Tap the heart on a recipe to keep it here."
                     )
                 }
             }
             .navigationTitle("Recipes")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Toggle(isOn: $favoritesOnly) {
-                        Label("Favorites", systemImage: favoritesOnly ? "heart.fill" : "heart")
-                    }
-                    .toggleStyle(.button)
-                }
-            }
         }
     }
 }
@@ -61,19 +70,21 @@ struct RecipeRow: View {
     let recipe: Recipe
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(recipe.title)
-                    .font(.headline)
+                    .font(Theme.display(18))
+                    .foregroundStyle(Theme.ink)
                 if recipe.isFavorite {
                     Image(systemName: "heart.fill")
                         .font(.caption)
-                        .foregroundStyle(.pink)
+                        .foregroundStyle(Theme.tomato)
                 }
             }
             Text("\(recipe.minutes) min · serves \(recipe.servings) · \(recipe.difficulty)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.footnote)
+                .foregroundStyle(Theme.inkSecondary)
         }
+        .padding(.vertical, 4)
     }
 }

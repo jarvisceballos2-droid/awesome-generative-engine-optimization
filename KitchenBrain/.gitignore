@@ -8,3 +8,6 @@ build/
 
 # macOS
 .DS_Store
+
+# Demo API key bundled into local builds (never commit)
+DemoKey.txt

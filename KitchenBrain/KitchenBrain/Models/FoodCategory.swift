@@ -23,23 +23,6 @@ enum FoodCategory: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    var emoji: String {
-        switch self {
-        case .produce: return "🥬"
-        case .bakery: return "🥖"
-        case .dairy: return "🧀"
-        case .meat: return "🥩"
-        case .seafood: return "🐟"
-        case .frozen: return "🧊"
-        case .pantry: return "🥫"
-        case .spices: return "🧂"
-        case .snacks: return "🍿"
-        case .beverages: return "🧃"
-        case .household: return "🧻"
-        case .other: return "🛒"
-        }
-    }
-
     var aisleOrder: Int {
         Self.allCases.firstIndex(of: self) ?? Self.allCases.count
     }
@@ -94,6 +77,24 @@ enum MealType: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     var label: String { rawValue.capitalized }
+
+    var headline: String {
+        switch self {
+        case .breakfast: return "What's for breakfast?"
+        case .lunch: return "What's for lunch?"
+        case .dinner: return "What's for dinner?"
+        case .snack: return "Something to snack on?"
+        }
+    }
+
+    /// The meal that fits the current time of day.
+    static var forNow: MealType {
+        switch Calendar.current.component(.hour, from: .now) {
+        case 4..<11: return .breakfast
+        case 11..<16: return .lunch
+        default: return .dinner
+        }
+    }
 }
 
 /// Offline keyword guesser so typed items land in a sensible aisle without calling the AI.

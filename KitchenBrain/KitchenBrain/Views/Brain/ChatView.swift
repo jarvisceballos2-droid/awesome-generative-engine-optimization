@@ -19,12 +19,15 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var isSending = false
     @State private var errorMessage: String?
+    @State private var paywall: PaywallReason?
     @FocusState private var inputFocused: Bool
+
+    private var membership: Membership { .shared }
 
     private let starters = [
         "What can I make in 20 minutes?",
         "Plan three dinners from what I have",
-        "How long does cooked rice keep in the fridge?",
+        "How long does cooked rice keep?",
         "What can I use instead of buttermilk?",
     ]
 
@@ -33,7 +36,7 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if messages.isEmpty {
-                        starterSuggestions
+                        intro
                     }
                     ForEach(messages) { message in
                         ChatBubble(message: message)
@@ -43,12 +46,13 @@ struct ChatView: View {
                         HStack(spacing: 8) {
                             ProgressView()
                             Text("Thinking…")
-                                .foregroundStyle(.secondary)
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.inkSecondary)
                         }
                         .padding(.horizontal, 4)
                     }
                 }
-                .padding()
+                .padding(20)
             }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: messages.count) { _, _ in
@@ -59,11 +63,15 @@ struct ChatView: View {
                 }
             }
         }
+        .background(Theme.paper)
         .safeAreaInset(edge: .bottom) {
             inputBar
         }
-        .navigationTitle("Ask Kitchen Brain")
+        .navigationTitle("Ask the kitchen")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $paywall) { reason in
+            PlansView(reason: reason)
+        }
         .alert("Kitchen Brain hit a snag", isPresented: errorIsPresented) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -71,46 +79,62 @@ struct ChatView: View {
         }
     }
 
-    private var starterSuggestions: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Ask anything about cooking with what you have.")
+    private var intro: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Ask about cooking with what you have.")
+                .font(Theme.display(24))
+                .foregroundStyle(Theme.ink)
+            Text("Kitchen Brain knows what's in your kitchen. Each message uses \(AIFeature.chat.credits) credit.")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
-            ForEach(starters, id: \.self) { starter in
-                Button {
-                    send(starter)
-                } label: {
-                    Text(starter)
-                        .font(.subheadline)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(Color(.secondarySystemBackground), in: Capsule())
+                .foregroundStyle(Theme.inkSecondary)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(starters, id: \.self) { starter in
+                    Button {
+                        send(starter)
+                    } label: {
+                        HStack {
+                            Text(starter)
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.ink)
+                                .multilineTextAlignment(.leading)
+                            Spacer()
+                            Image(systemName: "arrow.up.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Theme.inkTertiary)
+                        }
+                        .surfaceCard(padding: 14)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(.bottom, 8)
     }
 
     private var inputBar: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        HStack(alignment: .bottom, spacing: 10) {
             TextField("Ask about recipes, storage, swaps…", text: $draft, axis: .vertical)
                 .lineLimit(1...5)
                 .focused($inputFocused)
                 .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .padding(.vertical, 10)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.hairline))
             Button {
                 send(draft)
             } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 32))
+                Image(systemName: "arrow.up")
+                    .font(.body.weight(.bold))
+                    .foregroundStyle(Theme.onBasil)
+                    .frame(width: 40, height: 40)
+                    .background(Theme.basil, in: Circle())
             }
             .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending)
+            .opacity(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending ? 0.4 : 1)
         }
-        .padding(.horizontal)
-        .padding(.vertical, 8)
-        .background(.bar)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Theme.paper)
     }
 
     private var errorIsPresented: Binding<Bool> {
@@ -124,6 +148,10 @@ struct ChatView: View {
     private func send(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isSending else { return }
+        if let reason = membership.paywallReason(for: .chat) {
+            paywall = reason
+            return
+        }
 
         let question = ChatMessage(role: .user, text: trimmed)
         messages.append(question)
@@ -138,6 +166,7 @@ struct ChatView: View {
             do {
                 let ai = try KitchenAI.make()
                 let reply = try await ai.chat(history: history, inventory: inventory, household: household)
+                membership.charge(.chat)
                 messages.append(ChatMessage(role: .assistant, text: reply))
             } catch {
                 // Take the question back out so the conversation still alternates user / assistant.
@@ -163,19 +192,24 @@ struct ChatBubble: View {
     var body: some View {
         HStack {
             if isUser {
-                Spacer(minLength: 40)
+                Spacer(minLength: 48)
             }
             Text(rendered)
+                .font(.body)
                 .textSelection(.enabled)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .foregroundStyle(isUser ? Color.white : Color.primary)
+                .foregroundStyle(isUser ? Theme.onBasil : Theme.ink)
                 .background(
-                    isUser ? Color.accentColor : Color(.secondarySystemBackground),
+                    isUser ? Theme.basil : Theme.surface,
                     in: RoundedRectangle(cornerRadius: 18, style: .continuous)
                 )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(isUser ? Color.clear : Theme.hairline)
+                )
             if !isUser {
-                Spacer(minLength: 40)
+                Spacer(minLength: 48)
             }
         }
     }

@@ -11,6 +11,9 @@ struct RecipeDetailView: View {
     let saved: Recipe?
 
     @State private var toast: String?
+    @State private var paywall: PaywallReason?
+
+    private var membership: Membership { .shared }
 
     /// True once a recipe with this title is in Recipes, so the same idea can't be saved twice.
     private var alreadySaved: Bool {
@@ -18,59 +21,19 @@ struct RecipeDetailView: View {
     }
 
     var body: some View {
-        List {
-            Section {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(draft.summary)
-                    HStack(spacing: 14) {
-                        Label("\(draft.minutes) min", systemImage: "clock")
-                        Label("Serves \(draft.servings)", systemImage: "person.2")
-                        Label(draft.difficulty.capitalized, systemImage: "chart.bar")
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 4)
-            }
-
-            Section("Ingredients") {
-                ForEach(Array(draft.ingredients.enumerated()), id: \.offset) { _, ingredient in
-                    HStack(spacing: 10) {
-                        Image(systemName: ingredient.inPantry ? "checkmark.circle.fill" : "cart.circle")
-                            .foregroundStyle(ingredient.inPantry ? Color.green : Color.orange)
-                        Text(ingredient.name)
-                        Spacer()
-                        Text(ingredient.amount)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                if !draft.missingIngredients.isEmpty {
-                    Button(action: addMissingToGroceries) {
-                        Label("Add \(draft.missingIngredients.count) missing to grocery list", systemImage: "cart.badge.plus")
-                    }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                header
+                ingredients
+                steps
+                if !draft.tip.isEmpty {
+                    tip
                 }
             }
-
-            Section("Steps") {
-                ForEach(Array(draft.steps.enumerated()), id: \.offset) { index, step in
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text("\(index + 1)")
-                            .font(.headline)
-                            .foregroundStyle(.tint)
-                            .frame(width: 22)
-                        Text(step)
-                    }
-                    .padding(.vertical, 2)
-                }
-            }
-
-            if !draft.tip.isEmpty {
-                Section("Kitchen Brain tip") {
-                    Label(draft.tip, systemImage: "lightbulb")
-                }
-            }
+            .padding(20)
+            .padding(.bottom, 20)
         }
-        .navigationTitle(draft.title)
+        .background(Theme.paper)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -80,16 +43,115 @@ struct RecipeDetailView: View {
                     } label: {
                         Label("Favorite", systemImage: saved.isFavorite ? "heart.fill" : "heart")
                     }
+                    .tint(Theme.tomato)
                 } else {
-                    Button(alreadySaved ? "Saved" : "Save") {
-                        context.insert(Recipe(draft: draft))
-                        toast = "Saved to Recipes"
-                    }
-                    .disabled(alreadySaved)
+                    Button(alreadySaved ? "Saved" : "Save", action: save)
+                        .fontWeight(.semibold)
+                        .disabled(alreadySaved)
                 }
             }
         }
+        .sheet(item: $paywall) { reason in
+            PlansView(reason: reason)
+        }
         .toast($toast)
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(draft.title)
+                .font(Theme.display(30))
+                .foregroundStyle(Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(draft.summary)
+                .font(.body)
+                .foregroundStyle(Theme.inkSecondary)
+            HStack(spacing: 8) {
+                MetaPill(symbol: "clock", text: "\(draft.minutes) min")
+                MetaPill(symbol: "person.2", text: "Serves \(draft.servings)")
+                MetaPill(symbol: "chart.bar", text: draft.difficulty.capitalized)
+            }
+        }
+    }
+
+    private var ingredients: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionLabel(title: "Ingredients", detail: "\(draft.ingredients.count)")
+            VStack(spacing: 0) {
+                ForEach(Array(draft.ingredients.enumerated()), id: \.offset) { index, ingredient in
+                    HStack(spacing: 12) {
+                        Image(systemName: ingredient.inPantry ? "checkmark.circle.fill" : "cart")
+                            .font(.subheadline)
+                            .foregroundStyle(ingredient.inPantry ? Theme.basil : Theme.tomato)
+                            .frame(width: 22)
+                        Text(ingredient.name)
+                            .foregroundStyle(Theme.ink)
+                        Spacer()
+                        Text(ingredient.amount)
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.inkSecondary)
+                    }
+                    .padding(.vertical, 11)
+                    if index < draft.ingredients.count - 1 {
+                        Rectangle()
+                            .fill(Theme.hairline)
+                            .frame(height: 1)
+                    }
+                }
+            }
+            .surfaceCard(padding: 14)
+
+            if !draft.missingIngredients.isEmpty {
+                Button(action: addMissingToGroceries) {
+                    Label("Add \(draft.missingIngredients.count) missing to your list", systemImage: "cart.badge.plus")
+                }
+                .buttonStyle(.secondary)
+            }
+        }
+    }
+
+    private var steps: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionLabel(title: "Method")
+            VStack(alignment: .leading, spacing: 16) {
+                ForEach(Array(draft.steps.enumerated()), id: \.offset) { index, step in
+                    HStack(alignment: .top, spacing: 14) {
+                        Text("\(index + 1)")
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(Theme.basil)
+                            .frame(width: 26, height: 26)
+                            .background(Theme.basilSoft, in: Circle())
+                        Text(step)
+                            .foregroundStyle(Theme.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .surfaceCard()
+        }
+    }
+
+    private var tip: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "lightbulb")
+                .foregroundStyle(Theme.basil)
+            Text(draft.tip)
+                .font(.subheadline)
+                .foregroundStyle(Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.basilSoft, in: RoundedRectangle(cornerRadius: Theme.cornerRadius, style: .continuous))
+    }
+
+    private func save() {
+        if let limit = membership.plan.savedRecipeLimit, savedRecipes.count >= limit {
+            paywall = .recipeLimit(limit)
+            return
+        }
+        context.insert(Recipe(draft: draft))
+        toast = "Saved to Recipes"
     }
 
     private func addMissingToGroceries() {
@@ -100,6 +162,21 @@ struct RecipeDetailView: View {
             context.insert(GroceryItem(name: ingredient.name, category: ingredient.foodCategory, note: note))
             added += 1
         }
-        toast = added == 0 ? "Already on your list" : "Added \(added) to your grocery list"
+        toast = added == 0 ? "Already on your list" : "Added \(added) to your list"
+    }
+}
+
+struct MetaPill: View {
+    let symbol: String
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: symbol)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Theme.surface, in: Capsule())
+            .overlay(Capsule().strokeBorder(Theme.hairline))
     }
 }

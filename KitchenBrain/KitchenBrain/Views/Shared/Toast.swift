@@ -8,12 +8,14 @@ struct ToastModifier: ViewModifier {
         content
             .overlay(alignment: .bottom) {
                 if let message {
-                    Label(message, systemImage: "checkmark.circle.fill")
+                    Text(message)
                         .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(.thinMaterial, in: Capsule())
-                        .padding(.bottom, 12)
+                        .foregroundStyle(Theme.paper)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 11)
+                        .background(Theme.ink, in: Capsule())
+                        .shadow(color: Color.black.opacity(0.12), radius: 12, y: 4)
+                        .padding(.bottom, 14)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -29,21 +31,5 @@ struct ToastModifier: ViewModifier {
 extension View {
     func toast(_ message: Binding<String?>) -> some View {
         modifier(ToastModifier(message: message))
-    }
-}
-
-/// Rounded card background used across the Brain screen.
-struct CardBackground: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-    }
-}
-
-extension View {
-    func card() -> some View {
-        modifier(CardBackground())
     }
 }

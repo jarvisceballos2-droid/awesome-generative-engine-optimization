@@ -18,37 +18,46 @@ struct GroceryListView: View {
         NavigationStack {
             List {
                 Section {
-                    HStack {
-                        Image(systemName: "plus.circle.fill")
-                            .foregroundStyle(.tint)
-                        TextField("Add an item, e.g. 2 lb chicken thighs", text: $newItemText)
+                    HStack(spacing: 12) {
+                        Image(systemName: "plus")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Theme.basil)
+                            .frame(width: 26, height: 26)
+                        TextField("Add an item, like 2 lb chicken thighs", text: $newItemText)
                             .focused($addFieldFocused)
                             .submitLabel(.done)
                             .onSubmit(addTypedItem)
                     }
+                    .padding(.vertical, 4)
+                    .listRowBackground(Theme.surface)
                 }
 
                 if items.isEmpty {
                     Section {
-                        ContentUnavailableView(
-                            "Your list is empty",
-                            systemImage: "cart",
-                            description: Text("Add items above, swipe on something in your kitchen, or let Kitchen Brain add what a recipe is missing.")
+                        EmptyState(
+                            symbol: "checklist",
+                            title: "Nothing to buy",
+                            message: "Type above, swipe left on anything in your kitchen, or send a recipe's missing ingredients here."
                         )
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
                     }
-                    .listRowBackground(Color.clear)
                 }
 
                 ForEach(sections) { section in
-                    Section("\(section.category.emoji) \(section.category.label)") {
+                    Section {
                         ForEach(section.items) { item in
                             GroceryRow(item: item)
+                                .listRowBackground(Theme.surface)
+                                .listRowSeparatorTint(Theme.hairline)
                         }
                         .onDelete { offsets in
                             for index in offsets {
                                 context.delete(section.items[index])
                             }
                         }
+                    } header: {
+                        SectionLabel(title: section.category.label, detail: "\(section.items.count)")
                     }
                 }
 
@@ -56,36 +65,41 @@ struct GroceryListView: View {
                     Section {
                         ForEach(inCart) { item in
                             GroceryRow(item: item)
+                                .listRowBackground(Theme.surface)
+                                .listRowSeparatorTint(Theme.hairline)
                         }
                         .onDelete { offsets in
                             for index in offsets {
                                 context.delete(inCart[index])
                             }
                         }
-                        Button(action: putAway) {
-                            Label("Put away \(inCart.count) in the kitchen", systemImage: "refrigerator")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .listRowBackground(Color.clear)
                     } header: {
-                        Text("In the cart")
+                        SectionLabel(title: "In the cart", detail: "\(inCart.count)")
+                    }
+
+                    Section {
+                        Button(action: putAway) {
+                            Label("Put \(inCart.count) away in the kitchen", systemImage: "refrigerator")
+                        }
+                        .buttonStyle(.primary)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
                     } footer: {
-                        Text("Putting items away adds them to your kitchen with a typical expiration date.")
+                        Text("Adds them to your kitchen with a typical expiration date.")
+                            .foregroundStyle(Theme.inkTertiary)
                     }
                 }
             }
+            .paperBackground()
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Groceries")
+            .navigationTitle("List")
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    ShareLink(item: shareText) {
-                        Label("Share list", systemImage: "square.and.arrow.up")
-                    }
-                    .disabled(toBuy.isEmpty)
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        ShareLink(item: shareText) {
+                            Label("Share list", systemImage: "square.and.arrow.up")
+                        }
+                        .disabled(toBuy.isEmpty)
                         Button(action: putAway) {
                             Label("Put away checked items", systemImage: "refrigerator")
                         }
@@ -139,7 +153,7 @@ struct GroceryListView: View {
             )
             context.delete(item)
         }
-        toast = bought.count == 1 ? "Put away 1 item" : "Put away \(bought.count) items"
+        toast = bought.count == 1 ? "1 item put away" : "\(bought.count) items put away"
     }
 
     private func clearChecked() {
@@ -154,26 +168,38 @@ struct GroceryRow: View {
 
     var body: some View {
         Button {
-            withAnimation {
+            withAnimation(.easeOut(duration: 0.2)) {
                 item.isChecked.toggle()
             }
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: item.isChecked ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
-                    .foregroundStyle(item.isChecked ? Color.green : Color.secondary)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(item.isChecked ? Theme.basil : Color.clear)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(item.isChecked ? Theme.basil : Theme.inkTertiary, lineWidth: 1.5)
+                    if item.isChecked {
+                        Image(systemName: "checkmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Theme.onBasil)
+                    }
+                }
+                .frame(width: 24, height: 24)
+
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.name)
-                        .strikethrough(item.isChecked)
-                        .foregroundStyle(item.isChecked ? Color.secondary : Color.primary)
+                        .font(.body.weight(.medium))
+                        .strikethrough(item.isChecked, color: Theme.inkTertiary)
+                        .foregroundStyle(item.isChecked ? Theme.inkTertiary : Theme.ink)
                     if !item.detailText.isEmpty {
                         Text(item.detailText)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.inkSecondary)
                     }
                 }
                 Spacer()
             }
+            .padding(.vertical, 3)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

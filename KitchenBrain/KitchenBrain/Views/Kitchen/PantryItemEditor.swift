@@ -28,25 +28,36 @@ struct PantryItemEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Name", text: $name)
-                        .onChange(of: name) { _, newValue in
-                            guessDetails(from: newValue)
-                        }
+                    HStack(spacing: 12) {
+                        CategoryBadge(category: category, size: 40)
+                        TextField("What is it?", text: $name)
+                            .font(.title3.weight(.medium))
+                            .onChange(of: name) { _, newValue in
+                                guessDetails(from: newValue)
+                            }
+                    }
+                    .padding(.vertical, 4)
                     HStack {
-                        TextField("Qty", value: $quantity, format: .number)
+                        Text("Amount")
+                            .foregroundStyle(Theme.inkSecondary)
+                        Spacer()
+                        TextField("1", value: $quantity, format: .number)
                             .keyboardType(.decimalPad)
-                            .frame(width: 70)
-                        Stepper("Quantity", value: $quantity, in: 0...999, step: 1)
-                            .labelsHidden()
-                        TextField("Unit (lb, pack…)", text: $unit)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 56)
+                        TextField("unit", text: $unit)
                             .textInputAutocapitalization(.never)
+                            .frame(width: 70)
+                        Stepper("Amount", value: $quantity, in: 0...999, step: 1)
+                            .labelsHidden()
                     }
                 }
+                .listRowBackground(Theme.surface)
 
                 Section {
                     Picker("Category", selection: userEdit($category)) {
                         ForEach(FoodCategory.allCases) { category in
-                            Text("\(category.emoji) \(category.label)").tag(category)
+                            Label(category.label, systemImage: category.symbol).tag(category)
                         }
                     }
                     Picker("Stored in", selection: userEdit($location)) {
@@ -54,28 +65,46 @@ struct PantryItemEditor: View {
                             Label(location.label, systemImage: location.symbol).tag(location)
                         }
                     }
+                } header: {
+                    SectionLabel(title: "Where it goes")
                 }
+                .listRowBackground(Theme.surface)
 
                 Section {
                     Toggle("Expiration date", isOn: userEdit($hasExpiry).animation())
+                        .tint(Theme.basil)
                     if hasExpiry {
                         DatePicker("Good until", selection: userEdit($expiresOn), displayedComponents: .date)
                     }
+                } header: {
+                    SectionLabel(title: "Freshness")
+                } footer: {
+                    if item == nil && autoFill && hasExpiry {
+                        Text("Estimated from the kind of food. Adjust it if you know better.")
+                            .foregroundStyle(Theme.inkTertiary)
+                    }
                 }
+                .listRowBackground(Theme.surface)
 
-                Section("Notes") {
+                Section {
                     TextField("Optional", text: $notes, axis: .vertical)
+                } header: {
+                    SectionLabel(title: "Notes")
                 }
+                .listRowBackground(Theme.surface)
 
                 if let item {
                     Section {
-                        Button("Delete Item", role: .destructive) {
+                        Button("Remove from kitchen", role: .destructive) {
                             context.delete(item)
                             dismiss()
                         }
+                        .frame(maxWidth: .infinity)
                     }
+                    .listRowBackground(Theme.surface)
                 }
             }
+            .paperBackground()
             .navigationTitle(item == nil ? "Add to Kitchen" : "Edit Item")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -84,6 +113,7 @@ struct PantryItemEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
+                        .fontWeight(.semibold)
                         .disabled(trimmedName.isEmpty)
                 }
             }

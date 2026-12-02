@@ -11,7 +11,10 @@ struct PantryView: View {
     @State private var showingAdd = false
     @State private var editing: PantryItem?
     @State private var showingScanner = false
+    @State private var paywall: PaywallReason?
     @State private var toast: String?
+
+    private var membership: Membership { .shared }
 
     private var filtered: [PantryItem] {
         items.filter { item in
@@ -34,42 +37,63 @@ struct PantryView: View {
     var body: some View {
         NavigationStack {
             List {
+                if !items.isEmpty {
+                    Section {
+                        filterChips
+                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
+                }
+
                 if !useSoon.isEmpty && search.isEmpty {
                     Section {
                         ForEach(useSoon) { item in
                             row(item)
                         }
                     } header: {
-                        Label("Use soon", systemImage: "clock.badge.exclamationmark")
-                            .foregroundStyle(.orange)
+                        SectionLabel(title: "Use soon", detail: "\(useSoon.count)")
                     }
                 }
 
                 ForEach(sections) { section in
-                    Section("\(section.category.emoji) \(section.category.label)") {
+                    Section {
                         ForEach(section.items) { item in
                             row(item)
                         }
+                    } header: {
+                        SectionLabel(title: section.category.label, detail: "\(section.items.count)")
                     }
                 }
             }
+            .paperBackground()
             .overlay {
                 if items.isEmpty {
-                    emptyState
+                    EmptyState(
+                        symbol: "refrigerator",
+                        title: "Your kitchen is empty",
+                        message: "Add what you have by hand, or scan a receipt or a photo of your fridge."
+                    ) {
+                        VStack(spacing: 10) {
+                            Button("Scan groceries", action: openScanner)
+                                .buttonStyle(.primary)
+                            Button("Add an item") { showingAdd = true }
+                                .buttonStyle(.secondary)
+                        }
+                    }
                 } else if filtered.isEmpty {
-                    ContentUnavailableView.search(text: search)
+                    EmptyState(
+                        symbol: "magnifyingglass",
+                        title: "Nothing here",
+                        message: search.isEmpty ? "No items stored in this spot." : "No items match \u{201C}\(search)\u{201D}."
+                    )
                 }
             }
             .searchable(text: $search, prompt: "Search your kitchen")
-            .navigationTitle(locationFilter?.label ?? "Kitchen")
+            .navigationTitle("Kitchen")
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    locationMenu
-                }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        showingScanner = true
-                    } label: {
+                    Button(action: openScanner) {
                         Label("Scan groceries", systemImage: "camera.viewfinder")
                     }
                     Button {
@@ -88,7 +112,26 @@ struct PantryView: View {
             .sheet(isPresented: $showingScanner) {
                 ScanGroceriesView()
             }
+            .sheet(item: $paywall) { reason in
+                PlansView(reason: reason)
+            }
             .toast($toast)
+        }
+    }
+
+    private var filterChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Chip(title: "All", isSelected: locationFilter == nil) {
+                    locationFilter = nil
+                }
+                ForEach(StorageLocation.allCases) { location in
+                    Chip(title: location.label, symbol: location.symbol, isSelected: locationFilter == location) {
+                        locationFilter = location
+                    }
+                }
+            }
+            .padding(.horizontal, 2)
         }
     }
 
@@ -99,6 +142,8 @@ struct PantryView: View {
             PantryRow(item: item)
         }
         .buttonStyle(.plain)
+        .listRowBackground(Theme.surface)
+        .listRowSeparatorTint(Theme.hairline)
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) {
                 context.delete(item)
@@ -110,44 +155,21 @@ struct PantryView: View {
             } label: {
                 Label("Need more", systemImage: "cart.badge.plus")
             }
-            .tint(.green)
+            .tint(Theme.basil)
         }
     }
 
-    private var locationMenu: some View {
-        Menu {
-            Picker("Show", selection: $locationFilter) {
-                Text("Everywhere").tag(StorageLocation?.none)
-                ForEach(StorageLocation.allCases) { location in
-                    Label(location.label, systemImage: location.symbol)
-                        .tag(StorageLocation?.some(location))
-                }
-            }
-        } label: {
-            Label(
-                "Filter",
-                systemImage: locationFilter == nil
-                    ? "line.3.horizontal.decrease.circle"
-                    : "line.3.horizontal.decrease.circle.fill"
-            )
-        }
-    }
-
-    private var emptyState: some View {
-        ContentUnavailableView {
-            Label("Your kitchen is empty", systemImage: "refrigerator")
-        } description: {
-            Text("Add items by hand, scan a receipt or fridge photo, or put away groceries from your list.")
-        } actions: {
-            Button("Scan groceries") { showingScanner = true }
-                .buttonStyle(.borderedProminent)
-            Button("Add an item") { showingAdd = true }
+    private func openScanner() {
+        if let reason = membership.paywallReason(for: .photoScan) {
+            paywall = reason
+        } else {
+            showingScanner = true
         }
     }
 
     private func addToGroceries(_ item: PantryItem) {
         context.insert(GroceryItem(name: item.name, unit: item.unit, category: item.category, note: "Running low"))
-        toast = "Added \(item.name) to your list"
+        toast = "\(item.name) added to your list"
     }
 }
 
@@ -156,32 +178,19 @@ struct PantryRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(item.category.emoji)
-                .font(.title2)
+            CategoryBadge(category: item.category)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(Theme.ink)
                 Text("\(item.quantityText) · \(item.location.label)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.inkSecondary)
             }
-            Spacer()
-            FreshnessBadge(freshness: item.freshness)
+            Spacer(minLength: 8)
+            FreshnessTag(freshness: item.freshness)
         }
+        .padding(.vertical, 3)
         .contentShape(Rectangle())
-    }
-}
-
-struct FreshnessBadge: View {
-    let freshness: Freshness
-
-    var body: some View {
-        if let text = freshness.badgeText {
-            Text(text)
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .foregroundStyle(freshness.color)
-                .background(freshness.color.opacity(0.15), in: Capsule())
-        }
     }
 }

@@ -3,6 +3,10 @@ import SwiftData
 
 @main
 struct KitchenBrainApp: App {
+    init() {
+        Appearance.apply()
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()
