@@ -9,10 +9,31 @@ struct ScannedItem: Decodable, Identifiable, Hashable {
     var category: String
     var location: String
     var shelfLifeDays: Int
+    /// Rough position of the item in the photo (0–1), for the pins; nil or negative when unknown.
+    var x: Double? = nil
+    var y: Double? = nil
     var include = true
 
     enum CodingKeys: String, CodingKey {
-        case name, quantity, unit, category, location, shelfLifeDays
+        case name, quantity, unit, category, location, shelfLifeDays, x, y
+    }
+
+    var pinPosition: CGPoint? {
+        guard let x, let y, (0...1).contains(x), (0...1).contains(y) else { return nil }
+        return CGPoint(x: x, y: y)
+    }
+
+    /// "Use tomorrow · Fish" line under each found item.
+    var detailLine: String {
+        let freshness: String
+        switch shelfLifeDays {
+        case ...0: freshness = "Keeps for months"
+        case 1: freshness = "Use tomorrow"
+        case 2...5: freshness = "Use within \(shelfLifeDays) days"
+        default: freshness = "Keeps \(shelfLifeDays) days"
+        }
+        let amount = quantity > 1 || !unit.isEmpty ? "\(Quantity.format(quantity, unit: unit)) · " : ""
+        return amount + freshness + " · " + foodCategory.label
     }
 
     var foodCategory: FoodCategory {
@@ -131,6 +152,7 @@ struct ClaudeKitchenAI: KitchenAIService {
             "steps": JSONSchema.array(JSONSchema.string(), "Short cooking steps."),
             "tip": JSONSchema.string("One practical tip, or an empty string."),
             "adaptations": JSONSchema.array(JSONSchema.string(), "One line per person who needs a change."),
+            "estimated_cost": JSONSchema.number("Rough US grocery cost in dollars for the whole recipe at these servings."),
         ])
         return JSONSchema.object(["recipes": JSONSchema.array(recipe)])
     }
@@ -166,6 +188,8 @@ struct ClaudeKitchenAI: KitchenAIService {
             "category": JSONSchema.enumeration(FoodCategory.allCases.map(\.rawValue)),
             "location": JSONSchema.enumeration(StorageLocation.allCases.map(\.rawValue)),
             "shelf_life_days": JSONSchema.integer("Days it stays good from today; 0 if shelf-stable."),
+            "x": JSONSchema.number("Horizontal center of the item in the photo, 0 (left) to 1 (right); -1 for a receipt."),
+            "y": JSONSchema.number("Vertical center of the item in the photo, 0 (top) to 1 (bottom); -1 for a receipt."),
         ])
         return JSONSchema.object([
             "items": JSONSchema.array(item),

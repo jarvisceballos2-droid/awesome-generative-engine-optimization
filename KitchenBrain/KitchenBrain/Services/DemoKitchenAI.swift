@@ -39,18 +39,23 @@ struct DemoKitchenAI: KitchenAIService {
 
     func scanGroceries(jpeg: Data?) async throws -> ScanResult {
         try await Task.sleep(for: .seconds(1.6))
+        // Matches the sample fridge photo shown during a demo scan.
         return ScanResult(
             items: [
-                ScannedItem(name: "Chicken thighs", quantity: 2, unit: "lb", category: "meat", location: "fridge", shelfLifeDays: 2),
-                ScannedItem(name: "Baby spinach", quantity: 1, unit: "bag", category: "produce", location: "fridge", shelfLifeDays: 5),
-                ScannedItem(name: "Greek yogurt", quantity: 32, unit: "oz", category: "dairy", location: "fridge", shelfLifeDays: 14),
+                ScannedItem(name: "Salmon fillets", quantity: 2, unit: "", category: "seafood", location: "fridge", shelfLifeDays: 1),
+                ScannedItem(name: "Red bell peppers", quantity: 4, unit: "", category: "produce", location: "fridge", shelfLifeDays: 5),
+                ScannedItem(name: "Cucumbers", quantity: 2, unit: "", category: "produce", location: "fridge", shelfLifeDays: 6),
+                ScannedItem(name: "Strawberries", quantity: 1, unit: "lb", category: "produce", location: "fridge", shelfLifeDays: 3),
+                ScannedItem(name: "Milk", quantity: 1, unit: "gallon", category: "dairy", location: "fridge", shelfLifeDays: 7),
                 ScannedItem(name: "Eggs", quantity: 12, unit: "", category: "dairy", location: "fridge", shelfLifeDays: 21),
-                ScannedItem(name: "Bell peppers", quantity: 3, unit: "", category: "produce", location: "fridge", shelfLifeDays: 7),
-                ScannedItem(name: "Potatoes", quantity: 3, unit: "lb", category: "produce", location: "pantry", shelfLifeDays: 21),
-                ScannedItem(name: "Black beans", quantity: 2, unit: "cans", category: "pantry", location: "pantry", shelfLifeDays: 0),
-                ScannedItem(name: "Lemons", quantity: 4, unit: "", category: "produce", location: "fridge", shelfLifeDays: 14),
+                ScannedItem(name: "Orange juice", quantity: 1, unit: "carton", category: "beverages", location: "fridge", shelfLifeDays: 7),
+                ScannedItem(name: "Kale", quantity: 1, unit: "bunch", category: "produce", location: "fridge", shelfLifeDays: 5),
+                ScannedItem(name: "Romaine lettuce", quantity: 1, unit: "head", category: "produce", location: "fridge", shelfLifeDays: 6),
+                ScannedItem(name: "Lemon curd", quantity: 1, unit: "jar", category: "pantry", location: "fridge", shelfLifeDays: 14),
+                ScannedItem(name: "Pickles", quantity: 1, unit: "jar", category: "pantry", location: "fridge", shelfLifeDays: 0),
+                ScannedItem(name: "Strawberry jam", quantity: 1, unit: "jar", category: "pantry", location: "fridge", shelfLifeDays: 0),
             ],
-            summary: "Demo scan: sample groceries. Connect AI in Settings to read your own photos."
+            summary: "Sample fridge photo. Add an API key in Settings to scan your own."
         )
     }
 
@@ -96,6 +101,7 @@ struct DemoRecipeTemplate {
     let tip: String
     /// What to make instead for someone who can't eat the main dish.
     let swap: String
+    var costPerServing: Double = 3
 
     func draft(have: [String], expiringNames: [String], household: Household) -> RecipeDraft {
         let recipeIngredients = ingredients.map { ingredient in
@@ -120,7 +126,8 @@ struct DemoRecipeTemplate {
             ingredients: recipeIngredients,
             steps: steps,
             tip: tip,
-            adaptations: adaptations(for: household)
+            adaptations: adaptations(for: household),
+            estimatedCost: costPerServing * Double(household.headcount)
         )
     }
 
@@ -191,7 +198,78 @@ enum DemoRecipeBook {
                 "Squeeze lemon over everything and serve.",
             ],
             tip: "No za'atar? Mix dried thyme, toasted sesame seeds and lemon zest.",
-            swap: "roast a tray of chickpeas with the same za'atar and lemon"
+            swap: "roast a tray of chickpeas with the same za'atar and lemon",
+            costPerServing: 3.40
+        ),
+        DemoRecipeTemplate(
+            title: "Spinach & chickpea stew",
+            summary: "A cozy tomato and chickpea stew that wilts in a whole bag of spinach. Great over rice.",
+            minutes: 30, difficulty: "easy", style: "pareve", meals: [.dinner, .lunch],
+            ingredients: [
+                DemoIngredient(name: "Chickpeas", amount: "2 cans", keyword: "chickpea", category: .pantry),
+                DemoIngredient(name: "Baby spinach", amount: "1 bag", keyword: "spinach", category: .produce),
+                DemoIngredient(name: "Crushed tomatoes", amount: "28 oz", keyword: "tomato", category: .pantry),
+                DemoIngredient(name: "Yellow onion", amount: "1", keyword: "onion", category: .produce),
+                DemoIngredient(name: "Garlic", amount: "3 cloves", keyword: "garlic", category: .produce),
+                DemoIngredient(name: "Cumin", amount: "1 tsp", keyword: "cumin", category: .spices),
+                DemoIngredient(name: "Jasmine rice", amount: "2 cups", keyword: "rice", category: .pantry),
+            ],
+            steps: [
+                "Start the rice.",
+                "Soften the onion in olive oil, about 6 minutes, then add garlic and cumin.",
+                "Add the tomatoes and drained chickpeas and simmer 15 minutes.",
+                "Stir in the spinach until it wilts, then season with salt and a squeeze of lemon.",
+                "Serve over the rice.",
+            ],
+            tip: "Mash a few chickpeas against the pot to thicken the stew.",
+            swap: "it's already plant-based",
+            costPerServing: 1.80
+        ),
+        DemoRecipeTemplate(
+            title: "Beef & broccoli",
+            summary: "Takeout-style beef and broccoli in a glossy garlic ginger sauce, over rice.",
+            minutes: 25, difficulty: "easy", style: "meat", meals: [.dinner],
+            ingredients: [
+                DemoIngredient(name: "Flank steak", amount: "1½ lb", keyword: "beef", category: .meat),
+                DemoIngredient(name: "Broccoli", amount: "2 heads", keyword: "broccoli", category: .produce),
+                DemoIngredient(name: "Garlic", amount: "3 cloves", keyword: "garlic", category: .produce),
+                DemoIngredient(name: "Ginger", amount: "1 inch", keyword: "ginger", category: .produce),
+                DemoIngredient(name: "Soy sauce", amount: "¼ cup", keyword: "soy sauce", category: .spices),
+                DemoIngredient(name: "Jasmine rice", amount: "2 cups", keyword: "rice", category: .pantry),
+            ],
+            steps: [
+                "Start the rice.",
+                "Slice the steak thinly against the grain.",
+                "Sear the beef in a very hot pan in batches, then set aside.",
+                "Stir-fry the broccoli 3 minutes with a splash of water.",
+                "Add garlic, ginger and soy sauce, return the beef and toss until glossy.",
+            ],
+            tip: "Freeze the steak for 15 minutes first; it slices much thinner.",
+            swap: "tofu and broccoli in the same sauce",
+            costPerServing: 3.90
+        ),
+        DemoRecipeTemplate(
+            title: "Mediterranean grain bowls",
+            summary: "Rice bowls with crunchy cucumber, carrots, chickpeas and a lemony yogurt sauce.",
+            minutes: 20, difficulty: "easy", style: "vegetarian", meals: [.lunch, .dinner],
+            ingredients: [
+                DemoIngredient(name: "Jasmine rice", amount: "2 cups", keyword: "rice", category: .pantry),
+                DemoIngredient(name: "Cucumber", amount: "1", keyword: "cucumber", category: .produce),
+                DemoIngredient(name: "Carrots", amount: "2", keyword: "carrot", category: .produce),
+                DemoIngredient(name: "Chickpeas", amount: "1 can", keyword: "chickpea", category: .pantry),
+                DemoIngredient(name: "Greek yogurt", amount: "1 cup", keyword: "yogurt", category: .dairy),
+                DemoIngredient(name: "Lemon", amount: "1", keyword: "lemon", category: .produce),
+            ],
+            steps: [
+                "Cook the rice and let it cool a little.",
+                "Dice the cucumber and grate the carrots.",
+                "Roast or pan-crisp the chickpeas with salt and cumin.",
+                "Stir lemon juice and salt into the yogurt.",
+                "Build bowls and spoon the sauce on top.",
+            ],
+            tip: "Warm rice with cold, crunchy vegetables is the whole point. Don't skip the lemon.",
+            swap: "tahini sauce instead of the yogurt",
+            costPerServing: 2.60
         ),
         DemoRecipeTemplate(
             title: "Lemon garlic chicken with spinach rice",

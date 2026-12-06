@@ -51,10 +51,9 @@ enum Freshness: Equatable {
 
     var color: Color {
         switch self {
-        case .expired: return Theme.coral
-        case .today: return Theme.butter
-        case .soon: return Theme.herb
-        case .fresh, .unknown: return Theme.textTertiary
+        case .expired: return Theme.expired
+        case .today, .soon: return Theme.accentText
+        case .fresh, .unknown: return Theme.inkSecondary
         }
     }
 

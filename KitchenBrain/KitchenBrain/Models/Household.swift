@@ -48,6 +48,20 @@ struct HouseRules: Codable, Equatable {
     var halal = false
     var budget = false
     var dislikes = ""
+    /// Weekly grocery budget in dollars, for the Groceries ring.
+    var weeklyBudget: Double = 90
+
+    init() {}
+
+    // Decodes each field if present, so rules saved by an older build still load.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kosher = try container.decodeIfPresent(Bool.self, forKey: .kosher) ?? false
+        halal = try container.decodeIfPresent(Bool.self, forKey: .halal) ?? false
+        budget = try container.decodeIfPresent(Bool.self, forKey: .budget) ?? false
+        dislikes = try container.decodeIfPresent(String.self, forKey: .dislikes) ?? ""
+        weeklyBudget = try container.decodeIfPresent(Double.self, forKey: .weeklyBudget) ?? 90
+    }
 
     var summary: String? {
         var parts: [String] = []
@@ -63,7 +77,17 @@ struct HouseRules: Codable, Equatable {
 /// Deliberately not `Codable` itself: a type that is both `Codable` and `RawRepresentable`
 /// picks up the standard library's raw-value coding and would recurse.
 struct Household: Equatable, RawRepresentable {
-    static let storageKey = "household.v1"
+    /// No dots: AppStorage watches UserDefaults by key path, and a dot would split it.
+    static let storageKey = "householdV1"
+    private static let oldStorageKey = "household.v1"
+
+    /// Carries a household saved by an earlier build over to the new key.
+    static func migrateStorageKey(_ defaults: UserDefaults = .standard) {
+        guard defaults.string(forKey: storageKey) == nil,
+              let old = defaults.string(forKey: oldStorageKey) else { return }
+        defaults.set(old, forKey: storageKey)
+        defaults.removeObject(forKey: oldStorageKey)
+    }
 
     var members: [HouseholdMember]
     var rules: HouseRules

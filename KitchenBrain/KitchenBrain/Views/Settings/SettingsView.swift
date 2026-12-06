@@ -1,9 +1,10 @@
 import SwiftUI
 import SwiftData
 
-/// Plan, household, AI connection and data tools. Pushed from the Tonight screen.
+/// Plan, household, AI connection and data tools. Shown as a sheet from Tonight, inside a NavigationStack.
 struct SettingsView: View {
     @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
     @AppStorage(Household.storageKey) private var household = Household()
 
     @State private var apiKeyInput = ""
@@ -27,21 +28,24 @@ struct SettingsView: View {
                 NavigationLink {
                     HouseholdView()
                 } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(household.headcountLabel)
-                            .font(Brand.font(17, .heavy))
-                            .foregroundStyle(Theme.text)
-                        Text(household.members.map(\.name).joined(separator: ", ") + (household.rules.summary.map { " · \($0)" } ?? ""))
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.textSecondary)
-                            .lineLimit(2)
+                    HStack(spacing: 12) {
+                        AvatarStack(members: household.members)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(household.headcountLabel)
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(Theme.ink)
+                            Text(household.members.map(\.name).joined(separator: ", ") + (household.rules.summary.map { " · \($0)" } ?? ""))
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.inkSecondary)
+                                .lineLimit(2)
+                        }
                     }
                     .padding(.vertical, 4)
                 }
             } header: {
                 Text("Who's eating")
             }
-            .listRowBackground(Theme.surface)
+            .listRowBackground(Theme.card)
 
             aiSection
 
@@ -50,27 +54,31 @@ struct SettingsView: View {
                     SampleData.load(into: context)
                     toast = "Sample kitchen loaded"
                 }
-                .foregroundStyle(Theme.coral)
+                .foregroundStyle(Theme.accentText)
                 Button("Erase all data", role: .destructive) {
                     confirmErase = true
                 }
             } header: {
                 Text("Data")
             }
-            .listRowBackground(Theme.surface)
+            .listRowBackground(Theme.card)
 
             Section {
                 LabeledContent("Version", value: Bundle.main.appVersion)
-                LabeledContent("Typeface", value: "Bricolage Grotesque (OFL)")
             } header: {
                 Text("About")
             }
-            .listRowBackground(Theme.surface)
+            .listRowBackground(Theme.card)
         }
         .kitchenBackground()
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done") { dismiss() }
+            }
+        }
         .onAppear {
             keySource = APIKeyStore.source
             model = ClaudeModel.selected
@@ -98,28 +106,27 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(Membership.demoAllAccess ? "All access" : "\(membership.plan.name) plan")
-                        .font(Brand.font(24, .heavy))
-                        .tracking(-0.6)
-                        .foregroundStyle(Theme.onCoral)
+                        .font(Theme.serif(26))
+                        .foregroundStyle(Color.white)
                     Spacer()
                     Text(Membership.demoAllAccess ? "Demo" : membership.plan.priceLabel)
-                        .font(Brand.font(14, .semibold))
-                        .foregroundStyle(Theme.onCoral)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.7))
                 }
                 Text(Membership.demoAllAccess
                      ? "Everything is unlocked for your testing. Nothing is charged or counted."
                      : "\(membership.creditsRemaining) of \(membership.effectivePlan.monthlyCredits) credits left · resets \(membership.renewsOn.formatted(date: .abbreviated, time: .omitted))")
                     .font(.system(size: 14))
-                    .foregroundStyle(Theme.onCoral)
+                    .foregroundStyle(Color.white.opacity(0.8))
             }
             .padding(.vertical, 8)
-            .listRowBackground(Theme.coral)
+            .listRowBackground(Theme.ink)
 
             Button("See the plans customers get") {
                 paywall = .browse
             }
-            .foregroundStyle(Theme.coral)
-            .listRowBackground(Theme.surface)
+            .foregroundStyle(Theme.accentText)
+            .listRowBackground(Theme.card)
         } header: {
             Text("Your plan")
         }
@@ -130,14 +137,14 @@ struct SettingsView: View {
             HStack(spacing: 12) {
                 Image(systemName: keySource == .missing ? "sparkles" : "checkmark.seal.fill")
                     .font(.system(size: 18))
-                    .foregroundStyle(keySource == .missing ? Theme.butter : Theme.herb)
+                    .foregroundStyle(keySource == .missing ? Theme.accentText : Color(hex: 0x4E7D3A))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(statusTitle)
-                        .font(Brand.font(16, .semibold))
-                        .foregroundStyle(Theme.text)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
                     Text(statusDetail)
                         .font(.system(size: 13))
-                        .foregroundStyle(Theme.textSecondary)
+                        .foregroundStyle(Theme.inkSecondary)
                 }
             }
             .padding(.vertical, 4)
@@ -149,7 +156,7 @@ struct SettingsView: View {
             }
             Text(model.note)
                 .font(.system(size: 13))
-                .foregroundStyle(Theme.textSecondary)
+                .foregroundStyle(Theme.inkSecondary)
 
             switch keySource {
             case .personal:
@@ -168,7 +175,7 @@ struct SettingsView: View {
                         toast = "Claude connected"
                     }
                 }
-                .foregroundStyle(Theme.coral)
+                .foregroundStyle(Theme.accentText)
                 .disabled(trimmedKey.isEmpty)
             }
         } header: {
@@ -176,7 +183,7 @@ struct SettingsView: View {
         } footer: {
             Text("Without a key, Kitchen Brain uses free demo answers. A key is stored in this device's Keychain and sent only to api.anthropic.com.")
         }
-        .listRowBackground(Theme.surface)
+        .listRowBackground(Theme.card)
     }
 
     private var statusTitle: String {
@@ -233,13 +240,13 @@ struct HouseholdView: View {
                 } label: {
                     Label("Add someone", systemImage: "person.badge.plus")
                 }
-                .foregroundStyle(Theme.coral)
+                .foregroundStyle(Theme.accentText)
             } header: {
                 Text("At the table · \(household.headcountLabel)")
             } footer: {
                 Text("Kitchen Brain plans one meal for everyone and adds a swap for anyone who can't eat it. Swipe left to remove someone.")
             }
-            .listRowBackground(Theme.surface)
+            .listRowBackground(Theme.card)
 
             Section {
                 Toggle("Kosher: keep meat and dairy apart", isOn: ruleBinding(\.kosher))
@@ -249,8 +256,19 @@ struct HouseholdView: View {
             } header: {
                 Text("House rules")
             }
-            .listRowBackground(Theme.surface)
-            .tint(Theme.coral)
+            .listRowBackground(Theme.card)
+            .tint(Theme.accent)
+
+            Section {
+                Stepper(value: $household.rules.weeklyBudget, in: 20...1000, step: 10) {
+                    LabeledContent("Weekly groceries", value: household.rules.weeklyBudget.formatted(.currency(code: "USD").precision(.fractionLength(0))))
+                }
+            } header: {
+                Text("Budget")
+            } footer: {
+                Text("The ring on Groceries compares your list with this.")
+            }
+            .listRowBackground(Theme.card)
         }
         .kitchenBackground()
         .navigationTitle("Household")
@@ -294,13 +312,13 @@ struct MemberRow: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 Text(initial)
-                    .font(Brand.font(17, .heavy))
-                    .foregroundStyle(Theme.onCoral)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
                     .frame(width: 38, height: 38)
-                    .background(Theme.coral, in: Circle())
+                    .background(Theme.avatarPeach, in: Circle())
                 TextField("Name", text: $member.name)
-                    .font(Brand.font(18, .heavy))
-                    .foregroundStyle(Theme.text)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
             }
             Picker("Diet", selection: $member.diet) {
                 ForEach(Diet.allCases) { diet in

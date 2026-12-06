@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-chickpea-stew.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

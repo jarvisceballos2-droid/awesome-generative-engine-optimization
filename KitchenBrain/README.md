@@ -1,6 +1,6 @@
 # Kitchen Brain
 
-An AI sous chef for iPhone. It knows what's in your fridge and who's at your table, plans one dinner that works for everyone, uses food before it goes bad, and keeps the grocery list. It started as the **Mise** concept (pitch deck and design directions from Dec 1, 2026). This build uses design direction **C · The Pantry**.
+An AI sous chef for iPhone. It knows what's in your fridge and who's at your table, plans one dinner that works for everyone, uses food before it goes bad, and keeps the grocery list. It started as the **Mise** concept (pitch deck and design directions from Dec 1, 2026). The look follows the owner's reference mockup: light, photo-first, one tomato-orange accent.
 
 Native SwiftUI + SwiftData, iOS 17+, no third-party code.
 
@@ -8,18 +8,22 @@ Native SwiftUI + SwiftData, iOS 17+, no third-party code.
 
 | Tab | What it does |
 |---|---|
-| **Tonight** | A coral card with tonight's dinner for your whole household: how many of the ingredients you have, what it uses up, and a swap for anyone who can't eat it ("Maya (vegan): roast chickpeas with the same za'atar"). **Cook it** opens the recipe; shuffle shows the next idea. Below: your fridge as colored tiles, then **Scan groceries** and **Ask the kitchen**. The people button opens Settings. |
-| **Fridge** | Everything you have. Tiles up top for food to use first (yellow = today, green = next few days, coral = expired), then every item by aisle. Search, filter by fridge, freezer, pantry or counter, and swipe left to delete or to add an item to the list. |
-| **Week** | The next 7 dinners. Tap a day to plan a saved recipe, or plan one from a recipe's page. Saved recipes are listed below. |
-| **List** | Grocery list by aisle. Type `2 lb chicken thighs` to add, check items off, then **Put away** moves them into the fridge with expiration dates. Share it as text. |
+| **Tonight** | A big photo card with tonight's pick for the whole household: what expires first ("Chicken thighs expire tomorrow"), how many ingredients you have, time, servings and style. **Let's Cook** opens the recipe; shuffle shows the next idea. **Also Good Tonight** has more ideas, then **Scan groceries** and **Ask the kitchen**. The faces at the top open Settings. |
+| **Kitchen** | Everything you have, by aisle. **Use Soon** cards up top, search, filters for fridge, freezer, pantry or counter, and swipe left to delete or to add an item to Groceries. |
+| **Plan** | The next 7 dinners with photos. Tap an empty day to plan a saved recipe. Saved recipes are listed below. |
+| **Groceries** | A budget ring (your list vs. the weekly budget, from typical store prices), **You'll run out soon** suggestions, and the list by aisle. Type `2 lb chicken thighs` to add, check items off, then **Put checked away** moves them into the kitchen with expiration dates. **Send** shares the list. |
+
+**Recipe page:** full photo, then time, servings (− / + rescales every amount) and cost per plate; ingredients with what you have checked and **Add to list** for the rest; a note for anyone at the table who needs a swap; the method and a tip. **Start Cooking** opens cooking mode: one big step at a time, a timer when a step mentions minutes, and the screen stays awake. The bookmark saves the recipe; the calendar button plans it for a day.
+
+**Scan:** take or pick a photo (or try the sample fridge). Each item found gets a pin on the photo, then a review list where you tap to leave things out, and **Add to Kitchen**.
 
 **Settings** (people button on Tonight) holds your plan, the **household** (names, diets, allergies, plus kosher, halal and budget rules), AI connection, model choice, the sample kitchen and erase-all.
 
 ## Demo mode: everything works, free
 
 - **All access.** `Membership.demoAllAccess = true` in `Models/Membership.swift` unlocks every feature and counts nothing. There is no login. Set it to `false` to see the real Free, Student and Plus limits.
-- **Demo answers.** With no API key, the AI is replaced by built-in answers: dinner ideas picked from a recipe book by what's in your fridge and what expires first, following kosher rules and your household's diets and allergies. There's also a sample scan and canned chat answers. A note on the Tonight screen says when demo answers are on.
-- **Sample data.** Settings → **Load sample kitchen and family** fills the fridge and the list, and adds the household from the deck (Me, Sam, Maya who's vegan, and Eli who's allergic to tree nuts).
+- **Demo answers.** With no API key, the AI is replaced by built-in answers: dinner ideas picked from a recipe book by what's in your fridge and what expires first, following kosher rules and your household's diets and allergies. There's also a sample fridge scan and canned chat answers. A note on the Tonight screen says when demo answers are on.
+- **Sample data.** Settings → **Load sample kitchen and family** fills the kitchen and the grocery list, and adds the household from the deck (Me, Sam, Maya who's vegan, and Eli who's allergic to tree nuts).
 
 ## Real AI
 
@@ -51,7 +55,7 @@ Credits: dinner ideas 3, scan 2, chat 1. How to make this pay for itself each mo
 
 ## Design
 
-The palette is warm near-black (`#141312`), coral for tonight's dinner (`#FF6B4A`), and food colors for freshness (butter `#FFD166`, herb `#7BD389`, sky `#6EC1FF`, plum `#C3A6FF`). The type is Bricolage Grotesque, bundled under the SIL Open Font License (`Fonts/BricolageGrotesque-OFL.txt`). There's a floating pill tab bar, rounded tiles and pill buttons. Colors, fonts and shared components are in `Views/Shared/`.
+Warm light gray background (`#F3F1EE`), white cards, near-black text (`#1C1B1A`) and one tomato-orange accent (`#DC4A22`). Dish names are set in the system serif (New York), everything else in SF Pro. Food photos lead every screen, with a floating white tab bar. Colors and shared components are in `Views/Shared/`. The demo dish photos are cropped from the reference mockup; replace them with your own shots for release.
 
 ## Layout
 
@@ -60,20 +64,18 @@ KitchenBrain/
 ├── KitchenBrain.xcodeproj
 ├── docs/MONTHLY-PLAN.md          # subscriptions, server, credits, AI cost per plan
 └── KitchenBrain/                 # every file here is in the app automatically
-    ├── KitchenBrainApp.swift     # app entry, data store, fonts
-    ├── ContentView.swift         # four tabs + pill tab bar
-    ├── Models/                   # fridge items, list, recipes, household, plans and credits
+    ├── KitchenBrainApp.swift     # app entry, data store
+    ├── ContentView.swift         # four tabs + floating tab bar
+    ├── Models/                   # kitchen items, groceries, recipes, household, plans and credits
     ├── Services/                 # Claude client, prompts, demo answers, key storage
-    ├── Views/Tonight|Fridge|Week|List|Settings|Plans|Shared
-    ├── Fonts/                    # Bricolage Grotesque + license
-    └── Assets.xcassets
+    ├── Views/Tonight|Kitchen|PlanTab|Groceries|Settings|Plans|Shared
+    └── Assets.xcassets           # icon, accent, dish photos, sample fridge
 ```
 
-Launch arguments for demos and screenshots: `-sampleKitchen YES` loads the sample kitchen into an empty app; `-startTab tonight|fridge|week|list` opens on that tab.
+Launch arguments for demos and screenshots: `-sampleKitchen YES` loads the sample kitchen into an empty app; `-startTab tonight|kitchen|plan|groceries` opens on that tab.
 
 ## Next
 
-- Cooking mode with step timers (from the deck's MVP list)
 - Server + StoreKit 2 subscriptions (see the monthly plan)
-- Send the list to Instacart or Kroger
+- Send the list straight to Instacart or Kroger (their partner APIs)
 - Expiration reminders, receipt history, shared family list

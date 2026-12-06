@@ -29,9 +29,9 @@ struct PantryItemEditor: View {
             Form {
                 Section {
                     HStack(spacing: 12) {
-                        CategoryBadge(category: category, size: 44)
+                        CategoryIcon(category: category, size: 44)
                         TextField("What is it?", text: $name)
-                            .font(Brand.font(22, .heavy))
+                            .font(Theme.serif(24))
                             .onChange(of: name) { _, newValue in
                                 guessDetails(from: newValue)
                             }
@@ -39,7 +39,7 @@ struct PantryItemEditor: View {
                     .padding(.vertical, 4)
                     HStack {
                         Text("Amount")
-                            .foregroundStyle(Theme.textSecondary)
+                            .foregroundStyle(Theme.inkSecondary)
                         Spacer()
                         TextField("1", value: $quantity, format: .number)
                             .keyboardType(.decimalPad)
@@ -52,7 +52,7 @@ struct PantryItemEditor: View {
                             .labelsHidden()
                     }
                 }
-                .listRowBackground(Theme.surface)
+                .listRowBackground(Theme.card)
 
                 Section {
                     Picker("Category", selection: userEdit($category)) {
@@ -68,11 +68,11 @@ struct PantryItemEditor: View {
                 } header: {
                     Text("Where it goes")
                 }
-                .listRowBackground(Theme.surface)
+                .listRowBackground(Theme.card)
 
                 Section {
                     Toggle("Expiration date", isOn: userEdit($hasExpiry).animation())
-                        .tint(Theme.coral)
+                        .tint(Theme.accent)
                     if hasExpiry {
                         DatePicker("Good until", selection: userEdit($expiresOn), displayedComponents: .date)
                     }
@@ -83,14 +83,14 @@ struct PantryItemEditor: View {
                         Text("Estimated from the kind of food. Change it if you know better.")
                     }
                 }
-                .listRowBackground(Theme.surface)
+                .listRowBackground(Theme.card)
 
                 Section {
                     TextField("Optional", text: $notes, axis: .vertical)
                 } header: {
                     Text("Notes")
                 }
-                .listRowBackground(Theme.surface)
+                .listRowBackground(Theme.card)
 
                 if let item {
                     Section {
@@ -100,11 +100,11 @@ struct PantryItemEditor: View {
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    .listRowBackground(Theme.surface)
+                    .listRowBackground(Theme.card)
                 }
             }
             .kitchenBackground()
-            .navigationTitle(item == nil ? "Add to fridge" : "Edit item")
+            .navigationTitle(item == nil ? "Add to kitchen" : "Edit item")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

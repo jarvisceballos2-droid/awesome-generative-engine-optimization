@@ -13,6 +13,7 @@ struct ChatMessage: Identifiable, Equatable {
 
 /// "Ask the kitchen": free-form questions answered with the fridge and household in mind.
 struct ChatView: View {
+    @Environment(\.dismiss) private var dismiss
     @Query(sort: \PantryItem.name) private var pantry: [PantryItem]
     @AppStorage(Household.storageKey) private var household = Household()
 
@@ -50,10 +51,10 @@ struct ChatView: View {
                     if isSending {
                         HStack(spacing: 8) {
                             ProgressView()
-                                .tint(Theme.text)
+                                .tint(Theme.ink)
                             Text("Thinking…")
                                 .font(.system(size: 15))
-                                .foregroundStyle(Theme.textSecondary)
+                                .foregroundStyle(Theme.inkSecondary)
                         }
                         .padding(.horizontal, 4)
                     }
@@ -76,6 +77,11 @@ struct ChatView: View {
         .navigationTitle("Ask the kitchen")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done") { dismiss() }
+            }
+        }
         .sheet(item: $paywall) { reason in
             PlansView(reason: reason)
         }
@@ -89,12 +95,11 @@ struct ChatView: View {
     private var intro: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Ask anything\nabout tonight.")
-                .font(Brand.font(36, .heavy))
-                .tracking(-1.2)
-                .foregroundStyle(Theme.text)
+                .font(Theme.serif(34))
+                .foregroundStyle(Theme.ink)
             Text("Kitchen Brain knows what's in your fridge and who's eating (\(household.headcountLabel)).")
                 .font(.system(size: 15))
-                .foregroundStyle(Theme.textSecondary)
+                .foregroundStyle(Theme.inkSecondary)
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(starters, id: \.self) { starter in
                     Button {
@@ -102,15 +107,15 @@ struct ChatView: View {
                     } label: {
                         HStack {
                             Text(starter)
-                                .font(Brand.font(16, .semibold))
-                                .foregroundStyle(Theme.text)
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(Theme.ink)
                                 .multilineTextAlignment(.leading)
                             Spacer()
                             Image(systemName: "arrow.up.right")
                                 .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(Theme.coral)
+                                .foregroundStyle(Theme.accentText)
                         }
-                        .surfaceCard(padding: 16, radius: 18)
+                        .card(padding: 16, radius: 18)
                     }
                     .buttonStyle(.plain)
                 }
@@ -124,18 +129,18 @@ struct ChatView: View {
             TextField("Ask about recipes, storage, swaps…", text: $draft, axis: .vertical)
                 .lineLimit(1...5)
                 .focused($inputFocused)
-                .foregroundStyle(Theme.text)
+                .foregroundStyle(Theme.ink)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             Button {
                 send(draft)
             } label: {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(Theme.onCoral)
+                    .foregroundStyle(Color.white)
                     .frame(width: 46, height: 46)
-                    .background(Theme.coral, in: Circle())
+                    .background(Theme.accent, in: Circle())
             }
             .disabled(!canSend)
             .opacity(canSend ? 1 : 0.4)
@@ -153,7 +158,6 @@ struct ChatView: View {
         )
     }
 
-    @MainActor
     private func send(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isSending else { return }
@@ -210,9 +214,9 @@ struct ChatBubble: View {
                 .textSelection(.enabled)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .foregroundStyle(isUser ? Theme.onCoral : Theme.text)
+                .foregroundStyle(isUser ? Color.white : Theme.ink)
                 .background(
-                    isUser ? Theme.coral : Theme.surface,
+                    isUser ? Theme.ink : Theme.card,
                     in: RoundedRectangle(cornerRadius: 22, style: .continuous)
                 )
             if !isUser {

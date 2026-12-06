@@ -2,22 +2,31 @@ import SwiftUI
 import SwiftData
 
 enum AppTab: String, CaseIterable, Identifiable, Hashable {
-    case tonight, fridge, week, list
+    case tonight, kitchen, plan, groceries
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .tonight: return "Tonight"
-        case .fridge: return "Fridge"
-        case .week: return "Week"
-        case .list: return "List"
+        case .kitchen: return "Kitchen"
+        case .plan: return "Plan"
+        case .groceries: return "Groceries"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .tonight: return "fork.knife"
+        case .kitchen: return "refrigerator"
+        case .plan: return "calendar"
+        case .groceries: return "list.bullet"
         }
     }
 }
 
-/// The four tabs from the draft, under a floating pill tab bar.
-/// All tabs stay alive so each keeps its place when you switch.
+/// Four tabs under a floating white tab bar. All tabs stay alive so each keeps its place.
+/// Detail screens open full screen, so the tab bar never covers them.
 struct ContentView: View {
     @Environment(\.modelContext) private var context
     @State private var selection: AppTab = LaunchOptions.startTab ?? .tonight
@@ -25,16 +34,16 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             tab(.tonight) { TonightView(selection: $selection) }
-            tab(.fridge) { FridgeView() }
-            tab(.week) { WeekView() }
-            tab(.list) { GroceryListView() }
+            tab(.kitchen) { KitchenView() }
+            tab(.plan) { PlanView() }
+            tab(.groceries) { GroceriesView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            PillTabBar(selection: $selection)
+            FloatingTabBar(selection: $selection)
         }
         .background(Theme.bg.ignoresSafeArea())
-        .tint(Theme.coral)
-        .preferredColorScheme(.dark)
+        .tint(Theme.accent)
+        .preferredColorScheme(.light)
         .task {
             LaunchOptions.loadSampleKitchenIfRequested(into: context)
         }
@@ -49,44 +58,43 @@ struct ContentView: View {
     }
 }
 
-/// The rounded tab bar from the draft: cream pill on the selected tab.
-struct PillTabBar: View {
+/// White floating bar; the selected tab is orange on a soft orange tile.
+struct FloatingTabBar: View {
     @Binding var selection: AppTab
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             ForEach(AppTab.allCases) { tab in
                 let isSelected = tab == selection
                 Button {
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        selection = tab
-                    }
+                    selection = tab
                 } label: {
-                    Text(tab.title)
-                        .font(Brand.font(14, .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .foregroundStyle(isSelected ? Theme.bg : Theme.tabInactive)
-                        .background(isSelected ? Theme.text : Color.clear, in: Capsule())
-                        .contentShape(Capsule())
+                    VStack(spacing: 4) {
+                        Image(systemName: tab.symbol)
+                            .font(.system(size: 19, weight: .medium))
+                        Text(tab.title)
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(isSelected ? Theme.accentText : Theme.ink)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 56)
+                    .background(isSelected ? Theme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
         .padding(6)
-        .background(Theme.surface, in: Capsule())
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .shadow(color: Color.black.opacity(0.08), radius: 16, y: 4)
         .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
-        .background(
-            LinearGradient(colors: [Theme.bg.opacity(0), Theme.bg], startPoint: .top, endPoint: .center)
-                .ignoresSafeArea()
-        )
+        .padding(.top, 6)
+        .padding(.bottom, 2)
     }
 }
 
-/// Launch arguments for demos and screenshots, e.g. `-sampleKitchen YES -startTab fridge`.
+/// Launch arguments for demos and screenshots, e.g. `-sampleKitchen YES -startTab groceries`.
 /// iOS reads `-key value` launch arguments into UserDefaults, so they are looked up there.
 enum LaunchOptions {
     static var startTab: AppTab? {

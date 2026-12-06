@@ -12,26 +12,28 @@ struct PlansView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Plans")
-                        .font(Brand.font(46, .heavy))
-                        .tracking(-1.6)
-                        .foregroundStyle(Theme.text)
+                    VStack(alignment: .leading, spacing: 2) {
+                        SmallCaps("Kitchen Brain")
+                        Text("Plans")
+                            .font(Theme.title())
+                            .foregroundStyle(Theme.ink)
+                    }
 
                     if Membership.demoAllAccess {
-                        Label("Your demo has everything unlocked. This is what customers will choose from.", systemImage: "lock.open.fill")
+                        Label("Your demo has everything unlocked. This is what customers will choose from.", systemImage: "lock.open")
                             .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(Theme.onButter)
+                            .foregroundStyle(Theme.accentText)
                             .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Theme.butter, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     } else if let message = reason.message {
                         Text(message)
                             .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(Theme.coral)
+                            .foregroundStyle(Theme.accentText)
                     } else {
-                        Text("Your fridge and grocery list are always free. Plans add AI and more of your household.")
+                        Text("Your kitchen and grocery list are always free. Plans add AI and more of your household.")
                             .font(.system(size: 15))
-                            .foregroundStyle(Theme.textSecondary)
+                            .foregroundStyle(Theme.inkSecondary)
                     }
 
                     ForEach(Plan.allCases) { plan in
@@ -45,7 +47,7 @@ struct PlansView: View {
 
                     Text("Demo build: choosing a plan doesn't charge anything. Real subscriptions will go through the App Store.")
                         .font(.system(size: 13))
-                        .foregroundStyle(Theme.textTertiary)
+                        .foregroundStyle(Theme.inkTertiary)
                 }
                 .padding(20)
             }
@@ -61,26 +63,28 @@ struct PlansView: View {
 
     private var creditGuide: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(title: "What credits buy")
+            Text("What credits buy")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(Theme.ink)
             ForEach(AIFeature.allCases) { feature in
                 HStack(spacing: 12) {
                     Image(systemName: feature.symbol)
-                        .foregroundStyle(Theme.coral)
+                        .foregroundStyle(Theme.accentText)
                         .frame(width: 24)
                     Text(feature.name)
                         .font(.system(size: 15))
-                        .foregroundStyle(Theme.text)
+                        .foregroundStyle(Theme.ink)
                     Spacer()
                     Text(feature.credits == 1 ? "1 credit" : "\(feature.credits) credits")
-                        .font(Brand.font(14, .semibold))
-                        .foregroundStyle(Theme.textSecondary)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Theme.inkSecondary)
                 }
             }
             Text("Credits reset every month. Failed requests don't use any.")
                 .font(.system(size: 12))
-                .foregroundStyle(Theme.textTertiary)
+                .foregroundStyle(Theme.inkTertiary)
         }
-        .surfaceCard()
+        .card(padding: 18, radius: 22)
     }
 }
 
@@ -91,69 +95,64 @@ struct PlanCard: View {
 
     private var isCurrent: Bool { plan == currentPlan && !Membership.demoAllAccess }
 
-    private var fill: Color {
-        switch plan {
-        case .free: return Theme.surface
-        case .student: return Theme.sky
-        case .plus: return Theme.coral
-        }
-    }
-
-    private var ink: Color {
-        switch plan {
-        case .free: return Theme.text
-        case .student: return Theme.onSky
-        case .plus: return Theme.onCoral
-        }
-    }
+    /// Plus is the black card; the others are white.
+    private var isFeatured: Bool { plan == .plus }
+    private var ink: Color { isFeatured ? .white : Theme.ink }
+    private var secondary: Color { isFeatured ? Color.white.opacity(0.7) : Theme.inkSecondary }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
+                    if isFeatured {
+                        SmallCaps("Most households", color: Theme.accent)
+                    }
                     Text(plan.name)
-                        .font(Brand.font(30, .heavy))
-                        .tracking(-0.8)
+                        .font(Theme.serif(30))
+                        .foregroundStyle(ink)
                     Text(plan.tagline)
-                        .font(.system(size: 14, weight: .medium))
-                        .opacity(0.8)
+                        .font(.system(size: 14))
+                        .foregroundStyle(secondary)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 0) {
                     Text(plan.priceLabel)
-                        .font(Brand.font(30, .heavy))
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundStyle(ink)
                     Text(plan.priceNote)
                         .font(.system(size: 12))
-                        .opacity(0.75)
+                        .foregroundStyle(secondary)
                 }
             }
 
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(plan.perks, id: \.self) { perk in
-                    HStack(alignment: .top, spacing: 8) {
+                    HStack(alignment: .top, spacing: 10) {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 12, weight: .heavy))
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Theme.accent)
                             .padding(.top, 3)
                         Text(perk)
                             .font(.system(size: 15))
+                            .foregroundStyle(ink)
                     }
                 }
             }
 
             if isCurrent {
                 Text("Your plan")
-                    .font(Brand.font(16, .semibold))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(secondary)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 50)
-                    .overlay(Capsule().strokeBorder(ink, lineWidth: 2))
+                    .frame(height: 52)
+                    .overlay(Capsule().strokeBorder(secondary, lineWidth: 1.5))
             } else {
                 Button(plan.rank > currentPlan.rank ? "Get \(plan.name)" : "Switch to \(plan.name)", action: choose)
-                    .buttonStyle(.pill(fill: plan == .free ? Theme.text : ink, ink: plan == .free ? Theme.bg : fill))
+                    .buttonStyle(isFeatured ? FilledPillStyle() : FilledPillStyle(fill: Theme.ink, ink: .white))
             }
         }
-        .foregroundStyle(ink)
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(fill, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .background(isFeatured ? Theme.ink : Theme.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 }

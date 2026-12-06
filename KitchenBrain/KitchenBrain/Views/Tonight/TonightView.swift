@@ -1,7 +1,7 @@
 import SwiftUI
 import SwiftData
 
-/// "Tonight": the dinner card from the draft, the fridge at a glance, and the AI tools.
+/// "Tonight": the big photo card with tonight's pick, more ideas, and the AI tools.
 struct TonightView: View {
     @Binding var selection: AppTab
 
@@ -14,8 +14,9 @@ struct TonightView: View {
     @State private var mealType: MealType = .forNow
     @State private var preferences = ""
     @State private var prioritizeExpiring = true
+    @State private var openRecipe: RecipeDraft?
     @State private var showingOptions = false
-    @State private var cooking: RecipeDraft?
+    @State private var showingAllIdeas = false
     @State private var showingScanner = false
     @State private var showingChat = false
     @State private var showingSettings = false
@@ -31,84 +32,80 @@ struct TonightView: View {
             .sorted { ($0.daysUntilExpiry ?? Int.max) < ($1.daysUntilExpiry ?? Int.max) }
     }
 
-    /// Up to six tiles: what needs eating first, then the rest.
-    private var fridgePreview: [PantryItem] {
-        let rest = pantry
-            .filter { !$0.freshness.needsAttention }
-            .sorted { ($0.daysUntilExpiry ?? Int.max) < ($1.daysUntilExpiry ?? Int.max) }
-        return Array((urgent + rest).prefix(6))
-    }
-
     private var currentIdea: RecipeDraft? {
         ideas.indices.contains(current) ? ideas[current] : nil
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    header
-                    heroCard
-                        .padding(.top, 18)
-                    if ideas.count > 1 {
-                        moreIdeas
-                            .padding(.top, 12)
-                    }
-                    fridgeSection
-                        .padding(.top, 26)
-                    toolsSection
-                        .padding(.top, 26)
-                    if usingDemoAI {
-                        demoNote
-                            .padding(.top, 16)
-                    }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                heroCard
+                    .padding(.top, 16)
+                if ideas.count > 1 {
+                    alsoGood
+                        .padding(.top, 28)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
+                tools
+                    .padding(.top, 28)
+                if usingDemoAI {
+                    demoNote
+                        .padding(.top, 14)
+                }
             }
-            .background(Theme.bg)
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(isPresented: $showingChat) {
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
+        }
+        .background(Theme.bg)
+        .fullScreenCover(item: $openRecipe) { recipe in
+            RecipeDetailView(draft: recipe, saved: nil)
+        }
+        .fullScreenCover(isPresented: $showingScanner) {
+            ScanGroceriesView()
+        }
+        .sheet(isPresented: $showingChat) {
+            NavigationStack {
                 ChatView()
             }
-            .navigationDestination(isPresented: $showingSettings) {
+        }
+        .sheet(isPresented: $showingSettings) {
+            NavigationStack {
                 SettingsView()
             }
-            .sheet(item: $cooking) { idea in
-                NavigationStack {
-                    RecipeDetailView(draft: idea, saved: nil)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Close") { cooking = nil }
-                            }
-                        }
-                }
+        }
+        .sheet(isPresented: $showingAllIdeas) {
+            AllIdeasSheet(ideas: ideas) { index in
+                current = index
+                showingAllIdeas = false
             }
-            .sheet(isPresented: $showingScanner) {
-                ScanGroceriesView()
+        }
+        .sheet(isPresented: $showingOptions) {
+            TonightOptionsSheet(
+                mealType: $mealType,
+                preferences: $preferences,
+                prioritizeExpiring: $prioritizeExpiring
+            ) {
+                showingOptions = false
+                plan()
             }
-            .sheet(isPresented: $showingOptions) {
-                TonightOptionsSheet(
-                    mealType: $mealType,
-                    preferences: $preferences,
-                    prioritizeExpiring: $prioritizeExpiring
-                ) {
-                    showingOptions = false
-                    plan()
-                }
-                .presentationDetents([.medium])
-            }
-            .sheet(item: $paywall) { reason in
-                PlansView(reason: reason)
-            }
-            .alert("Kitchen Brain hit a snag", isPresented: errorIsPresented) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(errorMessage ?? "")
-            }
-            .onAppear {
-                usingDemoAI = KitchenAI.isUsingDemo
+            .presentationDetents([.medium])
+        }
+        .sheet(item: $paywall) { reason in
+            PlansView(reason: reason)
+        }
+        .alert("Kitchen Brain hit a snag", isPresented: errorIsPresented) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "")
+        }
+        .onAppear {
+            usingDemoAI = KitchenAI.isUsingDemo
+        }
+        .task(id: pantry.isEmpty) {
+            // Plan as soon as there's food, so Tonight opens with a pick ready.
+            if ideas.isEmpty && !pantry.isEmpty && !isPlanning {
+                plan()
             }
         }
     }
@@ -116,76 +113,111 @@ struct TonightView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 10) {
-            ScreenTitle(title: "Tonight") {
-                Text("\(Date.now.formatted(.dateTime.weekday(.abbreviated))) · \(household.headcountLabel)")
-                    .font(Brand.font(14, .regular))
-                    .foregroundStyle(Theme.textSecondary)
-            }
+        ScreenHeader(eyebrow: Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day()), title: "Tonight") {
             Button {
                 showingSettings = true
             } label: {
-                Image(systemName: "person.2.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Theme.text)
-                    .frame(width: 40, height: 40)
-                    .background(Theme.surface, in: Circle())
+                AvatarStack(members: household.members)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Household and settings")
+            .padding(.bottom, 4)
         }
     }
 
-    // MARK: Dinner card
+    // MARK: Hero
 
     private var heroCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if isPlanning {
-                planningContent
-            } else if let idea = currentIdea {
-                ideaContent(idea)
-            } else {
-                promptContent
+        let idea = currentIdea
+        return ZStack(alignment: .bottomLeading) {
+            DishPhoto(title: idea?.title ?? "Za'atar chicken")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+            LinearGradient(
+                colors: [Color.black.opacity(0.05), Color.black.opacity(0.12), Color.black.opacity(0.8)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            VStack(alignment: .leading, spacing: 0) {
+                if let tag = expiryTag(for: idea) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(Theme.accent)
+                            .frame(width: 7, height: 7)
+                        Text(tag)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.white)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .background(Color.black.opacity(0.45), in: Capsule())
+                }
+                Spacer(minLength: 0)
+                heroText(idea)
             }
+            .padding(18)
         }
-        .foregroundStyle(Theme.onCoral)
-        .padding(EdgeInsets(top: 20, leading: 20, bottom: 18, trailing: 20))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.coral, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .animation(.spring(duration: 0.35), value: current)
-        .animation(.spring(duration: 0.35), value: isPlanning)
+        .frame(height: 430)
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .shadow(color: Color.black.opacity(0.14), radius: 20, y: 10)
+        .animation(.easeInOut(duration: 0.3), value: current)
+        .animation(.easeInOut(duration: 0.3), value: isPlanning)
     }
 
-    private var promptContent: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("\(mealType.label) · for \(household.headcount)")
-                Spacer()
-                Text(pantry.count == 1 ? "1 thing in your fridge" : "\(pantry.count) things in your fridge")
-            }
-            .font(Brand.font(13, .semibold))
-
-            Text(mealType.headline)
-                .font(Brand.font(34, .heavy))
-                .tracking(-1)
-                .padding(.top, 34)
-
-            Text(pantry.isEmpty
-                 ? "Scan your groceries or load the sample kitchen in Settings, then plan."
-                 : "Kitchen Brain plans one meal for everyone, using what's about to go off first.")
-                .font(.system(size: 15))
+    @ViewBuilder
+    private func heroText(_ idea: RecipeDraft?) -> some View {
+        if isPlanning {
+            SmallCaps("Planning for \(household.headcountLabel)", color: Color.white.opacity(0.85))
+            Text("Reading your fridge…")
+                .font(Theme.serif(32))
+                .foregroundStyle(Color.white)
                 .padding(.top, 6)
-
-            HStack(spacing: 8) {
-                Button(pantry.isEmpty ? "Scan groceries" : "Plan tonight") {
-                    if pantry.isEmpty {
-                        openScanner()
-                    } else {
-                        plan()
-                    }
+            ProgressView()
+                .tint(Color.white)
+                .frame(height: 52)
+                .padding(.top, 12)
+        } else if let idea {
+            SmallCaps("Tonight's pick · \(idea.onHandCount) of \(idea.ingredients.count) on hand", color: Color.white.opacity(0.85))
+            Text(idea.title)
+                .font(Theme.serif(32))
+                .foregroundStyle(Color.white)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+            Text("\(idea.minutes) min · Serves \(idea.servings) · \(idea.styleLabel)")
+                .font(.system(size: 15))
+                .foregroundStyle(Color.white.opacity(0.85))
+                .padding(.top, 6)
+            HStack(spacing: 10) {
+                Button("Let's Cook") { openRecipe = idea }
+                    .buttonStyle(.whitePill)
+                OutlineCircleButton(symbol: "shuffle", label: "Next idea", ink: .white) {
+                    current = (current + 1) % max(ideas.count, 1)
                 }
-                .buttonStyle(.pill(fill: Theme.onCoral, ink: Theme.onCoralSoft))
-                CircleIconButton(symbol: "slider.horizontal.3", label: "Meal options", ink: Theme.onCoral) {
+            }
+            .padding(.top, 16)
+        } else if pantry.isEmpty {
+            SmallCaps("Tonight", color: Color.white.opacity(0.85))
+            Text("What's for dinner?")
+                .font(Theme.serif(32))
+                .foregroundStyle(Color.white)
+                .padding(.top, 6)
+            Text("Scan your groceries and Kitchen Brain plans dinner for everyone.")
+                .font(.system(size: 15))
+                .foregroundStyle(Color.white.opacity(0.85))
+                .padding(.top, 6)
+            Button("Scan Groceries", action: openScanner)
+                .buttonStyle(.whitePill)
+                .padding(.top, 16)
+        } else {
+            SmallCaps("\(mealType.label) · for \(household.headcount)", color: Color.white.opacity(0.85))
+            Text(mealType.headline)
+                .font(Theme.serif(32))
+                .foregroundStyle(Color.white)
+                .padding(.top, 6)
+            HStack(spacing: 10) {
+                Button("Plan Tonight") { plan() }
+                    .buttonStyle(.whitePill)
+                OutlineCircleButton(symbol: "slider.horizontal.3", label: "Meal options", ink: .white) {
                     showingOptions = true
                 }
             }
@@ -193,167 +225,82 @@ struct TonightView: View {
         }
     }
 
-    private func ideaContent(_ idea: RecipeDraft) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("\(idea.styleLabel) · \(idea.minutes) min")
-                Spacer()
-                Text("\(idea.onHandCount) of \(idea.ingredients.count) on hand")
-            }
-            .font(Brand.font(13, .semibold))
-
-            Text(idea.title)
-                .font(Brand.font(34, .heavy))
-                .tracking(-1)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 34)
-
-            Text(idea.summary)
-                .font(.system(size: 15))
-                .lineLimit(3)
-                .padding(.top, 6)
-
-            if let first = idea.adaptations.first {
-                Text(idea.adaptations.count > 1 ? "\(first) +\(idea.adaptations.count - 1) more" : first)
-                    .font(.system(size: 14, weight: .semibold))
-                    .lineLimit(2)
-                    .padding(.top, 8)
-            }
-
-            HStack(spacing: 8) {
-                Button("Cook it") { cooking = idea }
-                    .buttonStyle(.pill(fill: Theme.onCoral, ink: Theme.onCoralSoft))
-                CircleIconButton(symbol: "shuffle", label: "Next idea", ink: Theme.onCoral) {
-                    current = (current + 1) % max(ideas.count, 1)
-                }
-                CircleIconButton(symbol: "arrow.clockwise", label: "New ideas", ink: Theme.onCoral) {
-                    plan()
-                }
-            }
-            .padding(.top, 16)
+    /// "Chicken expires tomorrow", for the first expiring item the pick uses.
+    private func expiryTag(for idea: RecipeDraft?) -> String? {
+        let item: PantryItem?
+        if let idea, let name = idea.usesExpiring.first {
+            item = pantry.first { $0.name.lowercased() == name.lowercased() } ?? urgent.first
+        } else {
+            item = urgent.first
         }
-        .id(idea.id)
-        .transition(.opacity)
-    }
-
-    private var planningContent: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("\(mealType.label) · for \(household.headcount)")
-                .font(Brand.font(13, .semibold))
-            Text("Reading your fridge…")
-                .font(Brand.font(34, .heavy))
-                .tracking(-1)
-                .padding(.top, 34)
-            Text("Checking what expires first and who's eating.")
-                .font(.system(size: 15))
-                .padding(.top, 6)
-            ProgressView()
-                .tint(Theme.onCoral)
-                .frame(height: 50)
-                .padding(.top, 16)
+        guard let item else { return nil }
+        let name = item.name
+        let lower = name.lowercased()
+        let plural = lower.hasSuffix("s") && !lower.hasSuffix("ss")
+        let verb = plural ? "expire" : "expires"
+        switch item.freshness {
+        case .expired: return plural ? "\(name) have expired" : "\(name) has expired"
+        case .today: return "\(name) \(verb) today"
+        case .soon(let days): return days == 1 ? "\(name) \(verb) tomorrow" : "\(name) \(verb) in \(days) days"
+        case .fresh, .unknown: return nil
         }
     }
 
-    private var moreIdeas: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Array(ideas.enumerated()), id: \.element.id) { index, idea in
-                    let isCurrent = index == current
-                    Button {
-                        current = index
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("\(idea.minutes) min")
-                                .font(Brand.font(12, .semibold))
-                                .foregroundStyle(isCurrent ? Theme.onCoral : Theme.textSecondary)
-                            Text(idea.title)
-                                .font(Brand.font(15, .semibold))
-                                .foregroundStyle(isCurrent ? Theme.onCoral : Theme.text)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                        }
-                        .padding(12)
-                        .frame(width: 170, height: 78, alignment: .topLeading)
-                        .background(isCurrent ? Theme.coral.opacity(0.85) : Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
+    // MARK: More ideas
 
-    // MARK: Fridge
-
-    private var fridgeSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private var alsoGood: some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Your fridge")
-                    .font(Brand.font(20, .heavy))
-                    .tracking(-0.4)
-                    .foregroundStyle(Theme.text)
+                Text("Also Good Tonight")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(Theme.ink)
                 Spacer()
-                Button {
-                    selection = .fridge
-                } label: {
-                    Text(pantry.count == 1 ? "1 thing" : "\(pantry.count) things")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.textSecondary)
-                }
-                .buttonStyle(.plain)
+                Button("See All") { showingAllIdeas = true }
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(Theme.accentText)
             }
-
-            if pantry.isEmpty {
-                Text("Nothing here yet. Scan a receipt or a photo of your fridge to fill it in.")
-                    .font(.system(size: 15))
-                    .foregroundStyle(Theme.textSecondary)
-                    .surfaceCard()
-            } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                    ForEach(fridgePreview) { item in
-                        Button {
-                            selection = .fridge
-                        } label: {
-                            FoodTile(item: item)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(Array(ideas.enumerated()), id: \.element.id) { index, idea in
+                        if index != current {
+                            Button {
+                                current = index
+                            } label: {
+                                IdeaThumbnail(idea: idea)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
+            .scrollClipDisabled()
         }
     }
 
     // MARK: Tools
 
-    private var toolsSection: some View {
-        HStack(spacing: 8) {
-            ToolTile(
+    private var tools: some View {
+        HStack(spacing: 12) {
+            ActionCard(
                 symbol: AIFeature.photoScan.symbol,
                 title: "Scan groceries",
-                subtitle: "Receipt or fridge photo",
-                fill: Theme.sky,
-                ink: Theme.onSky,
+                subtitle: "Fridge, haul or receipt",
                 action: openScanner
             )
-            ToolTile(
+            ActionCard(
                 symbol: AIFeature.chat.symbol,
                 title: "Ask the kitchen",
                 subtitle: "Swaps, storage, plans",
-                fill: Theme.plum,
-                ink: Theme.onPlum,
                 action: openChat
             )
         }
     }
 
     private var demoNote: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "sparkle")
-                .foregroundStyle(Theme.butter)
-            Text("Demo answers are on, so everything works free. Add an Anthropic API key in Settings for real AI.")
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.textSecondary)
-        }
-        .surfaceCard(padding: 14, radius: 18)
+        Text("Demo answers are on, so everything works free. Add an Anthropic API key in Settings for real AI.")
+            .font(.system(size: 13))
+            .foregroundStyle(Theme.inkSecondary)
+            .card(padding: 14, radius: 16)
     }
 
     private var errorIsPresented: Binding<Bool> {
@@ -365,7 +312,6 @@ struct TonightView: View {
 
     // MARK: Actions
 
-    @MainActor
     private func plan() {
         if let reason = membership.paywallReason(for: .recipeIdeas) {
             paywall = reason
@@ -415,35 +361,99 @@ struct TonightView: View {
     }
 }
 
-/// A colored tool tile on the Tonight screen.
-struct ToolTile: View {
+/// Photo card in "Also Good Tonight".
+struct IdeaThumbnail: View {
+    let idea: RecipeDraft
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            DishPhoto(title: idea.title)
+                .frame(width: 124, height: 116)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            Text(idea.title)
+                .font(Theme.serif(17))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            Text("\(idea.minutes) min · \(idea.styleLabel)")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.inkSecondary)
+        }
+        .frame(width: 124, alignment: .leading)
+    }
+}
+
+/// White card with an orange icon, for the AI tools.
+struct ActionCard: View {
     let symbol: String
     let title: String
     let subtitle: String
-    let fill: Color
-    let ink: Color
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
                 Image(systemName: symbol)
-                    .font(.system(size: 20, weight: .semibold))
-                Spacer(minLength: 14)
-                Text(title)
-                    .font(Brand.font(17, .heavy))
-                    .tracking(-0.3)
-                Text(subtitle)
-                    .font(.system(size: 13))
-                    .opacity(0.8)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(Theme.accentText)
+                    .frame(width: 40, height: 40)
+                    .background(Theme.accentSoft, in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                    Text(subtitle)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.inkSecondary)
+                }
             }
-            .foregroundStyle(ink)
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 120)
-            .background(fill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .card(padding: 14, radius: 20)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Every idea from this plan, with photos.
+struct AllIdeasSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let ideas: [RecipeDraft]
+    let onPick: (Int) -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(Array(ideas.enumerated()), id: \.element.id) { index, idea in
+                    Button {
+                        onPick(index)
+                    } label: {
+                        HStack(spacing: 14) {
+                            DishPhoto(title: idea.title)
+                                .frame(width: 64, height: 64)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(idea.title)
+                                    .font(Theme.serif(18))
+                                    .foregroundStyle(Theme.ink)
+                                Text("\(idea.minutes) min · \(idea.styleLabel) · \(idea.onHandCount) of \(idea.ingredients.count) on hand")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(Theme.inkSecondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .kitchenBackground()
+            .navigationTitle("Tonight's ideas")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
     }
 }
 
@@ -457,9 +467,8 @@ struct TonightOptionsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Plan a meal")
-                .font(Brand.font(28, .heavy))
-                .tracking(-0.8)
-                .foregroundStyle(Theme.text)
+                .font(Theme.serif(30))
+                .foregroundStyle(Theme.ink)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -474,21 +483,16 @@ struct TonightOptionsSheet: View {
             TextField("Anything specific? Quick, spicy, kid-friendly…", text: $preferences, axis: .vertical)
                 .lineLimit(1...3)
                 .font(.system(size: 16))
-                .foregroundStyle(Theme.text)
                 .padding(14)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
-            Toggle(isOn: $prioritizeExpiring) {
-                Text("Use what's expiring first")
-                    .font(Brand.font(16, .semibold))
-                    .foregroundStyle(Theme.text)
-            }
-            .tint(Theme.coral)
+            Toggle("Use what's expiring first", isOn: $prioritizeExpiring)
+                .tint(Theme.accent)
 
             Spacer(minLength: 0)
 
-            Button("Plan it", action: onPlan)
-                .buttonStyle(.pill)
+            Button("Plan It", action: onPlan)
+                .buttonStyle(.accentPill)
         }
         .padding(20)
         .presentationBackground(Theme.bg)

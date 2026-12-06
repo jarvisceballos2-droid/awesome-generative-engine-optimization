@@ -6,8 +6,7 @@ struct KitchenBrainApp: App {
     private let container: ModelContainer
 
     init() {
-        Brand.registerFonts()
-        Appearance.apply()
+        Household.migrateStorageKey()
         container = Self.makeContainer()
     }
 
@@ -18,8 +17,8 @@ struct KitchenBrainApp: App {
         .modelContainer(container)
     }
 
-    /// Opens the saved kitchen. If an older demo build's data can't be opened after a model change,
-    /// starts fresh rather than crashing.
+    /// Opens the saved kitchen. If it can't be opened (say, after a model change), the old files are
+    /// renamed, not deleted, and the app starts fresh rather than crashing.
     private static func makeContainer() -> ModelContainer {
         let schema = Schema([PantryItem.self, GroceryItem.self, Recipe.self])
         let configuration = ModelConfiguration(schema: schema)
@@ -27,8 +26,11 @@ struct KitchenBrainApp: App {
             return container
         }
         let storeURL = configuration.url
+        let stamp = Int(Date.now.timeIntervalSince1970)
         for suffix in ["", "-wal", "-shm"] {
-            try? FileManager.default.removeItem(at: URL(fileURLWithPath: storeURL.path + suffix))
+            let file = URL(fileURLWithPath: storeURL.path + suffix)
+            let backup = URL(fileURLWithPath: storeURL.path + suffix + ".unreadable-\(stamp)")
+            try? FileManager.default.moveItem(at: file, to: backup)
         }
         if let container = try? ModelContainer(for: schema, configurations: configuration) {
             return container
