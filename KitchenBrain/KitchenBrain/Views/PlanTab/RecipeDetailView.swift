@@ -47,9 +47,9 @@ struct RecipeDetailView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                DishPhoto(title: draft.title)
+                Color.clear
                     .frame(height: 400)
-                    .frame(maxWidth: .infinity)
+                    .overlay { DishPhoto(title: draft.title) }
                     .clipped()
                 sheet
                     .padding(.top, -30)

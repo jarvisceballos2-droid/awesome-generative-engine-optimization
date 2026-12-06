@@ -81,7 +81,7 @@ enum AmountScaler {
             }
         }
 
-        guard found, value > 0 else { return amount }
+        guard found, value > 0, value * factor < 1_000_000 else { return amount }
         let rest = String(characters[index...])
         return format(value * factor) + rest
     }

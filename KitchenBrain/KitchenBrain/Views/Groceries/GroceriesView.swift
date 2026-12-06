@@ -158,7 +158,7 @@ struct GroceriesView: View {
         let total = estimatedTotal
         let left = budget - total
         return Button {
-            budgetText = String(Int(budget))
+            budgetText = String(Int(min(max(budget, 0), 100_000)))
             editingBudget = true
         } label: {
             HStack(spacing: 18) {
@@ -275,7 +275,7 @@ struct GroceriesView: View {
 
     private func saveBudget() {
         let digits = budgetText.filter { $0.isNumber || $0 == "." }
-        guard let value = Double(digits), value > 0 else { return }
+        guard let value = Double(digits), value > 0, value <= 100_000 else { return }
         household.rules.weeklyBudget = value
     }
 

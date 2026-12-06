@@ -130,8 +130,9 @@ struct TonightView: View {
     private var heroCard: some View {
         let idea = currentIdea
         return ZStack(alignment: .bottomLeading) {
-            DishPhoto(title: idea?.title ?? "Za'atar chicken")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Color.clear sets the size; the filled photo overflows it and is clipped.
+            Color.clear
+                .overlay { DishPhoto(title: idea?.title ?? "Za'atar chicken") }
                 .clipped()
             LinearGradient(
                 colors: [Color.black.opacity(0.05), Color.black.opacity(0.12), Color.black.opacity(0.8)],
