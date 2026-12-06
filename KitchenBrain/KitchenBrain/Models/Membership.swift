@@ -9,13 +9,13 @@ enum AIFeature: String, CaseIterable, Identifiable {
 
     var name: String {
         switch self {
-        case .recipeIdeas: return "Recipe ideas"
+        case .recipeIdeas: return "Dinner ideas"
         case .photoScan: return "Photo scan"
-        case .chat: return "Ask Kitchen Brain"
+        case .chat: return "Ask the kitchen"
         }
     }
 
-    /// Credits charged per use. Weighted by roughly how much each costs to run on Claude.
+    /// Credits charged per use, weighted by roughly what each costs to run.
     var credits: Int {
         switch self {
         case .recipeIdeas: return 3
@@ -34,94 +34,96 @@ enum AIFeature: String, CaseIterable, Identifiable {
 
     /// The cheapest plan that includes this feature.
     var minimumPlan: Plan {
-        Plan.allCases.first { $0.includes(self) } ?? .pro
+        Plan.allCases.first { $0.includes(self) } ?? .plus
     }
 }
 
-/// Subscription tiers. Prices and limits live here so they are easy to change.
+/// Subscription tiers, following the Mise deck. Prices and limits live here.
 enum Plan: String, CaseIterable, Identifiable {
-    case free, plus, pro
+    case free, student, plus
 
     var id: String { rawValue }
 
     var name: String {
         switch self {
         case .free: return "Free"
+        case .student: return "Student"
         case .plus: return "Plus"
-        case .pro: return "Pro"
         }
     }
 
     var tagline: String {
         switch self {
-        case .free: return "Try it in your kitchen"
-        case .plus: return "For everyday cooking"
-        case .pro: return "For busy households"
+        case .free: return "Tonight and your fridge"
+        case .student: return "Plus for 1–4 roommates"
+        case .plus: return "The whole household"
         }
     }
 
     var priceLabel: String {
         switch self {
         case .free: return "$0"
-        case .plus: return "$4.99"
-        case .pro: return "$9.99"
+        case .student: return "$4.99"
+        case .plus: return "$9.99"
         }
     }
 
+    var priceNote: String {
+        switch self {
+        case .free: return "forever"
+        case .student: return "a month · .edu email"
+        case .plus: return "a month · or $79.99 a year"
+        }
+    }
+
+    /// Monthly AI credits. Generous enough to feel unlimited for normal use on the default model;
+    /// see docs/MONTHLY-PLAN.md for the cost math.
     var monthlyCredits: Int {
         switch self {
-        case .free: return 15
-        case .plus: return 120
-        case .pro: return 250
+        case .free: return 20
+        case .student: return 200
+        case .plus: return 500
         }
     }
 
     var features: Set<AIFeature> {
         switch self {
-        case .free: return [.recipeIdeas]
-        case .plus, .pro: return Set(AIFeature.allCases)
+        case .free: return [.recipeIdeas, .photoScan]
+        case .student, .plus: return Set(AIFeature.allCases)
         }
     }
 
-    /// How many recipes one "Suggest recipes" returns.
-    var recipesPerAsk: Int {
-        self == .pro ? 5 : 3
+    var profileLimit: Int {
+        switch self {
+        case .free: return 1
+        case .student: return 4
+        case .plus: return 12
+        }
     }
 
-    /// Maximum saved recipes, or nil for unlimited.
-    var savedRecipeLimit: Int? {
-        self == .free ? 10 : nil
-    }
+    var includesHouseRules: Bool { self != .free }
 
-    var rank: Int {
-        Plan.allCases.firstIndex(of: self) ?? 0
-    }
+    var recipesPerAsk: Int { self == .plus ? 5 : 3 }
+
+    var savedRecipeLimit: Int? { self == .free ? 10 : nil }
+
+    var rank: Int { Plan.allCases.firstIndex(of: self) ?? 0 }
 
     func includes(_ feature: AIFeature) -> Bool {
         features.contains(feature)
     }
 
-    /// What the plan includes, for the plans screen.
     var perks: [String] {
-        var list = ["\(monthlyCredits) AI credits every month", "Recipe ideas, \(recipesPerAsk) per ask"]
-        if includes(.photoScan) {
-            list.append("Photo scan for receipts and fridges")
-        }
+        var list = ["\(monthlyCredits) AI credits a month", "Dinner ideas, \(recipesPerAsk) at a time", "Photo scan of fridge and receipts"]
         if includes(.chat) {
-            list.append("Ask Kitchen Brain anything")
+            list.append("Ask the kitchen anything")
         }
-        if let limit = savedRecipeLimit {
-            list.append("Save up to \(limit) recipes")
-        } else {
-            list.append("Unlimited saved recipes")
+        list.append(profileLimit == 1 ? "1 household profile" : "Up to \(profileLimit) household profiles")
+        if includesHouseRules {
+            list.append("House rules: kosher, halal, budget")
         }
-        list.append("Kitchen inventory and grocery list")
+        list.append(savedRecipeLimit.map { "Save up to \($0) recipes" } ?? "Unlimited saved recipes and week plan")
         return list
-    }
-
-    /// Features this plan doesn't include, shown greyed out.
-    var excluded: [String] {
-        AIFeature.allCases.filter { !includes($0) }.map(\.name)
     }
 }
 
@@ -131,6 +133,8 @@ enum PaywallReason: Identifiable, Equatable {
     case locked(AIFeature)
     case outOfCredits(AIFeature)
     case recipeLimit(Int)
+    case profileLimit(Int)
+    case houseRules
 
     var id: String {
         switch self {
@@ -138,6 +142,8 @@ enum PaywallReason: Identifiable, Equatable {
         case .locked(let feature): return "locked-\(feature.rawValue)"
         case .outOfCredits(let feature): return "credits-\(feature.rawValue)"
         case .recipeLimit: return "recipe-limit"
+        case .profileLimit: return "profile-limit"
+        case .houseRules: return "house-rules"
         }
     }
 
@@ -146,20 +152,26 @@ enum PaywallReason: Identifiable, Equatable {
         case .browse:
             return nil
         case .locked(let feature):
-            return "\(feature.name) is included with \(feature.minimumPlan.name) and up."
+            return "\(feature.name) comes with \(feature.minimumPlan.name) and up."
         case .outOfCredits(let feature):
-            return "You're out of credits for this month. \(feature.name) uses \(feature.credits)."
+            return "You're out of credits this month. \(feature.name) uses \(feature.credits)."
         case .recipeLimit(let limit):
             return "The Free plan keeps up to \(limit) saved recipes."
+        case .profileLimit(let limit):
+            return "Your plan includes \(limit == 1 ? "1 profile" : "\(limit) profiles")."
+        case .houseRules:
+            return "House rules come with Student and Plus."
         }
     }
 }
 
-/// The user's plan and how many credits they've used this month. Stored in UserDefaults.
-///
-/// Demo build: `switchTo(_:)` changes plan without charging. Real purchases need StoreKit.
+/// The user's plan and this month's credit use, stored in UserDefaults.
 @Observable
 final class Membership {
+    /// Demo build: everything unlocked and nothing counted, for the owner's own testing.
+    /// Set to false to see the real Free / Student / Plus limits.
+    static let demoAllAccess = true
+
     static let shared = Membership()
 
     private let defaults: UserDefaults
@@ -176,8 +188,13 @@ final class Membership {
         save()
     }
 
+    /// The plan whose limits apply right now.
+    var effectivePlan: Plan {
+        Self.demoAllAccess ? .plus : plan
+    }
+
     var creditsRemaining: Int {
-        max(0, plan.monthlyCredits - creditsUsed)
+        max(0, effectivePlan.monthlyCredits - creditsUsed)
     }
 
     var renewsOn: Date {
@@ -186,6 +203,7 @@ final class Membership {
 
     /// Nil when the feature can run now; otherwise why it can't.
     func paywallReason(for feature: AIFeature) -> PaywallReason? {
+        if Self.demoAllAccess { return nil }
         refreshPeriod()
         guard plan.includes(feature) else { return .locked(feature) }
         guard creditsRemaining >= feature.credits else { return .outOfCredits(feature) }
@@ -194,11 +212,12 @@ final class Membership {
 
     /// Call after a successful AI response, so failed requests are free.
     func charge(_ feature: AIFeature) {
+        guard !Self.demoAllAccess else { return }
         creditsUsed += feature.credits
         save()
     }
 
-    /// Demo only: switches plan without a purchase and starts a fresh month of credits.
+    /// Demo only: switches plan without a purchase and starts a fresh month.
     func switchTo(_ newPlan: Plan) {
         plan = newPlan
         creditsUsed = 0
@@ -206,7 +225,6 @@ final class Membership {
         save()
     }
 
-    /// Starts a new month of credits once the current one has ended.
     private func refreshPeriod() {
         let now = Date.now
         guard now >= renewsOn else { return }

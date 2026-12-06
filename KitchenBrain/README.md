@@ -1,94 +1,79 @@
 # Kitchen Brain
 
-An AI kitchen app for iPhone. It tracks what's in your kitchen, keeps your grocery list, and uses Claude to plan meals around what you already have before it goes bad.
+An AI sous chef for iPhone. It knows what's in your fridge and who's at your table, plans one dinner that works for everyone, uses food before it goes bad, and keeps the grocery list. It started as the **Mise** concept (pitch deck and design directions from Dec 1, 2026). This build uses design direction **C · The Pantry**.
 
-Native SwiftUI + SwiftData, iOS 17+, no third-party dependencies.
+Native SwiftUI + SwiftData, iOS 17+, no third-party code.
 
-## What it does
+## The app
 
-| Tab | What you can do |
+| Tab | What it does |
 |---|---|
-| **Kitchen** | Everything you have, grouped by aisle, with a **Use soon** section for anything expiring in the next 3 days. Filter by fridge, freezer, pantry or counter. Swipe to delete, or swipe **Need more** to put it on the list. New items get a guessed category, storage spot and expiration date. |
-| **List** | Quick-add by typing (`2 lb chicken thighs` is read as quantity, unit and name), grouped by aisle. Check items off as you shop, then **Put away** moves them into your kitchen with expiration dates filled in. Share the list as text. |
-| **Cook** | **Plan a meal**: recipe ideas built from your inventory, using expiring items first, showing what you have and what you'd need to buy. **Scan groceries**: a photo of a receipt, a haul or your fridge becomes kitchen items to review and add. **Ask the kitchen**: a chat that knows what you have. |
-| **Recipes** | Saved recipes and favorites. Send a recipe's missing ingredients to the list in one tap. |
-| **Settings** | Your plan and credits, AI access, household size, diet, allergies and dislikes (Claude follows these in every answer), a sample kitchen, and erase-all. |
+| **Tonight** | A coral card with tonight's dinner for your whole household: how many of the ingredients you have, what it uses up, and a swap for anyone who can't eat it ("Maya (vegan): roast chickpeas with the same za'atar"). **Cook it** opens the recipe; shuffle shows the next idea. Below: your fridge as colored tiles, then **Scan groceries** and **Ask the kitchen**. The people button opens Settings. |
+| **Fridge** | Everything you have. Tiles up top for food to use first (yellow = today, green = next few days, coral = expired), then every item by aisle. Search, filter by fridge, freezer, pantry or counter, and swipe left to delete or to add an item to the list. |
+| **Week** | The next 7 dinners. Tap a day to plan a saved recipe, or plan one from a recipe's page. Saved recipes are listed below. |
+| **List** | Grocery list by aisle. Type `2 lb chicken thighs` to add, check items off, then **Put away** moves them into the fridge with expiration dates. Share it as text. |
 
-## Plans and credits
+**Settings** (people button on Tonight) holds your plan, the **household** (names, diets, allergies, plus kosher, halal and budget rules), AI connection, model choice, the sample kitchen and erase-all.
 
-The kitchen and grocery list are free. AI features use credits, which reset monthly. A failed request doesn't use any.
+## Demo mode: everything works, free
 
-| | Free | Plus | Pro |
+- **All access.** `Membership.demoAllAccess = true` in `Models/Membership.swift` unlocks every feature and counts nothing. There is no login. Set it to `false` to see the real Free, Student and Plus limits.
+- **Demo answers.** With no API key, the AI is replaced by built-in answers: dinner ideas picked from a recipe book by what's in your fridge and what expires first, following kosher rules and your household's diets and allergies. There's also a sample scan and canned chat answers. A note on the Tonight screen says when demo answers are on.
+- **Sample data.** Settings → **Load sample kitchen and family** fills the fridge and the list, and adds the household from the deck (Me, Sam, Maya who's vegan, and Eli who's allergic to tree nuts).
+
+## Real AI
+
+- Paste an Anthropic API key under Settings → AI (create one at console.anthropic.com).
+- Or bundle one for demo phones: save it as `KitchenBrain/KitchenBrain/DemoKey.txt`. That file is git-ignored. Anyone with the app file could extract it, so use a low spend limit and never ship it publicly.
+- **Model:** Settings → AI → Model. **Haiku 5.5** is the default (cheapest, about $0.002 per dinner-ideas request). Sonnet 5.5 and Opus 5.5 are the higher-quality options.
+- Recipes and scans use structured outputs (JSON schemas), so answers always decode. With Sonnet or Opus, a declined request is retried on a fallback model in the same call.
+
+## Plans (from the Mise deck)
+
+| | Free | Student | Plus |
 |---|---|---|---|
-| Price | $0 | $4.99/mo | $9.99/mo |
-| AI credits per month | 15 | 120 | 250 |
-| Recipe ideas (3 credits) | ✓ 3 per ask | ✓ 3 per ask | ✓ 5 per ask |
-| Photo scan (2 credits) | — | ✓ | ✓ |
-| Ask the kitchen (1 credit) | — | ✓ | ✓ |
+| Price | $0 | $4.99/mo (.edu) | $9.99/mo or $79.99/yr |
+| AI credits a month | 20 | 200 | 500 |
+| Dinner ideas | ✓ 3 at a time | ✓ 3 at a time | ✓ 5 at a time |
+| Photo scan | ✓ | ✓ | ✓ |
+| Ask the kitchen | — | ✓ | ✓ |
+| Household profiles | 1 | 4 | 12 |
+| House rules | — | ✓ | ✓ |
 | Saved recipes | 10 | Unlimited | Unlimited |
 
-Prices, credit amounts and limits all live in `KitchenBrain/Models/Membership.swift`.
-
-**Demo build:** choosing a plan switches it instantly with no charge. Real subscriptions need StoreKit and products set up in App Store Connect.
+Credits: dinner ideas 3, scan 2, chat 1. How to make this pay for itself each month: **[docs/MONTHLY-PLAN.md](docs/MONTHLY-PLAN.md)**.
 
 ## Run it
 
 1. Open `KitchenBrain/KitchenBrain.xcodeproj` in Xcode 16 or later.
-2. **KitchenBrain** target → **Signing & Capabilities** → pick your Team. Use a bundle ID that's unique to you, like `com.yourname.kitchenbrain`.
-3. Pick your iPhone or a simulator and press **Run**.
-
-### Connecting the AI
-
-The AI runs on your Anthropic account. Create a key at console.anthropic.com, then either:
-
-- **On one phone:** paste it in the app under **Settings → AI access**. It's stored in that phone's Keychain.
-- **Built into your demo builds:** save the key as a plain text file named `DemoKey.txt` inside the `KitchenBrain/KitchenBrain/` folder (next to `ContentView.swift`), then rebuild. Every phone you install that build on works without setup. The file is git-ignored so it is never committed. Anyone who has the app file could extract the key, so set a monthly spend limit on it in the Anthropic Console, and don't ship this to the App Store. A public release should call Claude through your own server instead.
-
-## How the AI works
-
-- Model: **Claude Opus 5.5** (`claude-opus-5-5`), called over HTTPS at `POST /v1/messages` (`Services/ClaudeClient.swift`). There's no official Anthropic SDK for Swift.
-- Recipe ideas and photo scans use **structured outputs** (a JSON schema), so the app always gets data it can decode (`Services/KitchenAI.swift`).
-- **Server-side refusal fallback** is on: if Opus 5.5 declines a request, the API retries it on a fallback model in the same call.
-- Effort is `medium` for recipes and scans and `low` for chat.
-- Rate limits (429) and server errors (5xx) are retried twice with backoff.
+2. KitchenBrain target → Signing & Capabilities → choose your own Team (your Apple ID's Personal Team works). Use a bundle ID unique to you, like `com.yourname.kitchenbrain`.
+3. Choose your iPhone or a simulator and press Run.
 
 ## Design
 
-Warm paper background, deep basil green for actions, tomato and amber only for things about to expire, and serif (New York) headlines. Category icons are SF Symbols on tinted tiles. Colors, type and shared components live in `Views/Shared/Theme.swift` and `Views/Shared/Components.swift`. Light and dark mode are both supported.
+The palette is warm near-black (`#141312`), coral for tonight's dinner (`#FF6B4A`), and food colors for freshness (butter `#FFD166`, herb `#7BD389`, sky `#6EC1FF`, plum `#C3A6FF`). The type is Bricolage Grotesque, bundled under the SIL Open Font License (`Fonts/BricolageGrotesque-OFL.txt`). There's a floating pill tab bar, rounded tiles and pill buttons. Colors, fonts and shared components are in `Views/Shared/`.
 
-## Project layout
+## Layout
 
 ```
 KitchenBrain/
 ├── KitchenBrain.xcodeproj
-└── KitchenBrain/                 # Xcode picks up every file in this folder automatically
-    ├── KitchenBrainApp.swift     # App entry, SwiftData container, appearance
-    ├── ContentView.swift         # Tab bar, demo launch options
-    ├── Models/                   # Pantry, grocery and recipe data, categories, freshness, plans and credits
-    ├── Services/                 # Claude client, prompts and schemas, Keychain and demo key, inventory helpers
-    ├── Views/
-    │   ├── Kitchen/              # Inventory and item editor
-    │   ├── Groceries/            # Shopping list
-    │   ├── Brain/                # Cook tab, photo scan, chat
-    │   ├── Recipes/              # Saved recipes and recipe detail
-    │   ├── Plans/                # Plans and upgrade screen
-    │   ├── Settings/
-    │   └── Shared/               # Theme, components, toasts
-    └── Assets.xcassets           # App icon, accent color
+├── docs/MONTHLY-PLAN.md          # subscriptions, server, credits, AI cost per plan
+└── KitchenBrain/                 # every file here is in the app automatically
+    ├── KitchenBrainApp.swift     # app entry, data store, fonts
+    ├── ContentView.swift         # four tabs + pill tab bar
+    ├── Models/                   # fridge items, list, recipes, household, plans and credits
+    ├── Services/                 # Claude client, prompts, demo answers, key storage
+    ├── Views/Tonight|Fridge|Week|List|Settings|Plans|Shared
+    ├── Fonts/                    # Bricolage Grotesque + license
+    └── Assets.xcassets
 ```
 
-## Demo and screenshot launch options
+Launch arguments for demos and screenshots: `-sampleKitchen YES` loads the sample kitchen into an empty app; `-startTab tonight|fridge|week|list` opens on that tab.
 
-In the scheme's Run arguments (or with `xcrun simctl launch`):
+## Next
 
-- `-sampleKitchen YES` loads the sample kitchen into an empty app.
-- `-startTab kitchen|groceries|cook|recipes|settings` opens on that tab.
-
-## Next steps
-
-- Real subscriptions with StoreKit 2
-- A small backend that holds the API key and counts credits server-side
-- Expiration reminders (local notifications)
-- "I cooked this": subtract a recipe's ingredients from the kitchen
-- Let the chat act directly, like "add eggs to my list" (Claude tool use)
-- Barcode scanning, and iCloud sharing between household members
+- Cooking mode with step timers (from the deck's MVP list)
+- Server + StoreKit 2 subscriptions (see the monthly plan)
+- Send the list to Instacart or Kroger
+- Expiration reminders, receipt history, shared family list

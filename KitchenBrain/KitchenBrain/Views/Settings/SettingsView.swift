@@ -1,18 +1,14 @@
 import SwiftUI
 import SwiftData
 
-/// Plan and credits, AI access, household preferences and data tools.
-/// Shown inside a NavigationStack by its parent.
+/// Plan, household, AI connection and data tools. Pushed from the Tonight screen.
 struct SettingsView: View {
     @Environment(\.modelContext) private var context
-
-    @AppStorage(PrefKeys.householdSize) private var householdSize = 2
-    @AppStorage(PrefKeys.diet) private var diet = ""
-    @AppStorage(PrefKeys.allergies) private var allergies = ""
-    @AppStorage(PrefKeys.dislikes) private var dislikes = ""
+    @AppStorage(Household.storageKey) private var household = Household()
 
     @State private var apiKeyInput = ""
     @State private var keySource = APIKeyStore.source
+    @State private var model = ClaudeModel.selected
     @State private var confirmErase = false
     @State private var paywall: PaywallReason?
     @State private var toast: String?
@@ -26,51 +22,64 @@ struct SettingsView: View {
     var body: some View {
         Form {
             planSection
-            aiSection
 
             Section {
-                Stepper("Cooking for \(householdSize)", value: $householdSize, in: 1...12)
-                TextField("Diet, e.g. vegetarian or low-carb", text: $diet)
-                TextField("Allergies, e.g. peanuts, shellfish", text: $allergies)
-                TextField("Dislikes, e.g. cilantro", text: $dislikes)
+                NavigationLink {
+                    HouseholdView()
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(household.headcountLabel)
+                            .font(Brand.font(17, .heavy))
+                            .foregroundStyle(Theme.text)
+                        Text(household.members.map(\.name).joined(separator: ", ") + (household.rules.summary.map { " · \($0)" } ?? ""))
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(2)
+                    }
+                    .padding(.vertical, 4)
+                }
             } header: {
-                SectionLabel(title: "Household")
-            } footer: {
-                Text("Kitchen Brain keeps these in mind for every recipe and answer.")
-                    .foregroundStyle(Theme.inkTertiary)
+                Text("Who's eating")
             }
             .listRowBackground(Theme.surface)
 
+            aiSection
+
             Section {
-                Button("Load sample kitchen") {
+                Button("Load sample kitchen and family") {
                     SampleData.load(into: context)
                     toast = "Sample kitchen loaded"
                 }
-                .foregroundStyle(Theme.basil)
+                .foregroundStyle(Theme.coral)
                 Button("Erase all data", role: .destructive) {
                     confirmErase = true
                 }
             } header: {
-                SectionLabel(title: "Data")
+                Text("Data")
             }
             .listRowBackground(Theme.surface)
 
             Section {
                 LabeledContent("Version", value: Bundle.main.appVersion)
-                LabeledContent("AI model", value: ClaudeClient.model)
+                LabeledContent("Typeface", value: "Bricolage Grotesque (OFL)")
             } header: {
-                SectionLabel(title: "About")
+                Text("About")
             }
             .listRowBackground(Theme.surface)
         }
-        .paperBackground()
+        .kitchenBackground()
         .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .onAppear {
             keySource = APIKeyStore.source
+            model = ClaudeModel.selected
+        }
+        .onChange(of: model) { _, newValue in
+            ClaudeModel.selected = newValue
         }
         .confirmationDialog(
-            "Erase everything in your kitchen, grocery list and saved recipes?",
+            "Erase everything in your fridge, list and saved recipes?",
             isPresented: $confirmErase,
             titleVisibility: .visible
         ) {
@@ -82,75 +91,111 @@ struct SettingsView: View {
         .toast($toast)
     }
 
+    // MARK: Sections
+
     private var planSection: some View {
         Section {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("\(membership.plan.name) plan")
-                        .font(Theme.display(22))
-                        .foregroundStyle(Theme.ink)
+                    Text(Membership.demoAllAccess ? "All access" : "\(membership.plan.name) plan")
+                        .font(Brand.font(24, .heavy))
+                        .tracking(-0.6)
+                        .foregroundStyle(Theme.onCoral)
                     Spacer()
-                    Text(membership.plan == .free ? "Free" : "\(membership.plan.priceLabel)/mo")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(Theme.inkSecondary)
+                    Text(Membership.demoAllAccess ? "Demo" : membership.plan.priceLabel)
+                        .font(Brand.font(14, .semibold))
+                        .foregroundStyle(Theme.onCoral)
                 }
-                ProgressView(
-                    value: Double(min(membership.creditsUsed, membership.plan.monthlyCredits)),
-                    total: Double(max(membership.plan.monthlyCredits, 1))
-                )
-                .tint(membership.creditsRemaining > 0 ? Theme.basil : Theme.tomato)
-                Text("\(membership.creditsRemaining) of \(membership.plan.monthlyCredits) credits left · resets \(membership.renewsOn.formatted(date: .abbreviated, time: .omitted))")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.inkSecondary)
+                Text(Membership.demoAllAccess
+                     ? "Everything is unlocked for your testing. Nothing is charged or counted."
+                     : "\(membership.creditsRemaining) of \(membership.effectivePlan.monthlyCredits) credits left · resets \(membership.renewsOn.formatted(date: .abbreviated, time: .omitted))")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.onCoral)
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, 8)
+            .listRowBackground(Theme.coral)
 
-            Button("Compare plans") {
+            Button("See the plans customers get") {
                 paywall = .browse
             }
-            .foregroundStyle(Theme.basil)
+            .foregroundStyle(Theme.coral)
+            .listRowBackground(Theme.surface)
         } header: {
-            SectionLabel(title: "Your plan")
+            Text("Your plan")
         }
-        .listRowBackground(Theme.surface)
     }
 
     private var aiSection: some View {
         Section {
+            HStack(spacing: 12) {
+                Image(systemName: keySource == .missing ? "sparkles" : "checkmark.seal.fill")
+                    .font(.system(size: 18))
+                    .foregroundStyle(keySource == .missing ? Theme.butter : Theme.herb)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(statusTitle)
+                        .font(Brand.font(16, .semibold))
+                        .foregroundStyle(Theme.text)
+                    Text(statusDetail)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+            .padding(.vertical, 4)
+
+            Picker("Model", selection: $model) {
+                ForEach(ClaudeModel.allCases) { option in
+                    Text(option.label).tag(option)
+                }
+            }
+            Text(model.note)
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.textSecondary)
+
             switch keySource {
             case .personal:
-                Label("Using your API key", systemImage: "checkmark.seal.fill")
-                    .foregroundStyle(Theme.basil)
                 Button("Remove your key", role: .destructive) {
                     APIKeyStore.clear()
                     keySource = APIKeyStore.source
                 }
             case .demo, .missing:
-                if keySource == .demo {
-                    Label("Using the built-in demo key", systemImage: "checkmark.seal.fill")
-                        .foregroundStyle(Theme.basil)
-                }
-                SecureField(keySource == .demo ? "Use your own key instead (optional)" : "Paste your Anthropic API key", text: $apiKeyInput)
+                SecureField(keySource == .demo ? "Use your own key instead" : "Paste an Anthropic API key", text: $apiKeyInput)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 Button("Save key") {
                     if APIKeyStore.save(trimmedKey) {
                         apiKeyInput = ""
                         keySource = APIKeyStore.source
-                        toast = "API key saved"
+                        toast = "Claude connected"
                     }
                 }
-                .foregroundStyle(Theme.basil)
+                .foregroundStyle(Theme.coral)
                 .disabled(trimmedKey.isEmpty)
             }
         } header: {
-            SectionLabel(title: "AI access")
+            Text("AI")
         } footer: {
-            Text("Keys are stored in this device's Keychain and sent only to api.anthropic.com. Create one at console.anthropic.com.")
-                .foregroundStyle(Theme.inkTertiary)
+            Text("Without a key, Kitchen Brain uses free demo answers. A key is stored in this device's Keychain and sent only to api.anthropic.com.")
         }
         .listRowBackground(Theme.surface)
     }
+
+    private var statusTitle: String {
+        switch keySource {
+        case .personal: return "Claude connected"
+        case .demo: return "Claude connected"
+        case .missing: return "Demo answers (free)"
+        }
+    }
+
+    private var statusDetail: String {
+        switch keySource {
+        case .personal: return "Using your API key"
+        case .demo: return "Using the key built into this demo"
+        case .missing: return "Realistic sample answers, no API needed"
+        }
+    }
+
+    // MARK: Actions
 
     private func eraseAll() {
         deleteAll(PantryItem.self)
@@ -164,5 +209,107 @@ struct SettingsView: View {
         for object in all {
             context.delete(object)
         }
+    }
+}
+
+/// Who's at the table, their diets and allergies, and the house rules.
+struct HouseholdView: View {
+    @AppStorage(Household.storageKey) private var household = Household()
+    @State private var paywall: PaywallReason?
+
+    private var plan: Plan { Membership.shared.effectivePlan }
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach($household.members) { $member in
+                    MemberRow(member: $member)
+                }
+                .onDelete { offsets in
+                    household.members.remove(atOffsets: offsets)
+                }
+                Button {
+                    addMember()
+                } label: {
+                    Label("Add someone", systemImage: "person.badge.plus")
+                }
+                .foregroundStyle(Theme.coral)
+            } header: {
+                Text("At the table · \(household.headcountLabel)")
+            } footer: {
+                Text("Kitchen Brain plans one meal for everyone and adds a swap for anyone who can't eat it. Swipe left to remove someone.")
+            }
+            .listRowBackground(Theme.surface)
+
+            Section {
+                Toggle("Kosher: keep meat and dairy apart", isOn: ruleBinding(\.kosher))
+                Toggle("Halal", isOn: ruleBinding(\.halal))
+                Toggle("Budget-friendly", isOn: ruleBinding(\.budget))
+                TextField("Never cook with… (e.g. cilantro)", text: $household.rules.dislikes)
+            } header: {
+                Text("House rules")
+            }
+            .listRowBackground(Theme.surface)
+            .tint(Theme.coral)
+        }
+        .kitchenBackground()
+        .navigationTitle("Household")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .sheet(item: $paywall) { reason in
+            PlansView(reason: reason)
+        }
+    }
+
+    private func addMember() {
+        if !Membership.demoAllAccess && household.members.count >= plan.profileLimit {
+            paywall = .profileLimit(plan.profileLimit)
+            return
+        }
+        household.members.append(HouseholdMember(name: "Person \(household.members.count + 1)"))
+    }
+
+    private func ruleBinding(_ keyPath: WritableKeyPath<HouseRules, Bool>) -> Binding<Bool> {
+        Binding(
+            get: { household.rules[keyPath: keyPath] },
+            set: { newValue in
+                if newValue && !Membership.demoAllAccess && !plan.includesHouseRules {
+                    paywall = .houseRules
+                    return
+                }
+                household.rules[keyPath: keyPath] = newValue
+            }
+        )
+    }
+}
+
+struct MemberRow: View {
+    @Binding var member: HouseholdMember
+
+    private var initial: String {
+        member.name.first.map { String($0).uppercased() } ?? "?"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Text(initial)
+                    .font(Brand.font(17, .heavy))
+                    .foregroundStyle(Theme.onCoral)
+                    .frame(width: 38, height: 38)
+                    .background(Theme.coral, in: Circle())
+                TextField("Name", text: $member.name)
+                    .font(Brand.font(18, .heavy))
+                    .foregroundStyle(Theme.text)
+            }
+            Picker("Diet", selection: $member.diet) {
+                ForEach(Diet.allCases) { diet in
+                    Text(diet.label).tag(diet)
+                }
+            }
+            TextField("Allergies, e.g. tree nuts", text: $member.allergies)
+                .font(.system(size: 15))
+        }
+        .padding(.vertical, 6)
     }
 }

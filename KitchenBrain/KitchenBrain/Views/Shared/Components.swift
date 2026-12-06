@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Category visuals
+// MARK: - Food colors
 
 extension FoodCategory {
     var symbol: String {
@@ -22,141 +22,233 @@ extension FoodCategory {
 
     var tint: Color {
         switch self {
-        case .produce: return Color(uiColor: UIPalette.dynamic(light: 0x4E7D3A, dark: 0x8CC273))
-        case .bakery: return Color(uiColor: UIPalette.dynamic(light: 0xA8752A, dark: 0xE0AE63))
-        case .dairy: return Color(uiColor: UIPalette.dynamic(light: 0x3F6E9C, dark: 0x8DB6DE))
-        case .meat: return Color(uiColor: UIPalette.dynamic(light: 0xA8402F, dark: 0xE88A78))
-        case .seafood: return Color(uiColor: UIPalette.dynamic(light: 0x2F7F80, dark: 0x79C6C4))
-        case .frozen: return Color(uiColor: UIPalette.dynamic(light: 0x4C7FAE, dark: 0x9CC3E6))
-        case .pantry: return Color(uiColor: UIPalette.dynamic(light: 0x7D5F42, dark: 0xC9A684))
-        case .spices: return Color(uiColor: UIPalette.dynamic(light: 0x6B7230, dark: 0xB9C170))
-        case .snacks: return Color(uiColor: UIPalette.dynamic(light: 0xB8692A, dark: 0xEBA66B))
-        case .beverages: return Color(uiColor: UIPalette.dynamic(light: 0x72507F, dark: 0xBE9CCB))
-        case .household: return Color(uiColor: UIPalette.dynamic(light: 0x5F6A75, dark: 0xA7B1BB))
-        case .other: return Theme.inkSecondary
+        case .produce, .spices: return Theme.herb
+        case .dairy, .frozen, .seafood: return Theme.sky
+        case .meat: return Theme.coral
+        case .bakery, .snacks: return Theme.butter
+        case .pantry, .beverages: return Theme.plum
+        case .household, .other: return Theme.textSecondary
         }
+    }
+}
+
+extension Freshness {
+    /// Tile color for food that needs eating soon; nil means the plain surface.
+    var tileFill: Color? {
+        switch self {
+        case .expired: return Theme.coral
+        case .today: return Theme.butter
+        case .soon: return Theme.herb
+        case .fresh, .unknown: return nil
+        }
+    }
+
+    var tileInk: Color {
+        switch self {
+        case .expired: return Theme.onCoral
+        case .today: return Theme.onButter
+        case .soon: return Theme.onHerb
+        case .fresh, .unknown: return Theme.text
+        }
+    }
+
+    var tileBadge: String? {
+        switch self {
+        case .expired: return "Expired"
+        case .today: return "Today"
+        case .soon(let days): return days == 1 ? "Tomorrow" : "\(days) days"
+        case .fresh(let days): return days <= 7 ? "\(days) days" : nil
+        case .unknown: return nil
+        }
+    }
+}
+
+// MARK: - Tiles and badges
+
+/// The colored fridge tile from the draft: amount big, name small, urgency on top.
+struct FoodTile: View {
+    let name: String
+    let amount: String
+    let badge: String?
+    let fill: Color
+    let ink: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let badge {
+                Text(badge)
+                    .font(Brand.font(12, .semibold))
+            }
+            Spacer(minLength: 4)
+            Text(amount)
+                .font(Brand.font(24, .heavy))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Text(name)
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
+                .opacity(0.85)
+        }
+        .foregroundStyle(ink)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 96)
+        .background(fill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
+
+extension FoodTile {
+    init(item: PantryItem) {
+        let freshness = item.freshness
+        self.init(
+            name: item.name,
+            amount: Quantity.format(item.quantity, unit: item.unit),
+            badge: freshness.tileBadge,
+            fill: freshness.tileFill ?? Theme.surface,
+            ink: freshness.tileInk
+        )
     }
 }
 
 struct CategoryBadge: View {
     let category: FoodCategory
-    var size: CGFloat = 36
+    var size: CGFloat = 38
 
     var body: some View {
         Image(systemName: category.symbol)
             .font(.system(size: size * 0.42, weight: .semibold))
             .foregroundStyle(category.tint)
             .frame(width: size, height: size)
-            .background(category.tint.opacity(0.13), in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+            .background(category.tint.opacity(0.16), in: Circle())
     }
 }
 
-// MARK: - Labels and tags
-
-/// Small uppercase section heading with an optional count or note on the right.
-struct SectionLabel: View {
-    let title: String
-    var detail: String? = nil
-
-    var body: some View {
-        HStack {
-            Text(title.uppercased())
-                .font(.caption.weight(.semibold))
-                .tracking(0.8)
-                .foregroundStyle(Theme.inkSecondary)
-            Spacer()
-            if let detail {
-                Text(detail)
-                    .font(.caption.weight(.medium))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.inkTertiary)
-            }
-        }
-        .textCase(nil)
-    }
-}
-
-/// A colored dot plus "2 days" / "Expired". Shows nothing when there is no date worth showing.
+/// Colored dot plus "2 days" / "Expired". Nothing when there is no date worth showing.
 struct FreshnessTag: View {
     let freshness: Freshness
 
     var body: some View {
-        if let text = freshness.badgeText {
-            HStack(spacing: 5) {
+        if let text = freshness.tileBadge {
+            HStack(spacing: 6) {
                 Circle()
-                    .fill(freshness.color)
-                    .frame(width: 6, height: 6)
+                    .fill(freshness.tileFill ?? Theme.textTertiary)
+                    .frame(width: 8, height: 8)
                 Text(text)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(freshness.needsAttention ? freshness.color : Theme.inkSecondary)
+                    .font(Brand.font(13, .semibold))
+                    .foregroundStyle(freshness.tileFill ?? Theme.textSecondary)
             }
         }
     }
 }
 
-/// Remaining AI credits, shown in the Cook header.
-struct CreditPill: View {
-    let remaining: Int
+/// Big screen title from the draft ("Tonight"), with an optional note on the right.
+struct ScreenTitle<Trailing: View>: View {
+    let title: String
+    @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: "bolt.fill")
-                .font(.caption2)
-                .foregroundStyle(remaining > 0 ? Theme.basil : Theme.tomato)
-            Text("\(remaining)")
-                .fontWeight(.semibold)
-                .monospacedDigit()
-                .foregroundStyle(Theme.ink)
-            Text(remaining == 1 ? "credit" : "credits")
-                .foregroundStyle(Theme.inkSecondary)
+        HStack(alignment: .lastTextBaseline) {
+            Text(title)
+                .font(Brand.font(46, .heavy))
+                .tracking(-1.6)
+                .foregroundStyle(Theme.text)
+            Spacer(minLength: 8)
+            trailing
         }
-        .font(.footnote)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(Theme.surface, in: Capsule())
-        .overlay(Capsule().strokeBorder(Theme.hairline))
     }
 }
 
-// MARK: - Controls
+/// Section heading: "Your fridge" with "20 things" on the right.
+struct SectionTitle: View {
+    let title: String
+    var detail: String? = nil
 
-struct PrimaryButtonStyle: ButtonStyle {
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(Brand.font(20, .heavy))
+                .tracking(-0.4)
+                .foregroundStyle(Theme.text)
+            Spacer()
+            if let detail {
+                Text(detail)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        }
+    }
+}
+
+// MARK: - Buttons
+
+/// Rounded pill button. Coral with dark ink by default.
+struct PillButtonStyle: ButtonStyle {
+    var fill: Color = Theme.coral
+    var ink: Color = Theme.onCoral
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.headline)
-            .foregroundStyle(Theme.onBasil)
+            .font(Brand.font(17, .semibold))
+            .foregroundStyle(ink)
             .frame(maxWidth: .infinity)
-            .frame(height: 52)
-            .background(Theme.basil.opacity(isEnabled ? 1 : 0.35), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .opacity(configuration.isPressed ? 0.85 : 1)
+            .frame(height: 50)
+            .background(fill.opacity(isEnabled ? 1 : 0.4), in: Capsule())
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }
 
-struct SecondaryButtonStyle: ButtonStyle {
+/// Outlined pill, for the second choice next to a filled one.
+struct OutlinePillButtonStyle: ButtonStyle {
+    var ink: Color = Theme.text
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.headline)
-            .foregroundStyle(Theme.ink)
+            .font(Brand.font(17, .semibold))
+            .foregroundStyle(ink)
             .frame(maxWidth: .infinity)
-            .frame(height: 48)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.hairline))
+            .frame(height: 50)
+            .overlay(Capsule().strokeBorder(ink, lineWidth: 2))
+            .contentShape(Capsule())
             .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 
-extension ButtonStyle where Self == PrimaryButtonStyle {
-    static var primary: PrimaryButtonStyle { PrimaryButtonStyle() }
+extension ButtonStyle where Self == PillButtonStyle {
+    static var pill: PillButtonStyle { PillButtonStyle() }
+
+    static func pill(fill: Color, ink: Color) -> PillButtonStyle {
+        PillButtonStyle(fill: fill, ink: ink)
+    }
 }
 
-extension ButtonStyle where Self == SecondaryButtonStyle {
-    static var secondary: SecondaryButtonStyle { SecondaryButtonStyle() }
+extension ButtonStyle where Self == OutlinePillButtonStyle {
+    static var outlinePill: OutlinePillButtonStyle { OutlinePillButtonStyle() }
 }
 
-/// Capsule filter chip: ink when selected, outlined otherwise.
+/// Round outlined icon button (the shuffle button in the draft).
+struct CircleIconButton: View {
+    let symbol: String
+    let label: String
+    var ink: Color = Theme.text
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(ink)
+                .frame(width: 50, height: 50)
+                .overlay(Circle().strokeBorder(ink, lineWidth: 2))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+/// Capsule chip: cream when selected, dark surface otherwise.
 struct Chip: View {
     let title: String
     var symbol: String? = nil
@@ -168,52 +260,41 @@ struct Chip: View {
             HStack(spacing: 6) {
                 if let symbol {
                     Image(systemName: symbol)
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 12, weight: .semibold))
                 }
                 Text(title)
-                    .font(.subheadline.weight(.medium))
+                    .font(Brand.font(14, .semibold))
                     .lineLimit(1)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .foregroundStyle(isSelected ? Theme.paper : Theme.ink)
-            .background(isSelected ? Theme.ink : Theme.surface, in: Capsule())
-            .overlay(Capsule().strokeBorder(isSelected ? Color.clear : Theme.hairline))
+            .padding(.vertical, 9)
+            .foregroundStyle(isSelected ? Theme.bg : Theme.tabInactive)
+            .background(isSelected ? Theme.text : Theme.surface, in: Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
 // MARK: - Surfaces
 
-struct SurfaceCard: ViewModifier {
-    var padding: CGFloat = 16
-
-    func body(content: Content) -> some View {
-        content
+extension View {
+    /// Dark rounded card.
+    func surfaceCard(padding: CGFloat = 16, radius: CGFloat = 22) -> some View {
+        self
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.cornerRadius, style: .continuous)
-                    .strokeBorder(Theme.hairline)
-            )
-    }
-}
-
-extension View {
-    func surfaceCard(padding: CGFloat = 16) -> some View {
-        modifier(SurfaceCard(padding: padding))
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 
-    /// Paper background behind a List or Form instead of the system gray.
-    func paperBackground() -> some View {
+    /// Clears the system background behind a List or Form so the kitchen color shows.
+    func kitchenBackground() -> some View {
         scrollContentBackground(.hidden)
-            .background(Theme.paper)
+            .background(Theme.bg)
     }
 }
 
-/// Centered empty state with an icon, serif title, message and optional actions.
+/// Centered empty state with an icon, title, message and optional actions.
 struct EmptyState<Actions: View>: View {
     let symbol: String
     let title: String
@@ -223,17 +304,18 @@ struct EmptyState<Actions: View>: View {
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: symbol)
-                .font(.system(size: 28))
-                .foregroundStyle(Theme.basil)
-                .frame(width: 68, height: 68)
-                .background(Theme.basilSoft, in: Circle())
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(Theme.onButter)
+                .frame(width: 64, height: 64)
+                .background(Theme.butter, in: Circle())
             Text(title)
-                .font(Theme.display(22))
-                .foregroundStyle(Theme.ink)
+                .font(Brand.font(24, .heavy))
+                .tracking(-0.5)
+                .foregroundStyle(Theme.text)
                 .multilineTextAlignment(.center)
             Text(message)
-                .font(.subheadline)
-                .foregroundStyle(Theme.inkSecondary)
+                .font(.system(size: 15))
+                .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
             actions
                 .padding(.top, 8)

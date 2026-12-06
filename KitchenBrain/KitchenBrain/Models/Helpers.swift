@@ -1,12 +1,5 @@
 import Foundation
 
-enum PrefKeys {
-    static let householdSize = "householdSize"
-    static let diet = "diet"
-    static let allergies = "allergies"
-    static let dislikes = "dislikes"
-}
-
 enum Quantity {
     static func format(_ value: Double, unit: String) -> String {
         let number = value.formatted(.number.precision(.fractionLength(0...2)))
@@ -52,37 +45,6 @@ extension Array {
         Dictionary(grouping: self, by: category)
             .map { CategoryGroup(category: $0.key, items: $0.value) }
             .sorted { $0.category.aisleOrder < $1.category.aisleOrder }
-    }
-}
-
-/// The household settings Claude takes into account.
-struct HouseholdProfile {
-    var size: Int
-    var diet: String
-    var allergies: String
-    var dislikes: String
-
-    static func current(_ defaults: UserDefaults = .standard) -> HouseholdProfile {
-        HouseholdProfile(
-            size: defaults.object(forKey: PrefKeys.householdSize) as? Int ?? 2,
-            diet: defaults.string(forKey: PrefKeys.diet) ?? "",
-            allergies: defaults.string(forKey: PrefKeys.allergies) ?? "",
-            dislikes: defaults.string(forKey: PrefKeys.dislikes) ?? ""
-        )
-    }
-
-    var promptText: String {
-        var lines = ["Cooking for \(size) \(size == 1 ? "person" : "people")."]
-        if !diet.isEmpty {
-            lines.append("Diet: \(diet).")
-        }
-        if !allergies.isEmpty {
-            lines.append("Allergies (never include these): \(allergies).")
-        }
-        if !dislikes.isEmpty {
-            lines.append("Dislikes (avoid): \(dislikes).")
-        }
-        return lines.joined(separator: "\n")
     }
 }
 

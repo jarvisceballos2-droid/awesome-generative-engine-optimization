@@ -1,46 +1,92 @@
 import SwiftUI
 import SwiftData
 
-enum AppTab: String, Hashable {
-    case kitchen, groceries, cook, recipes, settings
-}
+enum AppTab: String, CaseIterable, Identifiable, Hashable {
+    case tonight, fridge, week, list
 
-struct ContentView: View {
-    @Environment(\.modelContext) private var context
-    @State private var selection: AppTab = LaunchOptions.startTab ?? .cook
+    var id: String { rawValue }
 
-    var body: some View {
-        TabView(selection: $selection) {
-            PantryView()
-                .tabItem { Label("Kitchen", systemImage: "refrigerator") }
-                .tag(AppTab.kitchen)
-
-            GroceryListView()
-                .tabItem { Label("List", systemImage: "checklist") }
-                .tag(AppTab.groceries)
-
-            BrainView()
-                .tabItem { Label("Cook", systemImage: "fork.knife") }
-                .tag(AppTab.cook)
-
-            RecipesView()
-                .tabItem { Label("Recipes", systemImage: "book.closed") }
-                .tag(AppTab.recipes)
-
-            NavigationStack {
-                SettingsView()
-            }
-            .tabItem { Label("Settings", systemImage: "gearshape") }
-            .tag(AppTab.settings)
-        }
-        .tint(Theme.basil)
-        .task {
-            LaunchOptions.loadSampleKitchenIfRequested(into: context)
+    var title: String {
+        switch self {
+        case .tonight: return "Tonight"
+        case .fridge: return "Fridge"
+        case .week: return "Week"
+        case .list: return "List"
         }
     }
 }
 
-/// Launch arguments for demos and screenshots, e.g. `-sampleKitchen YES -startTab groceries`.
+/// The four tabs from the draft, under a floating pill tab bar.
+/// All tabs stay alive so each keeps its place when you switch.
+struct ContentView: View {
+    @Environment(\.modelContext) private var context
+    @State private var selection: AppTab = LaunchOptions.startTab ?? .tonight
+
+    var body: some View {
+        ZStack {
+            tab(.tonight) { TonightView(selection: $selection) }
+            tab(.fridge) { FridgeView() }
+            tab(.week) { WeekView() }
+            tab(.list) { GroceryListView() }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            PillTabBar(selection: $selection)
+        }
+        .background(Theme.bg.ignoresSafeArea())
+        .tint(Theme.coral)
+        .preferredColorScheme(.dark)
+        .task {
+            LaunchOptions.loadSampleKitchenIfRequested(into: context)
+        }
+    }
+
+    private func tab<Content: View>(_ tab: AppTab, @ViewBuilder content: () -> Content) -> some View {
+        let isActive = selection == tab
+        return content()
+            .opacity(isActive ? 1 : 0)
+            .allowsHitTesting(isActive)
+            .accessibilityHidden(!isActive)
+    }
+}
+
+/// The rounded tab bar from the draft: cream pill on the selected tab.
+struct PillTabBar: View {
+    @Binding var selection: AppTab
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(AppTab.allCases) { tab in
+                let isSelected = tab == selection
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        selection = tab
+                    }
+                } label: {
+                    Text(tab.title)
+                        .font(Brand.font(14, .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .foregroundStyle(isSelected ? Theme.bg : Theme.tabInactive)
+                        .background(isSelected ? Theme.text : Color.clear, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(6)
+        .background(Theme.surface, in: Capsule())
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+        .background(
+            LinearGradient(colors: [Theme.bg.opacity(0), Theme.bg], startPoint: .top, endPoint: .center)
+                .ignoresSafeArea()
+        )
+    }
+}
+
+/// Launch arguments for demos and screenshots, e.g. `-sampleKitchen YES -startTab fridge`.
 /// iOS reads `-key value` launch arguments into UserDefaults, so they are looked up there.
 enum LaunchOptions {
     static var startTab: AppTab? {

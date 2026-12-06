@@ -35,17 +35,52 @@ enum ClaudeError: LocalizedError {
     }
 }
 
+/// The Claude models the app can use. Haiku is the default while testing because it costs the least.
+enum ClaudeModel: String, CaseIterable, Identifiable {
+    case haiku = "claude-haiku-5-5"
+    case sonnet = "claude-sonnet-5-5"
+    case opus = "claude-opus-5-5"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .haiku: return "Haiku 5.5"
+        case .sonnet: return "Sonnet 5.5"
+        case .opus: return "Opus 5.5"
+        }
+    }
+
+    var note: String {
+        switch self {
+        case .haiku: return "Cheapest and fastest. Best for testing."
+        case .sonnet: return "Balanced quality and cost."
+        case .opus: return "Best quality, highest cost."
+        }
+    }
+
+    /// Haiku 5.5 has no server-side refusal fallback; the others accept `fallbacks: "default"`.
+    var supportsFallbacks: Bool { self != .haiku }
+
+    private static let storageKey = "ai.model"
+
+    static var selected: ClaudeModel {
+        get { ClaudeModel(rawValue: UserDefaults.standard.string(forKey: storageKey) ?? "") ?? .haiku }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: storageKey) }
+    }
+}
+
 /// Minimal client for the Claude Messages API over HTTPS.
 ///
 /// There is no official Anthropic SDK for Swift, so this talks to `POST /v1/messages` directly.
 struct ClaudeClient {
-    static let model = "claude-opus-5-5"
     static let apiVersion = "2026-10-21"
-    /// If Claude Opus 5.5 declines a request, the API retries it on a fallback model inside the same call.
+    /// With Sonnet or Opus, if the model declines a request the API retries it on a fallback model in the same call.
     static let fallbackBeta = "server-side-fallback-2026-07-01"
     private static let endpoint = URL(string: "https://api.anthropic.com/v1/messages")!
 
     let apiKey: String
+    var model: ClaudeModel = .haiku
     var session: URLSession = .shared
 
     struct Response: Decodable {
@@ -95,15 +130,17 @@ struct ClaudeClient {
             outputConfig["format"] = format
         }
 
-        // Claude Opus 5.5 always thinks adaptively, so there is no `thinking` field; `effort` sets the depth.
-        let body: [String: Any] = [
-            "model": Self.model,
+        // These models think adaptively by default, so there is no `thinking` field; `effort` sets the depth.
+        var body: [String: Any] = [
+            "model": model.rawValue,
             "max_tokens": maxTokens,
             "system": system,
             "messages": messages,
             "output_config": outputConfig,
-            "fallbacks": "default",
         ]
+        if model.supportsFallbacks {
+            body["fallbacks"] = "default"
+        }
 
         var request = URLRequest(url: Self.endpoint)
         request.httpMethod = "POST"
@@ -111,7 +148,9 @@ struct ClaudeClient {
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
         request.setValue(Self.apiVersion, forHTTPHeaderField: "anthropic-version")
-        request.setValue(Self.fallbackBeta, forHTTPHeaderField: "anthropic-beta")
+        if model.supportsFallbacks {
+            request.setValue(Self.fallbackBeta, forHTTPHeaderField: "anthropic-beta")
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, status) = try await perform(request)

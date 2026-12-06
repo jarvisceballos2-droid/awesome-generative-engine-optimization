@@ -11,9 +11,10 @@ struct ChatMessage: Identifiable, Equatable {
     let text: String
 }
 
-/// Free-form questions to Kitchen Brain, answered with the current inventory in mind.
+/// "Ask the kitchen": free-form questions answered with the fridge and household in mind.
 struct ChatView: View {
     @Query(sort: \PantryItem.name) private var pantry: [PantryItem]
+    @AppStorage(Household.storageKey) private var household = Household()
 
     @State private var messages: [ChatMessage] = []
     @State private var draft = ""
@@ -31,6 +32,10 @@ struct ChatView: View {
         "What can I use instead of buttermilk?",
     ]
 
+    private var canSend: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSending
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -45,14 +50,15 @@ struct ChatView: View {
                     if isSending {
                         HStack(spacing: 8) {
                             ProgressView()
+                                .tint(Theme.text)
                             Text("Thinking…")
-                                .font(.subheadline)
-                                .foregroundStyle(Theme.inkSecondary)
+                                .font(.system(size: 15))
+                                .foregroundStyle(Theme.textSecondary)
                         }
                         .padding(.horizontal, 4)
                     }
                 }
-                .padding(20)
+                .padding(16)
             }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: messages.count) { _, _ in
@@ -63,7 +69,7 @@ struct ChatView: View {
                 }
             }
         }
-        .background(Theme.paper)
+        .background(Theme.bg)
         .safeAreaInset(edge: .bottom) {
             inputBar
         }
@@ -82,12 +88,13 @@ struct ChatView: View {
 
     private var intro: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Ask about cooking with what you have.")
-                .font(Theme.display(24))
-                .foregroundStyle(Theme.ink)
-            Text("Kitchen Brain knows what's in your kitchen. Each message uses \(AIFeature.chat.credits) credit.")
-                .font(.subheadline)
-                .foregroundStyle(Theme.inkSecondary)
+            Text("Ask anything\nabout tonight.")
+                .font(Brand.font(36, .heavy))
+                .tracking(-1.2)
+                .foregroundStyle(Theme.text)
+            Text("Kitchen Brain knows what's in your fridge and who's eating (\(household.headcountLabel)).")
+                .font(.system(size: 15))
+                .foregroundStyle(Theme.textSecondary)
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(starters, id: \.self) { starter in
                     Button {
@@ -95,15 +102,15 @@ struct ChatView: View {
                     } label: {
                         HStack {
                             Text(starter)
-                                .font(.subheadline)
-                                .foregroundStyle(Theme.ink)
+                                .font(Brand.font(16, .semibold))
+                                .foregroundStyle(Theme.text)
                                 .multilineTextAlignment(.leading)
                             Spacer()
                             Image(systemName: "arrow.up.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(Theme.inkTertiary)
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(Theme.coral)
                         }
-                        .surfaceCard(padding: 14)
+                        .surfaceCard(padding: 16, radius: 18)
                     }
                     .buttonStyle(.plain)
                 }
@@ -117,25 +124,26 @@ struct ChatView: View {
             TextField("Ask about recipes, storage, swaps…", text: $draft, axis: .vertical)
                 .lineLimit(1...5)
                 .focused($inputFocused)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.hairline))
+                .foregroundStyle(Theme.text)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             Button {
                 send(draft)
             } label: {
                 Image(systemName: "arrow.up")
-                    .font(.body.weight(.bold))
-                    .foregroundStyle(Theme.onBasil)
-                    .frame(width: 40, height: 40)
-                    .background(Theme.basil, in: Circle())
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(Theme.onCoral)
+                    .frame(width: 46, height: 46)
+                    .background(Theme.coral, in: Circle())
             }
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending)
-            .opacity(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending ? 0.4 : 1)
+            .disabled(!canSend)
+            .opacity(canSend ? 1 : 0.4)
+            .accessibilityLabel("Send")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(Theme.paper)
+        .background(Theme.bg)
     }
 
     private var errorIsPresented: Binding<Bool> {
@@ -161,13 +169,15 @@ struct ChatView: View {
 
         let history = messages
         let inventory = pantry.promptInventory
-        let household = HouseholdProfile.current()
+        let household = self.household
 
         Task {
             do {
-                let ai = try KitchenAI.make()
+                let ai = KitchenAI.make()
                 let reply = try await ai.chat(history: history, inventory: inventory, household: household)
-                membership.charge(.chat)
+                if !ai.isDemo {
+                    membership.charge(.chat)
+                }
                 messages.append(ChatMessage(role: .assistant, text: reply))
             } catch {
                 // Take the question back out so the conversation still alternates user / assistant.
@@ -196,18 +206,14 @@ struct ChatBubble: View {
                 Spacer(minLength: 48)
             }
             Text(rendered)
-                .font(.body)
+                .font(.system(size: 16))
                 .textSelection(.enabled)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .foregroundStyle(isUser ? Theme.onBasil : Theme.ink)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .foregroundStyle(isUser ? Theme.onCoral : Theme.text)
                 .background(
-                    isUser ? Theme.basil : Theme.surface,
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(isUser ? Color.clear : Theme.hairline)
+                    isUser ? Theme.coral : Theme.surface,
+                    in: RoundedRectangle(cornerRadius: 22, style: .continuous)
                 )
             if !isUser {
                 Spacer(minLength: 48)

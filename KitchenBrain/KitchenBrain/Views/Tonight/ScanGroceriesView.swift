@@ -3,7 +3,7 @@ import SwiftData
 import PhotosUI
 import UIKit
 
-/// Photo of a receipt, haul or fridge → reviewed list → kitchen inventory.
+/// Photo of a receipt, haul or fridge → reviewed list → fridge.
 struct ScanGroceriesView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -19,64 +19,75 @@ struct ScanGroceriesView: View {
     private var membership: Membership { .shared }
     private var selectedCount: Int { scanned.filter(\.include).count }
     private var cameraAvailable: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
+    private var isDemo: Bool { KitchenAI.isUsingDemo }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        if let image {
-                            Image(uiImage: image)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(height: 200)
-                                .frame(maxWidth: .infinity)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        } else {
-                            Text("Snap a receipt, your grocery haul or the inside of your fridge. Kitchen Brain lists what it sees and estimates how long each item keeps.")
-                                .font(.subheadline)
-                                .foregroundStyle(Theme.inkSecondary)
-                        }
+                    Text("Snap it,\nwe'll sort it.")
+                        .font(Brand.font(40, .heavy))
+                        .tracking(-1.4)
+                        .foregroundStyle(Theme.text)
 
+                    Text("A receipt, your grocery haul, or the inside of the fridge. Kitchen Brain lists what it sees and how long each thing keeps.")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Theme.textSecondary)
+
+                    if let image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(height: 200)
+                            .frame(maxWidth: .infinity)
+                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    }
+
+                    VStack(spacing: 10) {
                         if cameraAvailable {
                             Button {
                                 showingCamera = true
                             } label: {
-                                Label("Take a photo", systemImage: "camera")
+                                Label("Take a photo", systemImage: "camera.fill")
                             }
-                            .buttonStyle(.primary)
+                            .buttonStyle(.pill)
                         }
                         PhotosPicker(selection: $photoItem, matching: .images) {
                             Label("Choose from Photos", systemImage: "photo.on.rectangle")
                         }
-                        .buttonStyle(.secondary)
-
-                        Text("Each scan uses \(AIFeature.photoScan.credits) credits · \(membership.creditsRemaining) left")
-                            .font(.caption)
-                            .foregroundStyle(Theme.inkTertiary)
+                        .buttonStyle(.outlinePill)
+                        if isDemo {
+                            Button {
+                                runScan(jpeg: nil)
+                            } label: {
+                                Label("Try a sample scan", systemImage: "sparkles")
+                            }
+                            .buttonStyle(.pill(fill: Theme.sky, ink: Theme.onSky))
+                        }
                     }
-                    .surfaceCard()
                     .disabled(isScanning)
 
                     if isScanning {
                         HStack(spacing: 12) {
                             ProgressView()
-                            Text("Reading your photo…")
-                                .foregroundStyle(Theme.inkSecondary)
+                                .tint(Theme.text)
+                            Text("Reading your groceries…")
+                                .font(Brand.font(16, .semibold))
+                                .foregroundStyle(Theme.text)
                         }
                         .surfaceCard()
                     }
 
                     if !scanned.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
-                            SectionLabel(title: "Found", detail: "\(selectedCount) of \(scanned.count) selected")
+                            SectionTitle(title: "Found", detail: "\(selectedCount) of \(scanned.count) selected")
                             VStack(spacing: 0) {
                                 ForEach($scanned) { $item in
                                     ScannedItemRow(item: $item)
                                         .padding(.vertical, 10)
                                     if item.id != scanned.last?.id {
                                         Rectangle()
-                                            .fill(Theme.hairline)
+                                            .fill(Theme.line)
                                             .frame(height: 1)
                                     }
                                 }
@@ -84,16 +95,16 @@ struct ScanGroceriesView: View {
                             .surfaceCard(padding: 14)
                             if !summary.isEmpty {
                                 Text(summary)
-                                    .font(.footnote)
-                                    .foregroundStyle(Theme.inkTertiary)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(Theme.textSecondary)
                             }
                         }
                     }
                 }
                 .padding(20)
             }
-            .background(Theme.paper)
-            .navigationTitle("Scan Groceries")
+            .background(Theme.bg)
+            .navigationTitle("Scan groceries")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -114,12 +125,13 @@ struct ScanGroceriesView: View {
                 }
                 .ignoresSafeArea()
             }
-            .alert("Couldn't scan that photo", isPresented: errorIsPresented) {
+            .alert("Couldn't scan that", isPresented: errorIsPresented) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(errorMessage ?? "")
             }
         }
+        .presentationBackground(Theme.bg)
     }
 
     private var errorIsPresented: Binding<Bool> {
@@ -148,23 +160,30 @@ struct ScanGroceriesView: View {
 
     @MainActor
     private func scan(_ photo: UIImage) {
-        if let reason = membership.paywallReason(for: .photoScan) {
-            errorMessage = reason.message
-            return
-        }
         image = photo
-        scanned = []
-        summary = ""
         guard let jpeg = ImagePrep.jpegForUpload(photo) else {
             errorMessage = "That photo couldn't be prepared for upload."
             return
         }
+        runScan(jpeg: jpeg)
+    }
+
+    @MainActor
+    private func runScan(jpeg: Data?) {
+        if let reason = membership.paywallReason(for: .photoScan) {
+            errorMessage = reason.message
+            return
+        }
+        scanned = []
+        summary = ""
         isScanning = true
         Task {
             do {
-                let ai = try KitchenAI.make()
+                let ai = KitchenAI.make()
                 let result = try await ai.scanGroceries(jpeg: jpeg)
-                membership.charge(.photoScan)
+                if !ai.isDemo {
+                    membership.charge(.photoScan)
+                }
                 withAnimation {
                     scanned = result.items
                     summary = result.summary
@@ -209,18 +228,18 @@ struct ScannedItemRow: View {
     var body: some View {
         Toggle(isOn: $item.include) {
             HStack(spacing: 12) {
-                CategoryBadge(category: item.foodCategory, size: 32)
+                CategoryBadge(category: item.foodCategory, size: 34)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.name)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(Theme.ink)
+                        .font(Brand.font(16, .semibold))
+                        .foregroundStyle(Theme.text)
                     Text(detail)
-                        .font(.footnote)
-                        .foregroundStyle(Theme.inkSecondary)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.textSecondary)
                 }
             }
         }
-        .tint(Theme.basil)
+        .tint(Theme.coral)
     }
 }
 

@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-/// A recipe the user chose to keep.
+/// A recipe the user chose to keep, optionally planned for a day of the week.
 @Model
 final class Recipe {
     var title: String
@@ -15,6 +15,10 @@ final class Recipe {
     var tip: String
     var isFavorite: Bool
     var createdOn: Date
+    // Added after the first build; defaults let existing data migrate automatically.
+    var style: String = ""
+    var adaptations: [String] = []
+    var plannedFor: Date? = nil
 
     init(draft: RecipeDraft) {
         self.title = draft.title
@@ -27,6 +31,8 @@ final class Recipe {
         self.tip = draft.tip
         self.isFavorite = false
         self.createdOn = .now
+        self.style = draft.style
+        self.adaptations = draft.adaptations
     }
 
     var ingredients: [RecipeIngredient] {
@@ -40,15 +46,17 @@ final class Recipe {
             minutes: minutes,
             servings: servings,
             difficulty: difficulty,
+            style: style,
             usesExpiring: [],
             ingredients: ingredients,
             steps: steps,
-            tip: tip
+            tip: tip,
+            adaptations: adaptations
         )
     }
 }
 
-/// A recipe as Claude returns it, before (or without) being saved.
+/// A recipe as the AI returns it, before (or without) being saved.
 struct RecipeDraft: Codable, Hashable, Identifiable {
     var id = UUID()
     var title: String
@@ -56,17 +64,29 @@ struct RecipeDraft: Codable, Hashable, Identifiable {
     var minutes: Int
     var servings: Int
     var difficulty: String
+    /// "meat", "fish", "dairy", "vegetarian", "vegan" or "pareve".
+    var style: String
     var usesExpiring: [String]
     var ingredients: [RecipeIngredient]
     var steps: [String]
     var tip: String
+    /// One line per person who needs a change, e.g. "Maya (vegan): roast chickpeas with the same spices".
+    var adaptations: [String]
 
     enum CodingKeys: String, CodingKey {
-        case title, summary, minutes, servings, difficulty, usesExpiring, ingredients, steps, tip
+        case title, summary, minutes, servings, difficulty, style, usesExpiring, ingredients, steps, tip, adaptations
     }
 
     var missingIngredients: [RecipeIngredient] {
         ingredients.filter { !$0.inPantry }
+    }
+
+    var onHandCount: Int {
+        ingredients.count - missingIngredients.count
+    }
+
+    var styleLabel: String {
+        style.isEmpty ? "Dinner" : style.capitalized
     }
 }
 

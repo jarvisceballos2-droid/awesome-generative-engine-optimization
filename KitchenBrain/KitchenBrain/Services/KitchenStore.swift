@@ -44,6 +44,7 @@ enum SampleData {
     static func load(into context: ModelContext) {
         let pantry: [(String, Double, String, FoodCategory, Int?)] = [
             ("Chicken thighs", 1.5, "lb", .meat, 1),
+            ("Potatoes", 4, "lb", .produce, 25),
             ("Baby spinach", 1, "bag", .produce, 2),
             ("Greek yogurt", 1, "tub", .dairy, 5),
             ("Eggs", 8, "", .dairy, 14),
@@ -68,5 +69,7 @@ enum SampleData {
         for name in ["Olive oil", "Bananas", "Coffee"] {
             context.insert(GroceryItem(name: name))
         }
+
+        Household.save(Household.sample)
     }
 }

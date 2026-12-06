@@ -1,6 +1,6 @@
 import Foundation
 
-/// An item Claude found in a receipt or fridge photo.
+/// An item found in a receipt or fridge photo.
 struct ScannedItem: Decodable, Identifiable, Hashable {
     var id = UUID()
     var name: String
@@ -34,50 +34,72 @@ struct RecipeRequest {
     var preferences: String
     var prioritizeExpiring: Bool
     var count = 3
+    /// Names of everything in the kitchen and of what expires soon (used by demo answers).
+    var pantryNames: [String] = []
+    var expiringNames: [String] = []
 }
 
-/// The kitchen-specific prompts and schemas that sit on top of `ClaudeClient`.
-struct KitchenAI {
-    let client: ClaudeClient
+/// What the app asks of its AI. Real answers come from Claude; demo answers need no key.
+protocol KitchenAIService {
+    var isDemo: Bool { get }
+    func suggestRecipes(inventory: String, household: Household, request: RecipeRequest) async throws -> [RecipeDraft]
+    func scanGroceries(jpeg: Data?) async throws -> ScanResult
+    func chat(history: [ChatMessage], inventory: String, household: Household) async throws -> String
+}
 
-    static func make() throws -> KitchenAI {
-        guard let key = APIKeyStore.key, !key.isEmpty else { throw ClaudeError.missingAPIKey }
-        return KitchenAI(client: ClaudeClient(apiKey: key))
+enum KitchenAI {
+    /// Claude when an API key is available; otherwise free demo answers.
+    static func make() -> KitchenAIService {
+        if let key = APIKeyStore.key {
+            return ClaudeKitchenAI(client: ClaudeClient(apiKey: key, model: ClaudeModel.selected))
+        }
+        return DemoKitchenAI()
     }
 
+    static var isUsingDemo: Bool { APIKeyStore.key == nil }
+}
+
+/// Kitchen prompts and schemas on top of `ClaudeClient`.
+struct ClaudeKitchenAI: KitchenAIService {
+    let client: ClaudeClient
+
+    var isDemo: Bool { false }
+
     static let systemPrompt = """
-    You are Kitchen Brain, the cooking and grocery assistant inside a home kitchen app. \
-    The user shares their current kitchen inventory with you. Be practical: favor food a home cook \
-    can make tonight with what they have, use up ingredients before they spoil, and keep shopping \
-    lists short. Use US measurements unless the user asks otherwise.
+    You are Kitchen Brain, the AI sous chef inside a home kitchen app. You know what is in the user's \
+    kitchen and who is at their table. Plan one meal that works for everyone, use food before it spoils, \
+    and keep shopping lists short. Allergies are hard rules. Use US measurements unless asked otherwise.
     """
 
-    // MARK: Recipe ideas
+    // MARK: Dinner ideas
 
-    func suggestRecipes(inventory: String, household: HouseholdProfile, request: RecipeRequest) async throws -> [RecipeDraft] {
+    func suggestRecipes(inventory: String, household: Household, request: RecipeRequest) async throws -> [RecipeDraft] {
         struct Envelope: Decodable {
             let recipes: [RecipeDraft]
         }
 
-        var asks: [String] = ["Suggest \(request.count) different \(request.mealType.rawValue) recipes."]
+        var asks = ["Suggest \(request.count) different \(request.mealType.rawValue) ideas, each one dish for the whole table, servings = \(household.headcount)."]
         if !request.preferences.isEmpty {
-            asks.append("What I'm in the mood for: \(request.preferences)")
+            asks.append("What we're in the mood for: \(request.preferences)")
         }
         if request.prioritizeExpiring {
-            asks.append("Build them around the items that expire soonest.")
+            asks.append("Build them around what expires soonest.")
         }
 
         let prompt = """
-        My kitchen right now:
+        What's in my kitchen:
         \(inventory)
 
         \(household.promptText)
 
         \(asks.joined(separator: "\n"))
 
-        Lean on what I already have. Treat salt, black pepper, cooking oil and water as always available. \
-        Set in_pantry to true only for ingredients that are in my inventory above (or are those staples). \
-        In uses_expiring, list the inventory items close to expiring that the recipe uses.
+        Lean on what I have. Treat salt, black pepper, cooking oil and water as always available. \
+        Set in_pantry true only for ingredients in my kitchen above (or those staples). \
+        In uses_expiring, list the kitchen items close to expiring that the dish uses. \
+        If someone at the table can't eat the main dish as written, add one line per person to adaptations, \
+        like "Maya (vegan): roast a tray of chickpeas with the same spices". Leave adaptations empty if everyone can eat it. \
+        Set style to the dish's main kind: meat, fish, dairy, vegetarian, vegan or pareve.
         """
 
         let envelope = try await client.sendJSON(
@@ -99,21 +121,24 @@ struct KitchenAI {
         ])
         let recipe = JSONSchema.object([
             "title": JSONSchema.string(),
-            "summary": JSONSchema.string("One or two appetizing sentences."),
+            "summary": JSONSchema.string("One or two appetizing sentences; mention what it uses up."),
             "minutes": JSONSchema.integer("Total time in minutes."),
             "servings": JSONSchema.integer(),
             "difficulty": JSONSchema.enumeration(["easy", "medium", "hard"]),
+            "style": JSONSchema.enumeration(["meat", "fish", "dairy", "vegetarian", "vegan", "pareve"]),
             "uses_expiring": JSONSchema.array(JSONSchema.string()),
             "ingredients": JSONSchema.array(ingredient),
-            "steps": JSONSchema.array(JSONSchema.string(), "Short, numbered-style cooking steps."),
+            "steps": JSONSchema.array(JSONSchema.string(), "Short cooking steps."),
             "tip": JSONSchema.string("One practical tip, or an empty string."),
+            "adaptations": JSONSchema.array(JSONSchema.string(), "One line per person who needs a change."),
         ])
         return JSONSchema.object(["recipes": JSONSchema.array(recipe)])
     }
 
     // MARK: Scanning
 
-    func scanGroceries(jpeg: Data) async throws -> ScanResult {
+    func scanGroceries(jpeg: Data?) async throws -> ScanResult {
+        guard let jpeg else { throw ClaudeError.emptyResponse }
         let instructions = """
         This photo shows groceries: a store receipt, a haul on the counter, or the inside of a fridge or pantry. \
         List each distinct food or household item you can identify. Use the plain name a person would write on a \
@@ -150,11 +175,11 @@ struct KitchenAI {
 
     // MARK: Chat
 
-    func chat(history: [ChatMessage], inventory: String, household: HouseholdProfile) async throws -> String {
+    func chat(history: [ChatMessage], inventory: String, household: Household) async throws -> String {
         let system = """
         \(Self.systemPrompt)
 
-        The user's kitchen inventory right now:
+        The user's kitchen right now:
         \(inventory)
 
         \(household.promptText)

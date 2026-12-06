@@ -9,13 +9,13 @@ struct ToastModifier: ViewModifier {
             .overlay(alignment: .bottom) {
                 if let message {
                     Text(message)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.paper)
+                        .font(Brand.font(15, .semibold))
+                        .foregroundStyle(Theme.bg)
                         .padding(.horizontal, 18)
-                        .padding(.vertical, 11)
-                        .background(Theme.ink, in: Capsule())
-                        .shadow(color: Color.black.opacity(0.12), radius: 12, y: 4)
-                        .padding(.bottom, 14)
+                        .padding(.vertical, 12)
+                        .background(Theme.text, in: Capsule())
+                        .shadow(color: Color.black.opacity(0.35), radius: 16, y: 6)
+                        .padding(.bottom, 16)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
