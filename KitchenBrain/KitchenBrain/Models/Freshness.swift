@@ -57,7 +57,7 @@ enum Freshness: Equatable {
         }
     }
 
-    /// Phrase used in the inventory sent to Claude.
+    /// Phrase used in the inventory sent to the AI.
     var promptDescription: String? {
         switch self {
         case .expired(let days):

@@ -37,10 +37,12 @@ struct ScanGroceriesView: View {
             Task { await loadPhoto(newItem) }
         }
         .fullScreenCover(isPresented: $showingCamera) {
-            CameraPicker(isPresented: $showingCamera) { photo in
+            KitchenCameraView { photo in
+                showingCamera = false
                 scan(photo)
+            } onCancel: {
+                showingCamera = false
             }
-            .ignoresSafeArea()
         }
         .alert("Couldn't scan that", isPresented: errorIsPresented) {
             Button("OK", role: .cancel) {}
@@ -255,7 +257,7 @@ struct ScanGroceriesView: View {
     private func scanSample() {
         image = nil
         usingSample = true
-        // The sample photo already has its labels, so no pins on top. With a real key, Claude reads it too.
+        // The sample photo already has its labels, so no pins on top. With a real key, the AI reads it too.
         let jpeg = KitchenAI.isUsingDemo ? nil : UIImage(named: ScanPhotoArea.sampleAsset).flatMap { ImagePrep.jpegForUpload($0) }
         runScan(jpeg: jpeg, pinsAllowed: false)
     }
@@ -311,7 +313,7 @@ struct ScanGroceriesView: View {
     }
 }
 
-/// The scanned photo filling the screen, with a pin on each item Claude located.
+/// The scanned photo filling the screen, with a pin on each item the AI located.
 struct ScanPhotoArea: View {
     static let sampleAsset = "scan-sample-fridge"
 
@@ -467,46 +469,5 @@ struct ScanKindTile: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 16)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-}
-
-/// Wraps the system camera for SwiftUI.
-struct CameraPicker: UIViewControllerRepresentable {
-    @Binding var isPresented: Bool
-    var onCapture: (UIImage) -> Void
-
-    func makeUIViewController(context: Context) -> UIImagePickerController {
-        let picker = UIImagePickerController()
-        picker.sourceType = .camera
-        picker.delegate = context.coordinator
-        return picker
-    }
-
-    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(parent: self)
-    }
-
-    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-        let parent: CameraPicker
-
-        init(parent: CameraPicker) {
-            self.parent = parent
-        }
-
-        func imagePickerController(
-            _ picker: UIImagePickerController,
-            didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
-        ) {
-            if let photo = info[.originalImage] as? UIImage {
-                parent.onCapture(photo)
-            }
-            parent.isPresented = false
-        }
-
-        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-            parent.isPresented = false
-        }
     }
 }

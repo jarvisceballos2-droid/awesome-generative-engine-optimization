@@ -8,29 +8,31 @@ Native SwiftUI + SwiftData, iOS 17+, no third-party code.
 
 | Tab | What it does |
 |---|---|
-| **Tonight** | A big photo card with tonight's pick for the whole household: what expires first ("Chicken thighs expire tomorrow"), how many ingredients you have, time, servings and style. **Let's Cook** opens the recipe; shuffle shows the next idea. **Also Good Tonight** has more ideas, then **Scan groceries** and **Ask the kitchen**. The faces at the top open Settings. |
+| **Tonight** | A big photo card with tonight's pick for the whole household: what expires first ("Chicken thighs expire tomorrow"), how many ingredients you have, time, servings and style. **Let's Cook** opens the recipe; shuffle shows the next idea, and at the end of the list it fetches new ones, so ideas never run out. **Also Good Tonight** has more ideas with a **More ideas** card at the end (and **See All** keeps loading as you scroll), then **Scan groceries** and **Ask the kitchen**. The faces at the top open Settings. |
 | **Kitchen** | Everything you have, by aisle. **Use Soon** cards up top, search, filters for fridge, freezer, pantry or counter, and swipe left to delete or to add an item to Groceries. |
 | **Plan** | The next 7 dinners with photos. Tap an empty day to plan a saved recipe. Saved recipes are listed below. |
 | **Groceries** | A budget ring (your list vs. the weekly budget, from typical store prices), **You'll run out soon** suggestions, and the list by aisle. Type `2 lb chicken thighs` to add, check items off, then **Put checked away** moves them into the kitchen with expiration dates. **Send** shares the list. |
 
 **Recipe page:** full photo, then time, servings (− / + rescales every amount) and cost per plate; ingredients with what you have checked and **Add to list** for the rest; a note for anyone at the table who needs a swap; the method and a tip. **Start Cooking** opens cooking mode: one big step at a time, a timer when a step mentions minutes, and the screen stays awake. The bookmark saves the recipe; the calendar button plans it for a day.
 
-**Scan:** take or pick a photo (or try the sample fridge). Each item found gets a pin on the photo, then a review list where you tap to leave things out, and **Add to Kitchen**.
+**Scan:** take a photo with the built-in camera (full-quality 12 MP capture, tap to focus, 0.5× / 1× / 2× zoom, flash, and a Retake / Use Photo check), pick one from Photos, or try the sample fridge. Photos go to the AI at up to 2048 px so receipt print stays readable. Each item found gets a pin on the photo, then a review list where you tap to leave things out, and **Add to Kitchen**.
 
-**Settings** (people button on Tonight) holds your plan, the **household** (names, diets, allergies, plus kosher, halal and budget rules), AI connection, model choice, the sample kitchen and erase-all.
+**Settings** (people button on Tonight) holds your plan, the **household** (names, diets, allergies, plus kosher, halal and budget rules), the AI (Gemini or Claude) and its model, the sample kitchen and erase-all.
 
 ## Demo mode: everything works, free
 
 - **All access.** `Membership.demoAllAccess = true` in `Models/Membership.swift` unlocks every feature and counts nothing. There is no login. Set it to `false` to see the real Free, Student and Plus limits.
-- **Demo answers.** With no API key, the AI is replaced by built-in answers: dinner ideas picked from a recipe book by what's in your fridge and what expires first, following kosher rules and your household's diets and allergies. There's also a sample fridge scan and canned chat answers. A note on the Tonight screen says when demo answers are on.
+- **Demo answers.** With no API key, the AI is replaced by built-in answers: dinner ideas picked from a recipe book by what's in your fridge and what expires first, following kosher rules and your household's diets and allergies. When the hand-written recipes run out, new ones are put together from a main, a flavor and a format (hundreds of combinations, never repeating). There's also a sample fridge scan and canned chat answers. A note on the Tonight screen says when demo answers are on.
 - **Sample data.** Settings → **Load sample kitchen and family** fills the kitchen and the grocery list, and adds the household from the deck (Me, Sam, Maya who's vegan, and Eli who's allergic to tree nuts).
 
 ## Real AI
 
-- Paste an Anthropic API key under Settings → AI (create one at console.anthropic.com).
-- Or bundle one for demo phones: save it as `KitchenBrain/KitchenBrain/DemoKey.txt`. That file is git-ignored. Anyone with the app file could extract it, so use a low spend limit and never ship it publicly.
-- **Model:** Settings → AI → Model. **Haiku 5.5** is the default (cheapest, about $0.002 per dinner-ideas request). Sonnet 5.5 and Opus 5.5 are the higher-quality options.
-- Recipes and scans use structured outputs (JSON schemas), so answers always decode. With Sonnet or Opus, a declined request is retried on a fallback model in the same call.
+Settings → AI → pick **Gemini** or **Claude**, then paste a key. The key stays in the phone's Keychain and only goes to that company.
+
+- **Gemini (free tier, for testing).** Get a key at aistudio.google.com. Models: **Flash** (default) or **Flash-Lite**, using Google's `gemini-flash-latest` / `gemini-flash-lite-latest` names so they stay current. The free tier has daily limits, and Google may use what you send to improve its products, so it's for testing, not for customers.
+- **Claude.** Create a key at console.anthropic.com. **Haiku 5.5** is the default (cheapest, about $0.002 per dinner-ideas request); Sonnet 5.5 and Opus 5.5 are the higher-quality options. With Sonnet or Opus, a declined request is retried on a fallback model in the same call.
+- **Bundled keys for demo phones:** `KitchenBrain/KitchenBrain/DemoKey.txt` (Claude) or `GeminiDemoKey.txt` (Gemini). Both are git-ignored. Anyone with the app file could extract them, so use limited keys and never ship them publicly.
+- Both providers get the same prompts and JSON schemas (`KitchenPrompts` in `Services/KitchenAI.swift`), so recipes and scans decode the same way. "More ideas" sends the titles already shown so nothing repeats.
 
 ## Plans (from the Mise deck)
 
@@ -67,7 +69,7 @@ KitchenBrain/
     ├── KitchenBrainApp.swift     # app entry, data store
     ├── ContentView.swift         # four tabs + floating tab bar
     ├── Models/                   # kitchen items, groceries, recipes, household, plans and credits
-    ├── Services/                 # Claude client, prompts, demo answers, key storage
+    ├── Services/                 # Gemini and Claude clients, shared prompts, demo answers and recipe maker, key storage
     ├── Views/Tonight|Kitchen|PlanTab|Groceries|Settings|Plans|Shared
     └── Assets.xcassets           # icon, accent, dish photos, sample fridge
 ```

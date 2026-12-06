@@ -58,7 +58,7 @@ final class PantryItem {
 }
 
 extension Array where Element == PantryItem {
-    /// Plain-text inventory handed to Claude so it knows what is in the kitchen.
+    /// Plain-text inventory handed to the AI so it knows what is in the kitchen.
     var promptInventory: String {
         guard !isEmpty else { return "(The kitchen inventory is empty.)" }
         let ordered = sorted { lhs, rhs in

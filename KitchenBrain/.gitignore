@@ -11,3 +11,4 @@ build/
 
 # Demo API key bundled into local builds (never commit)
 DemoKey.txt
+GeminiDemoKey.txt

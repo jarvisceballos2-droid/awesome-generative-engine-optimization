@@ -8,8 +8,10 @@ struct SettingsView: View {
     @AppStorage(Household.storageKey) private var household = Household()
 
     @State private var apiKeyInput = ""
-    @State private var keySource = APIKeyStore.source
+    @State private var provider = AIProvider.selected
+    @State private var keySource = APIKeyStore.source(for: AIProvider.selected)
     @State private var model = ClaudeModel.selected
+    @State private var geminiModel = GeminiModel.selected
     @State private var confirmErase = false
     @State private var paywall: PaywallReason?
     @State private var toast: String?
@@ -80,11 +82,21 @@ struct SettingsView: View {
             }
         }
         .onAppear {
-            keySource = APIKeyStore.source
+            provider = AIProvider.selected
+            keySource = APIKeyStore.source(for: provider)
             model = ClaudeModel.selected
+            geminiModel = GeminiModel.selected
+        }
+        .onChange(of: provider) { _, newValue in
+            AIProvider.selected = newValue
+            keySource = APIKeyStore.source(for: newValue)
+            apiKeyInput = ""
         }
         .onChange(of: model) { _, newValue in
             ClaudeModel.selected = newValue
+        }
+        .onChange(of: geminiModel) { _, newValue in
+            GeminiModel.selected = newValue
         }
         .confirmationDialog(
             "Erase everything in your fridge, list and saved recipes?",
@@ -134,6 +146,14 @@ struct SettingsView: View {
 
     private var aiSection: some View {
         Section {
+            Picker("AI", selection: $provider) {
+                ForEach(AIProvider.allCases) { option in
+                    Text(option == .gemini ? "Gemini (free tier)" : "Claude").tag(option)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.vertical, 4)
+
             HStack(spacing: 12) {
                 Image(systemName: keySource == .missing ? "sparkles" : "checkmark.seal.fill")
                     .font(.system(size: 18))
@@ -149,30 +169,42 @@ struct SettingsView: View {
             }
             .padding(.vertical, 4)
 
-            Picker("Model", selection: $model) {
-                ForEach(ClaudeModel.allCases) { option in
-                    Text(option.label).tag(option)
+            switch provider {
+            case .gemini:
+                Picker("Model", selection: $geminiModel) {
+                    ForEach(GeminiModel.allCases) { option in
+                        Text(option.label).tag(option)
+                    }
                 }
+                Text(geminiModel.note)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.inkSecondary)
+            case .claude:
+                Picker("Model", selection: $model) {
+                    ForEach(ClaudeModel.allCases) { option in
+                        Text(option.label).tag(option)
+                    }
+                }
+                Text(model.note)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.inkSecondary)
             }
-            Text(model.note)
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.inkSecondary)
 
             switch keySource {
             case .personal:
-                Button("Remove your key", role: .destructive) {
-                    APIKeyStore.clear()
-                    keySource = APIKeyStore.source
+                Button("Remove your \(provider.label) key", role: .destructive) {
+                    APIKeyStore.clear(provider)
+                    keySource = APIKeyStore.source(for: provider)
                 }
             case .demo, .missing:
-                SecureField(keySource == .demo ? "Use your own key instead" : "Paste an Anthropic API key", text: $apiKeyInput)
+                SecureField(keySource == .demo ? "Use your own key instead" : "Paste a \(provider.label) API key", text: $apiKeyInput)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 Button("Save key") {
-                    if APIKeyStore.save(trimmedKey) {
+                    if APIKeyStore.save(trimmedKey, for: provider) {
                         apiKeyInput = ""
-                        keySource = APIKeyStore.source
-                        toast = "Claude connected"
+                        keySource = APIKeyStore.source(for: provider)
+                        toast = "\(provider.label) connected"
                     }
                 }
                 .foregroundStyle(Theme.accentText)
@@ -181,15 +213,25 @@ struct SettingsView: View {
         } header: {
             Text("AI")
         } footer: {
-            Text("Without a key, Kitchen Brain uses free demo answers. A key is stored in this device's Keychain and sent only to api.anthropic.com.")
+            Text(aiFooter)
         }
         .listRowBackground(Theme.card)
     }
 
+    private var aiFooter: String {
+        var lines = [
+            "Without a key, Kitchen Brain uses free demo answers.",
+            "Get a \(provider.label) key at \(provider.keySite). It's stored in this device's Keychain and sent only to \(provider.apiHost).",
+        ]
+        if provider == .gemini {
+            lines.append("Gemini's free tier is for testing: it has daily limits, and Google may use what you send to improve its products.")
+        }
+        return lines.joined(separator: " ")
+    }
+
     private var statusTitle: String {
         switch keySource {
-        case .personal: return "Claude connected"
-        case .demo: return "Claude connected"
+        case .personal, .demo: return "\(provider.label) connected"
         case .missing: return "Demo answers (free)"
         }
     }
@@ -198,7 +240,7 @@ struct SettingsView: View {
         switch keySource {
         case .personal: return "Using your API key"
         case .demo: return "Using the key built into this demo"
-        case .missing: return "Realistic sample answers, no API needed"
+        case .missing: return "Realistic sample answers. Add a key for real AI."
         }
     }
 

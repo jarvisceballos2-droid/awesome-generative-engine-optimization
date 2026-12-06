@@ -32,8 +32,29 @@ struct DemoKitchenAI: KitchenAIService {
         }
         .sorted { $0.score > $1.score }
 
-        return ranked.prefix(request.count).map { entry in
-            entry.template.draft(have: have, expiringNames: request.expiringNames, household: household)
+        // Hand-written recipes for this meal come first. After that, new dishes are put together without end.
+        let avoid = Set(request.avoidTitles.map { $0.lowercased() })
+        let fresh = ranked.map { $0.template }.filter { !avoid.contains($0.title.lowercased()) }
+        var picks = Array(fresh.filter { $0.meals.contains(request.mealType) }.prefix(request.count))
+        if picks.count < request.count {
+            let taken = avoid.union(picks.map { $0.title.lowercased() })
+            picks += DemoRecipeMaker.recipes(
+                count: request.count - picks.count,
+                avoid: taken,
+                recent: request.avoidTitles + picks.map(\.title),
+                have: have,
+                expiring: expiring,
+                request: request,
+                household: household
+            )
+        }
+        if picks.count < request.count {
+            let chosen = Set(picks.map { $0.title.lowercased() })
+            picks += fresh.filter { !chosen.contains($0.title.lowercased()) }.prefix(request.count - picks.count)
+        }
+
+        return picks.map { template in
+            template.draft(have: have, expiringNames: request.expiringNames, household: household)
         }
     }
 
@@ -55,7 +76,7 @@ struct DemoKitchenAI: KitchenAIService {
                 ScannedItem(name: "Pickles", quantity: 1, unit: "jar", category: "pantry", location: "fridge", shelfLifeDays: 0),
                 ScannedItem(name: "Strawberry jam", quantity: 1, unit: "jar", category: "pantry", location: "fridge", shelfLifeDays: 0),
             ],
-            summary: "Sample fridge photo. Add an API key in Settings to scan your own."
+            summary: "Sample fridge photo. Add a free Gemini key in Settings → AI to scan your own."
         )
     }
 
@@ -75,7 +96,7 @@ struct DemoKitchenAI: KitchenAIService {
         if question.contains("plan") || question.contains("dinners") || question.contains("week") {
             return "Three dinners from what you have:\n1. Za'atar chicken and crushed potatoes (uses the chicken first)\n2. Black bean and pepper tacos\n3. Spinach and cheddar frittata\nTap Plan tonight for the full recipes, sized for \(household.headcountLabel)."
         }
-        return "This is a demo answer, so it can't read your question yet. Add an Anthropic API key in Settings and Kitchen Brain will answer anything about cooking with what's in your fridge."
+        return "This is a demo answer, so it can't read your question yet. Add a free Gemini key in Settings → AI and Kitchen Brain will answer anything about cooking with what's in your fridge."
     }
 }
 
@@ -174,7 +195,7 @@ struct DemoRecipeTemplate {
     }
 }
 
-/// The demo recipe book. Real answers come from Claude once a key is added.
+/// The demo recipe book. Real answers come from Gemini or Claude once a key is added.
 enum DemoRecipeBook {
     static let templates: [DemoRecipeTemplate] = [
         DemoRecipeTemplate(

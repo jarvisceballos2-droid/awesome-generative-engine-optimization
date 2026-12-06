@@ -11,6 +11,7 @@ struct TonightView: View {
     @State private var ideas: [RecipeDraft] = []
     @State private var current = 0
     @State private var isPlanning = false
+    @State private var isLoadingMore = false
     @State private var mealType: MealType = .forNow
     @State private var preferences = ""
     @State private var prioritizeExpiring = true
@@ -75,7 +76,7 @@ struct TonightView: View {
             }
         }
         .sheet(isPresented: $showingAllIdeas) {
-            AllIdeasSheet(ideas: ideas) { index in
+            AllIdeasSheet(ideas: ideas, isLoadingMore: isLoadingMore, onLoadMore: { loadMore() }) { index in
                 current = index
                 showingAllIdeas = false
             }
@@ -191,8 +192,13 @@ struct TonightView: View {
             HStack(spacing: 10) {
                 Button("Let's Cook") { openRecipe = idea }
                     .buttonStyle(.whitePill)
-                OutlineCircleButton(symbol: "shuffle", label: "Next idea", ink: .white) {
-                    current = (current + 1) % max(ideas.count, 1)
+                if isLoadingMore && current >= ideas.count - 1 {
+                    ProgressView()
+                        .tint(Color.white)
+                        .frame(width: 52, height: 52)
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.6), lineWidth: 1.5))
+                } else {
+                    OutlineCircleButton(symbol: "shuffle", label: "Next idea", ink: .white, action: nextIdea)
                 }
             }
             .padding(.top, 16)
@@ -272,6 +278,13 @@ struct TonightView: View {
                             .buttonStyle(.plain)
                         }
                     }
+                    Button {
+                        loadMore()
+                    } label: {
+                        MoreIdeasTile(isLoading: isLoadingMore)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isLoadingMore)
                 }
             }
             .scrollClipDisabled()
@@ -298,7 +311,7 @@ struct TonightView: View {
     }
 
     private var demoNote: some View {
-        Text("Demo answers are on, so everything works free. Add an Anthropic API key in Settings for real AI.")
+        Text("Demo answers are on, so everything works free. For real AI, add a free Gemini key in Settings → AI.")
             .font(.system(size: 13))
             .foregroundStyle(Theme.inkSecondary)
             .card(padding: 14, radius: 16)
@@ -314,6 +327,7 @@ struct TonightView: View {
     // MARK: Actions
 
     private func plan() {
+        guard !isLoadingMore else { return }
         if let reason = membership.paywallReason(for: .recipeIdeas) {
             paywall = reason
             return
@@ -342,6 +356,59 @@ struct TonightView: View {
                 errorMessage = error.localizedDescription
             }
             isPlanning = false
+        }
+    }
+
+    /// Shows the next idea. At the end of the list it asks for more, so the ideas never run out.
+    private func nextIdea() {
+        if current < ideas.count - 1 {
+            current += 1
+        } else {
+            loadMore(showFirstNew: true)
+        }
+    }
+
+    /// Adds more ideas that don't repeat any already shown.
+    private func loadMore(showFirstNew: Bool = false) {
+        guard !isLoadingMore, !isPlanning else { return }
+        if let reason = membership.paywallReason(for: .recipeIdeas) {
+            paywall = reason
+            return
+        }
+        let request = RecipeRequest(
+            mealType: mealType,
+            preferences: preferences,
+            prioritizeExpiring: prioritizeExpiring,
+            count: membership.effectivePlan.recipesPerAsk,
+            pantryNames: pantry.map(\.name),
+            expiringNames: urgent.map(\.name),
+            avoidTitles: ideas.map(\.title)
+        )
+        let inventory = pantry.promptInventory
+        let household = self.household
+        isLoadingMore = true
+        Task {
+            do {
+                let ai = KitchenAI.make()
+                let recipes = try await ai.suggestRecipes(inventory: inventory, household: household, request: request)
+                if !ai.isDemo {
+                    membership.charge(.recipeIdeas)
+                }
+                let shown = Set(ideas.map { $0.title.lowercased() })
+                let new = recipes.filter { !shown.contains($0.title.lowercased()) }
+                if new.isEmpty {
+                    errorMessage = "No new ideas came back that time. Try again."
+                } else {
+                    let firstNew = ideas.count
+                    ideas.append(contentsOf: new)
+                    if showFirstNew {
+                        current = firstNew
+                    }
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            isLoadingMore = false
         }
     }
 
@@ -384,6 +451,38 @@ struct IdeaThumbnail: View {
     }
 }
 
+/// Last card in "Also Good Tonight": asks for more ideas.
+struct MoreIdeasTile: View {
+    let isLoading: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Theme.accentSoft)
+                if isLoading {
+                    ProgressView()
+                        .tint(Theme.accentText)
+                } else {
+                    Image(systemName: "plus")
+                        .font(.system(size: 24, weight: .medium))
+                        .foregroundStyle(Theme.accentText)
+                }
+            }
+            .frame(width: 124, height: 116)
+            Text(isLoading ? "Finding more…" : "More ideas")
+                .font(Theme.serif(17))
+                .foregroundStyle(Theme.ink)
+            Text("Never the same twice")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.inkSecondary)
+        }
+        .frame(width: 124, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(isLoading ? "Finding more ideas" : "More ideas")
+    }
+}
+
 /// White card with an orange icon, for the AI tools.
 struct ActionCard: View {
     let symbol: String
@@ -419,6 +518,8 @@ struct AllIdeasSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let ideas: [RecipeDraft]
+    let isLoadingMore: Bool
+    let onLoadMore: () -> Void
     let onPick: (Int) -> Void
 
     var body: some View {
@@ -444,6 +545,29 @@ struct AllIdeasSheet: View {
                         .padding(.vertical, 4)
                     }
                     .buttonStyle(.plain)
+                }
+
+                // Reaching the bottom asks for more, so the list keeps going.
+                HStack(spacing: 10) {
+                    Spacer()
+                    if isLoadingMore {
+                        ProgressView()
+                            .tint(Theme.accentText)
+                        Text("Finding more ideas…")
+                    } else {
+                        Button("Load more ideas", action: onLoadMore)
+                            .foregroundStyle(Theme.accentText)
+                    }
+                    Spacer()
+                }
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Theme.inkSecondary)
+                .padding(.vertical, 10)
+                .listRowBackground(Color.clear)
+                .onAppear {
+                    if !isLoadingMore {
+                        onLoadMore()
+                    }
                 }
             }
             .kitchenBackground()

@@ -58,9 +58,11 @@ struct RecipeRequest {
     /// Names of everything in the kitchen and of what expires soon (used by demo answers).
     var pantryNames: [String] = []
     var expiringNames: [String] = []
+    /// Titles already shown, so "more ideas" never repeats one.
+    var avoidTitles: [String] = []
 }
 
-/// What the app asks of its AI. Real answers come from Claude; demo answers need no key.
+/// What the app asks of its AI. Real answers come from Gemini or Claude; demo answers need no key.
 protocol KitchenAIService {
     var isDemo: Bool { get }
     func suggestRecipes(inventory: String, household: Household, request: RecipeRequest) async throws -> [RecipeDraft]
@@ -69,24 +71,24 @@ protocol KitchenAIService {
 }
 
 enum KitchenAI {
-    /// Claude when an API key is available; otherwise free demo answers.
+    /// The AI picked in Settings when it has a key; otherwise free demo answers.
     static func make() -> KitchenAIService {
-        if let key = APIKeyStore.key {
+        let provider = AIProvider.selected
+        guard let key = APIKeyStore.key(for: provider) else { return DemoKitchenAI() }
+        switch provider {
+        case .gemini:
+            return GeminiKitchenAI(client: GeminiClient(apiKey: key, model: GeminiModel.selected))
+        case .claude:
             return ClaudeKitchenAI(client: ClaudeClient(apiKey: key, model: ClaudeModel.selected))
         }
-        return DemoKitchenAI()
     }
 
-    static var isUsingDemo: Bool { APIKeyStore.key == nil }
+    static var isUsingDemo: Bool { APIKeyStore.key(for: AIProvider.selected) == nil }
 }
 
-/// Kitchen prompts and schemas on top of `ClaudeClient`.
-struct ClaudeKitchenAI: KitchenAIService {
-    let client: ClaudeClient
-
-    var isDemo: Bool { false }
-
-    static let systemPrompt = """
+/// The prompts and answer shapes shared by every AI provider.
+enum KitchenPrompts {
+    static let system = """
     You are Kitchen Brain, the AI sous chef inside a home kitchen app. You know what is in the user's \
     kitchen and who is at their table. Plan one meal that works for everyone, use food before it spoils, \
     and keep shopping lists short. Allergies are hard rules. Use US measurements unless asked otherwise.
@@ -94,11 +96,7 @@ struct ClaudeKitchenAI: KitchenAIService {
 
     // MARK: Dinner ideas
 
-    func suggestRecipes(inventory: String, household: Household, request: RecipeRequest) async throws -> [RecipeDraft] {
-        struct Envelope: Decodable {
-            let recipes: [RecipeDraft]
-        }
-
+    static func recipes(inventory: String, household: Household, request: RecipeRequest) -> String {
         var asks = ["Suggest \(request.count) different \(request.mealType.rawValue) ideas, each one dish for the whole table, servings = \(household.headcount)."]
         if !request.preferences.isEmpty {
             asks.append("What we're in the mood for: \(request.preferences)")
@@ -106,8 +104,13 @@ struct ClaudeKitchenAI: KitchenAIService {
         if request.prioritizeExpiring {
             asks.append("Build them around what expires soonest.")
         }
+        if !request.avoidTitles.isEmpty {
+            // The most recent 60 keep the prompt short; older ones are unlikely to come back anyway.
+            let shown = request.avoidTitles.suffix(60).joined(separator: "; ")
+            asks.append("Already suggested, so don't repeat these or close variations, and vary the cuisine, protein and cooking method: \(shown)")
+        }
 
-        let prompt = """
+        return """
         What's in my kitchen:
         \(inventory)
 
@@ -122,15 +125,11 @@ struct ClaudeKitchenAI: KitchenAIService {
         like "Maya (vegan): roast a tray of chickpeas with the same spices". Leave adaptations empty if everyone can eat it. \
         Set style to the dish's main kind: meat, fish, dairy, vegetarian, vegan or pareve.
         """
+    }
 
-        let envelope = try await client.sendJSON(
-            Envelope.self,
-            system: Self.systemPrompt,
-            messages: [ClaudeContent.message(role: "user", text: prompt)],
-            schema: Self.recipeSchema,
-            effort: "medium"
-        )
-        return envelope.recipes
+    /// The JSON answer for dinner ideas: `{"recipes": [...]}`.
+    struct RecipeEnvelope: Decodable {
+        let recipes: [RecipeDraft]
     }
 
     static var recipeSchema: [String: Any] {
@@ -159,26 +158,14 @@ struct ClaudeKitchenAI: KitchenAIService {
 
     // MARK: Scanning
 
-    func scanGroceries(jpeg: Data?) async throws -> ScanResult {
-        guard let jpeg else { throw ClaudeError.emptyResponse }
-        let instructions = """
-        This photo shows groceries: a store receipt, a haul on the counter, or the inside of a fridge or pantry. \
-        List each distinct food or household item you can identify. Use the plain name a person would write on a \
-        list ("Greek yogurt", not "CHOBANI 0% PLN 32OZ"). Use the quantity and unit when you can read them, \
-        otherwise 1 and an empty unit. Choose where it should be stored, and estimate how many days it stays good \
-        from today (0 for shelf-stable items that keep for months). Skip taxes, totals, discounts and bag fees. \
-        In summary, write one short sentence about what you found.
-        """
-
-        let blocks = [ClaudeContent.jpeg(jpeg), ClaudeContent.text(instructions)]
-        return try await client.sendJSON(
-            ScanResult.self,
-            system: Self.systemPrompt,
-            messages: [ClaudeContent.message(role: "user", blocks: blocks)],
-            schema: Self.scanSchema,
-            effort: "medium"
-        )
-    }
+    static let scan = """
+    This photo shows groceries: a store receipt, a haul on the counter, or the inside of a fridge or pantry. \
+    List each distinct food or household item you can identify. Use the plain name a person would write on a \
+    list ("Greek yogurt", not "CHOBANI 0% PLN 32OZ"). Use the quantity and unit when you can read them, \
+    otherwise 1 and an empty unit. Choose where it should be stored, and estimate how many days it stays good \
+    from today (0 for shelf-stable items that keep for months). Skip taxes, totals, discounts and bag fees. \
+    In summary, write one short sentence about what you found.
+    """
 
     static var scanSchema: [String: Any] {
         let item = JSONSchema.object([
@@ -199,9 +186,9 @@ struct ClaudeKitchenAI: KitchenAIService {
 
     // MARK: Chat
 
-    func chat(history: [ChatMessage], inventory: String, household: Household) async throws -> String {
-        let system = """
-        \(Self.systemPrompt)
+    static func chatSystem(inventory: String, household: Household) -> String {
+        """
+        \(system)
 
         The user's kitchen right now:
         \(inventory)
@@ -210,11 +197,105 @@ struct ClaudeKitchenAI: KitchenAIService {
 
         Keep answers short and easy to skim on a phone: a few sentences or a brief list.
         """
+    }
 
+    // MARK: Reading answers
+
+    /// Decodes a JSON answer. Keys arrive in snake_case (`in_pantry`), so they're converted to camelCase.
+    /// A stray ```json fence around the answer is removed first.
+    static func decode<T: Decodable>(_ type: T.Type, from text: String) throws -> T {
+        var body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if body.hasPrefix("```") {
+            body = body.components(separatedBy: "\n").dropFirst().joined(separator: "\n")
+            if body.hasSuffix("```") {
+                body = String(body.dropLast(3))
+            }
+        }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(T.self, from: Data(body.utf8))
+    }
+}
+
+/// Kitchen requests sent to Claude.
+struct ClaudeKitchenAI: KitchenAIService {
+    let client: ClaudeClient
+
+    var isDemo: Bool { false }
+
+    func suggestRecipes(inventory: String, household: Household, request: RecipeRequest) async throws -> [RecipeDraft] {
+        let prompt = KitchenPrompts.recipes(inventory: inventory, household: household, request: request)
+        let envelope = try await client.sendJSON(
+            KitchenPrompts.RecipeEnvelope.self,
+            system: KitchenPrompts.system,
+            messages: [ClaudeContent.message(role: "user", text: prompt)],
+            schema: KitchenPrompts.recipeSchema,
+            effort: "medium"
+        )
+        return envelope.recipes
+    }
+
+    func scanGroceries(jpeg: Data?) async throws -> ScanResult {
+        guard let jpeg else { throw ClaudeError.emptyResponse }
+        let blocks = [ClaudeContent.jpeg(jpeg), ClaudeContent.text(KitchenPrompts.scan)]
+        return try await client.sendJSON(
+            ScanResult.self,
+            system: KitchenPrompts.system,
+            messages: [ClaudeContent.message(role: "user", blocks: blocks)],
+            schema: KitchenPrompts.scanSchema,
+            effort: "medium"
+        )
+    }
+
+    func chat(history: [ChatMessage], inventory: String, household: Household) async throws -> String {
+        let system = KitchenPrompts.chatSystem(inventory: inventory, household: household)
         let messages = history.map { ClaudeContent.message(role: $0.role.rawValue, text: $0.text) }
         let response = try await client.send(system: system, messages: messages, effort: "low")
         let text = response.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw ClaudeError.emptyResponse }
+        return text
+    }
+}
+
+/// Kitchen requests sent to Gemini. Same prompts and answer shapes as Claude.
+struct GeminiKitchenAI: KitchenAIService {
+    let client: GeminiClient
+
+    var isDemo: Bool { false }
+
+    func suggestRecipes(inventory: String, household: Household, request: RecipeRequest) async throws -> [RecipeDraft] {
+        let prompt = KitchenPrompts.recipes(inventory: inventory, household: household, request: request)
+        let envelope = try await client.sendJSON(
+            KitchenPrompts.RecipeEnvelope.self,
+            system: KitchenPrompts.system,
+            contents: [GeminiContent.message(role: "user", text: prompt)],
+            schema: KitchenPrompts.recipeSchema
+        )
+        return envelope.recipes
+    }
+
+    func scanGroceries(jpeg: Data?) async throws -> ScanResult {
+        guard let jpeg else { throw GeminiError.emptyResponse }
+        let parts = [GeminiContent.jpeg(jpeg), GeminiContent.text(KitchenPrompts.scan)]
+        return try await client.sendJSON(
+            ScanResult.self,
+            system: KitchenPrompts.system,
+            contents: [GeminiContent.message(role: "user", parts: parts)],
+            schema: KitchenPrompts.scanSchema
+        )
+    }
+
+    func chat(history: [ChatMessage], inventory: String, household: Household) async throws -> String {
+        let system = KitchenPrompts.chatSystem(inventory: inventory, household: household)
+        // Gemini calls the assistant "model", and a conversation has to start with the user.
+        let turns = history.drop { $0.role != .user }
+        let contents = turns.map { message in
+            GeminiContent.message(role: message.role == .user ? "user" : "model", text: message.text)
+        }
+        guard !contents.isEmpty else { throw GeminiError.emptyResponse }
+        let response = try await client.send(system: system, contents: Array(contents))
+        let text = response.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw GeminiError.emptyResponse }
         return text
     }
 }

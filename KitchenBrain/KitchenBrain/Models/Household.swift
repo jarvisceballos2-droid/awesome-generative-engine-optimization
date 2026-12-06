@@ -129,7 +129,7 @@ struct Household: Equatable, RawRepresentable {
         headcount == 1 ? "1 person" : "\(headcount) people"
     }
 
-    /// Household description handed to Claude.
+    /// Household description handed to the AI.
     var promptText: String {
         var lines = ["Household (\(headcountLabel)):"]
         for member in members {
