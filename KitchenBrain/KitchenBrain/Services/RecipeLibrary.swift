@@ -180,7 +180,7 @@ struct LibraryRecipe: Decodable {
     ]
 }
 
-/// The cookbook bundled with the app: about 1,500 tested dishes from around the world.
+/// The cookbook bundled with the app: about 1,500 dishes from 150 cuisines, written for Kitchen Brain.
 /// Demo answers come straight from it, and the AI uses it as a starting point.
 enum RecipeLibrary {
     /// Every recipe in the app. Loaded once, on first use.
@@ -456,7 +456,12 @@ enum RecipeLibrary {
             comfort = ["comfort", "cozy", "hearty", "warm"].contains(where: { lower.contains($0) })
         }
 
+        var isEmpty: Bool {
+            words.isEmpty && !quick && !spicy && !kids && !light && !cheap && !comfort
+        }
+
         func bonus(for recipe: LibraryRecipe) -> Double {
+            guard !isEmpty else { return 0 }
             var bonus = 0.0
             let text = recipe.searchText
             for word in words where text.contains(word) {
