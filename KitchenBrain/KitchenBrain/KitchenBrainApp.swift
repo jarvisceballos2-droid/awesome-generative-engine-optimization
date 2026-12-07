@@ -7,6 +7,7 @@ struct KitchenBrainApp: App {
 
     init() {
         Household.migrateStorageKey()
+        RecipeLibrary.preload()
         container = Self.makeContainer()
     }
 

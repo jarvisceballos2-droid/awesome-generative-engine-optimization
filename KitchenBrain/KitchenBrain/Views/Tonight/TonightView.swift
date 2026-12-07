@@ -15,6 +15,7 @@ struct TonightView: View {
     @State private var mealType: MealType = .forNow
     @State private var preferences = ""
     @State private var prioritizeExpiring = true
+    @AppStorage("tonightMood") private var mood: CookingMood = .mix
     @State private var openRecipe: RecipeDraft?
     @State private var showingOptions = false
     @State private var showingAllIdeas = false
@@ -43,6 +44,8 @@ struct TonightView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header
+                moodPicker
+                    .padding(.top, 14)
                 heroCard
                     .padding(.top, 16)
                 if ideas.count > 1 {
@@ -128,6 +131,26 @@ struct TonightView: View {
         }
     }
 
+    // MARK: Mood
+
+    /// Family favorites, something new or gourmet. Picking one plans again.
+    private var moodPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(CookingMood.allCases) { option in
+                    Chip(title: option.label, isSelected: option == mood) {
+                        guard option != mood else { return }
+                        mood = option
+                        if !pantry.isEmpty && !isPlanning {
+                            plan()
+                        }
+                    }
+                }
+            }
+        }
+        .scrollClipDisabled()
+    }
+
     // MARK: Hero
 
     private var heroCard: some View {
@@ -135,7 +158,7 @@ struct TonightView: View {
         return ZStack(alignment: .bottomLeading) {
             // Color.clear sets the size; the filled photo overflows it and is clipped.
             Color.clear
-                .overlay { DishPhoto(title: idea?.title ?? "Za'atar chicken") }
+                .overlay { DishPhoto(title: idea?.title ?? "Za'atar chicken & crushed potatoes") }
                 .clipped()
             LinearGradient(
                 colors: [Color.black.opacity(0.05), Color.black.opacity(0.12), Color.black.opacity(0.8)],
@@ -181,16 +204,24 @@ struct TonightView: View {
                 .frame(height: 52)
                 .padding(.top, 12)
         } else if let idea {
-            SmallCaps("Tonight's pick · \(idea.onHandCount) of \(idea.ingredients.count) on hand", color: Color.white.opacity(0.85))
+            SmallCaps("\(mood.pickLabel) · \(idea.onHandCount) of \(idea.ingredients.count) on hand", color: Color.white.opacity(0.85))
             Text(idea.title)
                 .font(Theme.serif(32))
                 .foregroundStyle(Color.white)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)
-            Text("\(idea.minutes) min · Serves \(idea.servings) · \(idea.styleLabel)")
+            Text("\(idea.minutes) min · Serves \(idea.servings) · \(idea.kindLabel)")
                 .font(.system(size: 15))
                 .foregroundStyle(Color.white.opacity(0.85))
                 .padding(.top, 6)
+            if let bridge = idea.bridge, !bridge.isEmpty {
+                // "If you like teriyaki, start here": a way in to a dish the family doesn't know yet.
+                Text(bridge)
+                    .font(Theme.serif(17).italic())
+                    .foregroundStyle(Color.white.opacity(0.92))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
             HStack(spacing: 10) {
                 Button("Let's Cook") { openRecipe = idea }
                     .buttonStyle(.whitePill)
@@ -313,7 +344,7 @@ struct TonightView: View {
     }
 
     private var demoNote: some View {
-        Text("Demo answers are on, so everything works free. For real AI, add a free Gemini key in Settings → AI.")
+        Text("Ideas come from Kitchen Brain's cookbook of \(RecipeLibrary.all.count.formatted()) recipes, free. Add a free Gemini key in Settings → AI to also get ideas written for your exact fridge.")
             .font(.system(size: 13))
             .foregroundStyle(Theme.inkSecondary)
             .card(padding: 14, radius: 16)
@@ -340,7 +371,8 @@ struct TonightView: View {
             prioritizeExpiring: prioritizeExpiring,
             count: membership.effectivePlan.recipesPerAsk,
             pantryNames: pantry.map(\.name),
-            expiringNames: urgent.map(\.name)
+            expiringNames: urgent.map(\.name),
+            mood: mood
         )
         let inventory = pantry.promptInventory
         let household = self.household
@@ -389,7 +421,8 @@ struct TonightView: View {
             count: membership.effectivePlan.recipesPerAsk,
             pantryNames: pantry.map(\.name),
             expiringNames: urgent.map(\.name),
-            avoidTitles: ideas.map(\.title)
+            avoidTitles: ideas.map(\.title),
+            mood: mood
         )
         let inventory = pantry.promptInventory
         let household = self.household
@@ -457,7 +490,7 @@ struct IdeaThumbnail: View {
                 .foregroundStyle(Theme.ink)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
-            Text("\(idea.minutes) min · \(idea.styleLabel)")
+            Text("\(idea.minutes) min · \(idea.kindLabel)")
                 .font(.system(size: 13))
                 .foregroundStyle(Theme.inkSecondary)
         }
@@ -559,7 +592,7 @@ struct AllIdeasSheet: View {
                                 Text(idea.title)
                                     .font(Theme.serif(18))
                                     .foregroundStyle(Theme.ink)
-                                Text("\(idea.minutes) min · \(idea.styleLabel) · \(idea.onHandCount) of \(idea.ingredients.count) on hand")
+                                Text("\(idea.minutes) min · \(idea.kindLabel) · \(idea.onHandCount) of \(idea.ingredients.count) on hand")
                                     .font(.system(size: 13))
                                     .foregroundStyle(Theme.inkSecondary)
                             }

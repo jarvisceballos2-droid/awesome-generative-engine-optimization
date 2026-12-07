@@ -97,7 +97,7 @@ struct RecipeDetailView: View {
 
     private var sheet: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SmallCaps("\(MealType.forNow.label) for \(servings) · \(draft.styleLabel)", color: Theme.accentText)
+            SmallCaps("\(MealType.forNow.label) for \(servings) · \(draft.kindLabel)", color: Theme.accentText)
             Text(draft.title)
                 .font(Theme.serif(32))
                 .foregroundStyle(Theme.ink)
@@ -107,6 +107,13 @@ struct RecipeDetailView: View {
                 Text(draft.summary)
                     .font(.system(size: 15))
                     .foregroundStyle(Theme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
+            if let bridge = draft.bridge, !bridge.isEmpty {
+                Text(bridge)
+                    .font(Theme.serif(17).italic())
+                    .foregroundStyle(Theme.accentText)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 8)
             }

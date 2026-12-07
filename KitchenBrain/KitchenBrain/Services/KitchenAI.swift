@@ -60,6 +60,8 @@ struct RecipeRequest {
     var expiringNames: [String] = []
     /// Titles already shown, so "more ideas" never repeats one.
     var avoidTitles: [String] = []
+    /// Family favorites, something new, gourmet, or a mix.
+    var mood: CookingMood = .mix
 }
 
 /// What the app asks of its AI. Real answers come from Gemini or Claude; demo answers need no key.
@@ -92,6 +94,13 @@ enum KitchenPrompts {
     You are Kitchen Brain, the AI sous chef inside a home kitchen app. You know what is in the user's \
     kitchen and who is at their table. Plan one meal that works for everyone, use food before it spoils, \
     and keep shopping lists short. Allergies are hard rules. Use US measurements unless asked otherwise.
+
+    Every dish you suggest must taste truly great. Only suggest real, time-tested dishes from any of the \
+    world's cuisines, never invented mash-ups. Cook like a great chef teaching a home cook: brown meat \
+    well, bloom spices in fat, deglaze and reduce, season with real salt amounts, balance acid, sweetness \
+    and heat, and finish with fresh herbs, citrus or good oil. Keep authentic flavors and put milder \
+    options for kids in the tip. Steps give sensory cues with times and °F temperatures (chicken 165°F, \
+    ground meat 160°F, pork 145°F, fish 145°F). Help families try foods they don't know yet.
     """
 
     // MARK: Dinner ideas
@@ -104,10 +113,17 @@ enum KitchenPrompts {
         if request.prioritizeExpiring {
             asks.append("Build them around what expires soonest.")
         }
+        asks.append(request.mood.promptText)
         if !request.avoidTitles.isEmpty {
             // The most recent 60 keep the prompt short; older ones are unlikely to come back anyway.
             let shown = request.avoidTitles.suffix(60).joined(separator: "; ")
             asks.append("Already suggested, so don't repeat these or close variations, and vary the cuisine, protein and cooking method: \(shown)")
+        }
+        // Proven dishes from the app's cookbook that fit this kitchen and table, as a starting point.
+        let cookbook = RecipeLibrary.suggest(for: request, household: household, count: 12)
+        if !cookbook.isEmpty {
+            let list = cookbook.map { "\($0.title) (\($0.cuisine))" }.joined(separator: "; ")
+            asks.append("Good fits from the Kitchen Brain cookbook: \(list). Cook from these or other real dishes like them, adapted to what I have.")
         }
 
         return """
@@ -123,7 +139,10 @@ enum KitchenPrompts {
         In uses_expiring, list the kitchen items close to expiring that the dish uses. \
         If someone at the table can't eat the main dish as written, add one line per person to adaptations, \
         like "Maya (vegan): roast a tray of chickpeas with the same spices". Leave adaptations empty if everyone can eat it. \
-        Set style to the dish's main kind: meat, fish, dairy, vegetarian, vegan or pareve.
+        Set style to the dish's main kind: meat, fish, dairy, vegetarian, vegan or pareve. \
+        Set cuisine to the dish's cuisine, like "Korean" or "Southern". \
+        For a dish most American families wouldn't know, set bridge to one short line linking it to one they do, \
+        like "If you like chicken noodle soup, try this"; otherwise leave bridge empty.
         """
     }
 
@@ -152,6 +171,8 @@ enum KitchenPrompts {
             "tip": JSONSchema.string("One practical tip, or an empty string."),
             "adaptations": JSONSchema.array(JSONSchema.string(), "One line per person who needs a change."),
             "estimated_cost": JSONSchema.number("Rough US grocery cost in dollars for the whole recipe at these servings."),
+            "cuisine": JSONSchema.string("The dish's cuisine, e.g. 'Korean', 'Southern', 'Peruvian'."),
+            "bridge": JSONSchema.string("For a less familiar dish, one short line linking it to a dish families know; else empty."),
         ])
         return JSONSchema.object(["recipes": JSONSchema.array(recipe)])
     }

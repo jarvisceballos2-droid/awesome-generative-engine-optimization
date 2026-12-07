@@ -44,23 +44,20 @@ extension Color {
 
 /// Food photos bundled for the demo. Recipes without a matching photo get a warm placeholder.
 enum DishPhotos {
+    /// Photos exist only for a few dishes, so they're matched by exact title; a near match
+    /// (say, the za'atar chicken photo on chicken tikka) would show the wrong food.
     static func asset(for title: String) -> String? {
-        let name = title.lowercased()
-        if name.contains("yogurt") || name.contains("frittata") || name.contains("quesadilla") || name.contains("taco") {
+        switch title.lowercased() {
+        case "za'atar chicken & crushed potatoes", "lemon garlic chicken with spinach rice":
+            return "dish-zaatar-chicken"
+        case "spinach & chickpea stew", "shakshuka":
+            return "dish-chickpea-stew"
+        case "beef & broccoli", "veggie fried rice":
+            return "dish-beef-broccoli"
+        case "mediterranean grain bowls":
+            return "dish-grain-bowl"
+        default:
             return nil
         }
-        if name.contains("chicken") {
-            return "dish-zaatar-chicken"
-        }
-        if ["stew", "chickpea", "chili", "curry", "soup", "shakshuka", "lentil"].contains(where: { name.contains($0) }) {
-            return "dish-chickpea-stew"
-        }
-        if ["beef", "broccoli", "stir", "fried rice"].contains(where: { name.contains($0) }) {
-            return "dish-beef-broccoli"
-        }
-        if ["bowl", "salad", "falafel", "grain"].contains(where: { name.contains($0) }) {
-            return "dish-grain-bowl"
-        }
-        return nil
     }
 }

@@ -20,6 +20,7 @@ final class Recipe {
     var adaptations: [String]? = nil
     var plannedFor: Date? = nil
     var estimatedCost: Double = 0
+    var cuisine: String = ""
 
     init(draft: RecipeDraft) {
         self.title = draft.title
@@ -35,6 +36,7 @@ final class Recipe {
         self.style = draft.style
         self.adaptations = draft.adaptations
         self.estimatedCost = draft.estimatedCost
+        self.cuisine = draft.cuisine ?? ""
     }
 
     var ingredients: [RecipeIngredient] {
@@ -54,7 +56,8 @@ final class Recipe {
             steps: steps,
             tip: tip,
             adaptations: adaptations ?? [],
-            estimatedCost: estimatedCost
+            estimatedCost: estimatedCost,
+            cuisine: cuisine.isEmpty ? nil : cuisine
         )
     }
 }
@@ -77,9 +80,13 @@ struct RecipeDraft: Codable, Hashable, Identifiable {
     var adaptations: [String]
     /// Rough grocery cost in dollars for the whole recipe.
     var estimatedCost: Double = 0
+    /// "Korean", "Southern", "Peruvian"...
+    var cuisine: String? = nil
+    /// Links a less familiar dish to one the family knows, e.g. "If you like teriyaki, start here".
+    var bridge: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case title, summary, minutes, servings, difficulty, style, usesExpiring, ingredients, steps, tip, adaptations, estimatedCost
+        case title, summary, minutes, servings, difficulty, style, usesExpiring, ingredients, steps, tip, adaptations, estimatedCost, cuisine, bridge
     }
 
     var costPerPlate: Double? {
@@ -104,6 +111,14 @@ struct RecipeDraft: Codable, Hashable, Identifiable {
 
     var styleLabel: String {
         style.isEmpty ? "Dinner" : style.capitalized
+    }
+
+    /// The cuisine when known ("Korean"), otherwise the style ("Vegetarian").
+    var kindLabel: String {
+        if let cuisine, !cuisine.isEmpty {
+            return cuisine
+        }
+        return styleLabel
     }
 }
 

@@ -105,7 +105,7 @@ struct PlanView: View {
                             .font(Theme.serif(17))
                             .foregroundStyle(Theme.ink)
                             .lineLimit(2)
-                        Text("\(recipe.minutes) min · \(recipe.draft.styleLabel)")
+                        Text("\(recipe.minutes) min · \(recipe.draft.kindLabel)")
                             .font(.system(size: 13))
                             .foregroundStyle(Theme.inkSecondary)
                     }
@@ -205,7 +205,7 @@ struct SavedRecipeRow: View {
     }
 
     private var detail: String {
-        var parts = ["\(recipe.minutes) min", recipe.draft.styleLabel]
+        var parts = ["\(recipe.minutes) min", recipe.draft.kindLabel]
         if let date = recipe.plannedFor {
             parts.append(date.formatted(.dateTime.weekday(.wide)))
         }
