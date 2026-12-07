@@ -22,6 +22,8 @@ struct TonightView: View {
     @State private var showingChat = false
     @State private var showingSettings = false
     @State private var paywall: PaywallReason?
+    /// A paywall asked for while "See All" is open; it shows once that sheet closes.
+    @State private var pendingPaywall: PaywallReason?
     @State private var errorMessage: String?
     @State private var usingDemoAI = KitchenAI.isUsingDemo
 
@@ -70,13 +72,13 @@ struct TonightView: View {
                 ChatView()
             }
         }
-        .sheet(isPresented: $showingSettings) {
+        .sheet(isPresented: $showingSettings, onDismiss: { usingDemoAI = KitchenAI.isUsingDemo }) {
             NavigationStack {
                 SettingsView()
             }
         }
-        .sheet(isPresented: $showingAllIdeas) {
-            AllIdeasSheet(ideas: ideas, isLoadingMore: isLoadingMore, onLoadMore: { loadMore() }) { index in
+        .sheet(isPresented: $showingAllIdeas, onDismiss: showPendingPaywall) {
+            AllIdeasSheet(ideas: ideas, isLoadingMore: isLoadingMore, errorMessage: $errorMessage, onLoadMore: { loadMore() }) { index in
                 current = index
                 showingAllIdeas = false
             }
@@ -372,7 +374,12 @@ struct TonightView: View {
     private func loadMore(showFirstNew: Bool = false) {
         guard !isLoadingMore, !isPlanning else { return }
         if let reason = membership.paywallReason(for: .recipeIdeas) {
-            paywall = reason
+            if showingAllIdeas {
+                pendingPaywall = reason
+                showingAllIdeas = false
+            } else {
+                paywall = reason
+            }
             return
         }
         let request = RecipeRequest(
@@ -409,6 +416,13 @@ struct TonightView: View {
                 errorMessage = error.localizedDescription
             }
             isLoadingMore = false
+        }
+    }
+
+    private func showPendingPaywall() {
+        if let reason = pendingPaywall {
+            pendingPaywall = nil
+            paywall = reason
         }
     }
 
@@ -519,8 +533,16 @@ struct AllIdeasSheet: View {
 
     let ideas: [RecipeDraft]
     let isLoadingMore: Bool
+    @Binding var errorMessage: String?
     let onLoadMore: () -> Void
     let onPick: (Int) -> Void
+
+    private var errorIsPresented: Binding<Bool> {
+        Binding(
+            get: { errorMessage != nil },
+            set: { if !$0 { errorMessage = nil } }
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -547,7 +569,7 @@ struct AllIdeasSheet: View {
                     .buttonStyle(.plain)
                 }
 
-                // Reaching the bottom asks for more, so the list keeps going.
+                // The last row asks for more, so the list keeps going.
                 HStack(spacing: 10) {
                     Spacer()
                     if isLoadingMore {
@@ -564,11 +586,6 @@ struct AllIdeasSheet: View {
                 .foregroundStyle(Theme.inkSecondary)
                 .padding(.vertical, 10)
                 .listRowBackground(Color.clear)
-                .onAppear {
-                    if !isLoadingMore {
-                        onLoadMore()
-                    }
-                }
             }
             .kitchenBackground()
             .navigationTitle("Tonight's ideas")
@@ -577,6 +594,11 @@ struct AllIdeasSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
+            }
+            .alert("Kitchen Brain hit a snag", isPresented: errorIsPresented) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(errorMessage ?? "")
             }
         }
     }

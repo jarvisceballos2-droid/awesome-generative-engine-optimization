@@ -120,7 +120,7 @@ struct GeminiClient {
         system: String,
         contents: [[String: Any]],
         jsonSchema: [String: Any]? = nil,
-        maxOutputTokens: Int = 16000
+        maxOutputTokens: Int = 32768
     ) async throws -> Response {
         guard !apiKey.isEmpty else { throw GeminiError.missingAPIKey }
         guard let url = URL(string: Self.base + model.rawValue + ":generateContent") else {

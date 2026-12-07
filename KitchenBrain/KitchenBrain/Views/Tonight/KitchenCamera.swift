@@ -321,6 +321,11 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
 
     func retake() {
         photo = nil
+        queue.async { [session] in
+            if !session.isRunning {
+                session.startRunning()
+            }
+        }
     }
 
     func capture() {
@@ -345,6 +350,8 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
             self.isCapturing = false
             if let image {
                 self.photo = image
+                // The review screen doesn't need the live camera; Retake turns it back on.
+                self.stop()
             }
         }
     }

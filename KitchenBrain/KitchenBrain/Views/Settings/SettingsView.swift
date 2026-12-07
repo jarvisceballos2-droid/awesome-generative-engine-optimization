@@ -83,6 +83,7 @@ struct SettingsView: View {
         }
         .onAppear {
             provider = AIProvider.selected
+            AIProvider.selected = provider
             keySource = APIKeyStore.source(for: provider)
             model = ClaudeModel.selected
             geminiModel = GeminiModel.selected
