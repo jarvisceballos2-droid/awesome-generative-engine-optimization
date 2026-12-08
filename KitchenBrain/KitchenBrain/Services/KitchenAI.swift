@@ -301,27 +301,35 @@ struct GeminiKitchenAI: KitchenAIService {
         let parts = [GeminiContent.jpeg(jpeg), GeminiContent.text(KitchenPrompts.scan)]
         let contents = [GeminiContent.message(role: "user", parts: parts)]
         // Reading groceries in a photo doesn't need the bigger model, and Flash-Lite answers about twice
-        // as fast. If Flash-Lite isn't available or its free quota is used up, the chosen model reads it.
-        var quick = client
-        quick.model = .flashLite
-        do {
-            return try await quick.sendJSON(
-                ScanResult.self,
-                system: KitchenPrompts.system,
-                contents: contents,
-                schema: KitchenPrompts.scanSchema,
-                thinking: .minimal
-            )
-        } catch let GeminiError.http(status, _) where (status == 404 || status == 429) && client.model != .flashLite {
-            return try await client.sendJSON(
-                ScanResult.self,
-                system: KitchenPrompts.system,
-                contents: contents,
-                schema: KitchenPrompts.scanSchema,
-                thinking: .minimal
-            )
+        // as fast. If Flash-Lite isn't available (404) or its free quota is used up (429), the chosen model
+        // reads it, and later scans skip Flash-Lite for a while instead of paying for the failed try.
+        let skipUntil = UserDefaults.standard.double(forKey: Self.skipLiteKey)
+        if client.model != .flashLite && Date.now.timeIntervalSince1970 >= skipUntil {
+            var quick = client
+            quick.model = .flashLite
+            do {
+                return try await quick.sendJSON(
+                    ScanResult.self,
+                    system: KitchenPrompts.system,
+                    contents: contents,
+                    schema: KitchenPrompts.scanSchema,
+                    thinking: .minimal
+                )
+            } catch let GeminiError.http(status, _) where status == 404 || status == 429 {
+                let wait: TimeInterval = status == 404 ? 7 * 24 * 3600 : 30 * 60
+                UserDefaults.standard.set(Date.now.timeIntervalSince1970 + wait, forKey: Self.skipLiteKey)
+            }
         }
+        return try await client.sendJSON(
+            ScanResult.self,
+            system: KitchenPrompts.system,
+            contents: contents,
+            schema: KitchenPrompts.scanSchema,
+            thinking: .minimal
+        )
     }
+
+    private static let skipLiteKey = "ai.geminiScanSkipLiteUntil"
 
     func chat(history: [ChatMessage], inventory: String, household: Household) async throws -> String {
         let system = KitchenPrompts.chatSystem(inventory: inventory, household: household)

@@ -79,16 +79,19 @@ enum GeminiThinking {
     /// Some newer models skip the minimal level, so `lowLevel` asks for low instead.
     enum Style: Int {
         case level, lowLevel, budget, off
+    }
 
-        private static func storageKey(_ model: GeminiModel) -> String { "ai.geminiThinkingStyle." + model.rawValue }
+    /// Remembered per model and per amount, so a model that refuses one amount still gets the other.
+    private func storageKey(_ model: GeminiModel) -> String {
+        "ai.geminiThinkingStyle.\(model.rawValue).\(self == .minimal ? "minimal" : "low")"
+    }
 
-        static func remembered(for model: GeminiModel) -> Style {
-            Style(rawValue: UserDefaults.standard.integer(forKey: storageKey(model))) ?? .level
-        }
+    func rememberedStyle(for model: GeminiModel) -> Style {
+        Style(rawValue: UserDefaults.standard.integer(forKey: storageKey(model))) ?? .level
+    }
 
-        static func remember(_ style: Style, for model: GeminiModel) {
-            UserDefaults.standard.set(style.rawValue, forKey: storageKey(model))
-        }
+    func remember(_ style: Style, for model: GeminiModel) {
+        UserDefaults.standard.set(style.rawValue, forKey: storageKey(model))
     }
 
     /// The `thinkingConfig` for this amount in the given style, or nil to leave it out.
@@ -187,7 +190,7 @@ struct GeminiClient {
 
         // Newer models take a thinking level, older ones a token budget. If the model turns one down,
         // try the next form and remember it, so later requests don't pay for the failed attempt.
-        var style = thinking == nil ? GeminiThinking.Style.off : GeminiThinking.Style.remembered(for: model)
+        var style = thinking?.rememberedStyle(for: model) ?? .off
         while true {
             var config = generationConfig
             if let thinking, let thinkingConfig = thinking.config(style) {
@@ -212,7 +215,7 @@ struct GeminiClient {
                 let message = decoded?.error.message ?? String(decoding: data, as: UTF8.self)
                 if status == 400, let thinking, let next = thinking.next(after: style), message.lowercased().contains("thinking") {
                     style = next
-                    GeminiThinking.Style.remember(next, for: model)
+                    thinking.remember(next, for: model)
                     continue
                 }
                 throw GeminiError.http(status: status, message: message)

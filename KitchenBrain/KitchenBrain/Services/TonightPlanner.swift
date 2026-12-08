@@ -42,13 +42,13 @@ final class TonightPlanner {
     private(set) var extending: Set<CookingMood> = []
     /// Moods the AI is writing ideas for, in the background.
     private(set) var writing: Set<CookingMood> = []
-    var errorMessage: String?
+    /// Why the AI's ideas didn't come, shown as a quiet note (never a pop-up that could land on
+    /// another screen). Cookbook picks keep working either way.
+    var aiProblem: String?
 
     /// Bumped by every fresh plan, so answers that belong to an older plan are dropped.
     private var session = 0
     private var aiTasks: [CookingMood: Task<Void, Never>] = [:]
-    /// One AI error per plan is enough; background retries shouldn't keep popping alerts.
-    private var reportedError = false
 
     func ideas(for mood: CookingMood) -> [RecipeDraft] {
         lists[mood] ?? []
@@ -62,6 +62,13 @@ final class TonightPlanner {
 
     func select(_ index: Int, for mood: CookingMood) {
         positions[mood] = index
+    }
+
+    /// Selects an idea by identity, so an AI idea slotting in at the same moment can't shift the tap.
+    func select(id: RecipeDraft.ID, for mood: CookingMood) {
+        if let index = lists[mood]?.firstIndex(where: { $0.id == id }) {
+            positions[mood] = index
+        }
     }
 
     var hasPlan: Bool {
@@ -91,12 +98,13 @@ final class TonightPlanner {
         finding = []
         extending = []
         writing = []
-        reportedError = false
+        aiProblem = nil
     }
 
     /// Shows a mood: instantly if it was planned before, otherwise cookbook picks first and AI ideas after.
+    /// A mood whose plan came back empty tries again.
     func show(mood: CookingMood, inputs: PlanInputs) {
-        guard lists[mood] == nil, !finding.contains(mood) else { return }
+        guard lists[mood]?.isEmpty ?? true, !finding.contains(mood), !writing.contains(mood) else { return }
         finding.insert(mood)
         let session = self.session
         let request = inputs.request(mood: mood, avoiding: [])
@@ -153,13 +161,11 @@ final class TonightPlanner {
                 let recipes = try await ai.suggestRecipes(inventory: inputs.inventory, household: inputs.household, request: request)
                 guard session == self.session, !Task.isCancelled else { return }
                 Membership.shared.charge(.recipeIdeas)
+                aiProblem = nil
                 insert(recipes, for: mood)
             } catch {
                 guard session == self.session, !Task.isCancelled else { return }
-                if !reportedError {
-                    reportedError = true
-                    errorMessage = error.localizedDescription
-                }
+                aiProblem = error.localizedDescription
             }
             writing.remove(mood)
             aiTasks[mood] = nil

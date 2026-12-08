@@ -59,6 +59,10 @@ struct TonightView: View {
                     .padding(.top, 14)
                 heroCard
                     .padding(.top, 16)
+                if let problem = planner.aiProblem {
+                    aiProblemNote(problem)
+                        .padding(.top, 12)
+                }
                 if ideas.count > 1 {
                     alsoGood
                         .padding(.top, 28)
@@ -96,10 +100,10 @@ struct TonightView: View {
                 ideas: ideas,
                 isLoadingMore: planner.extending.contains(mood),
                 isWriting: planner.writing.contains(mood),
-                errorMessage: $planner.errorMessage,
+                aiProblem: planner.aiProblem,
                 onLoadMore: { loadMore() }
-            ) { index in
-                planner.select(index, for: mood)
+            ) { id in
+                planner.select(id: id, for: mood)
                 showingAllIdeas = false
             }
         }
@@ -116,11 +120,6 @@ struct TonightView: View {
         }
         .sheet(item: $paywall) { reason in
             PlansView(reason: reason)
-        }
-        .alert("Kitchen Brain hit a snag", isPresented: errorIsPresented) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(planner.errorMessage ?? "")
         }
         .onAppear {
             usingDemoAI = KitchenAI.isUsingDemo
@@ -267,7 +266,7 @@ struct TonightView: View {
                 .foregroundStyle(Color.white)
                 .padding(.top, 6)
             HStack(spacing: 10) {
-                Button("Plan Tonight") { plan() }
+                Button("Plan Tonight", action: planThisMood)
                     .buttonStyle(.whitePill)
                 OutlineCircleButton(symbol: "slider.horizontal.3", label: "Meal options", ink: .white) {
                     showingOptions = true
@@ -325,10 +324,10 @@ struct TonightView: View {
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 12) {
-                    ForEach(Array(ideas.enumerated()), id: \.element.id) { index, idea in
-                        if index != current {
+                    ForEach(ideas) { idea in
+                        if idea.id != currentIdea?.id {
                             Button {
-                                planner.select(index, for: mood)
+                                planner.select(id: idea.id, for: mood)
                             } label: {
                                 IdeaThumbnail(idea: idea)
                             }
@@ -374,11 +373,27 @@ struct TonightView: View {
             .card(padding: 14, radius: 16)
     }
 
-    private var errorIsPresented: Binding<Bool> {
-        Binding(
-            get: { planner.errorMessage != nil && !showingAllIdeas },
-            set: { if !$0 { planner.errorMessage = nil } }
-        )
+    /// Why the AI's ideas didn't come. Quiet and dismissible; cookbook ideas keep working.
+    private func aiProblemNote(_ problem: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.circle")
+                .foregroundStyle(Theme.accentText)
+            Text("Ideas for your exact fridge didn't load. \(problem)")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.inkSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                planner.aiProblem = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.inkSecondary)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
+        }
+        .card(padding: 12, radius: 16)
     }
 
     // MARK: Actions
@@ -402,6 +417,16 @@ struct TonightView: View {
     private func plan() {
         guard !pantry.isEmpty else { return }
         planner.replan(mood: mood, inputs: inputs)
+    }
+
+    /// Tries this mood again without touching the ideas other moods already have.
+    private func planThisMood() {
+        guard !pantry.isEmpty else { return }
+        if planner.hasPlan {
+            planner.show(mood: mood, inputs: inputs)
+        } else {
+            plan()
+        }
     }
 
     /// Shows the next idea. At the end of the list it adds more, so the ideas never run out.
@@ -555,23 +580,17 @@ struct AllIdeasSheet: View {
     let isLoadingMore: Bool
     /// The AI is writing more ideas in the background; they join this list when ready.
     let isWriting: Bool
-    @Binding var errorMessage: String?
+    /// Why the AI's ideas didn't come, if they didn't.
+    let aiProblem: String?
     let onLoadMore: () -> Void
-    let onPick: (Int) -> Void
-
-    private var errorIsPresented: Binding<Bool> {
-        Binding(
-            get: { errorMessage != nil },
-            set: { if !$0 { errorMessage = nil } }
-        )
-    }
+    let onPick: (RecipeDraft.ID) -> Void
 
     var body: some View {
         NavigationStack {
             List {
-                ForEach(Array(ideas.enumerated()), id: \.element.id) { index, idea in
+                ForEach(ideas) { idea in
                     Button {
-                        onPick(index)
+                        onPick(idea.id)
                     } label: {
                         HStack(spacing: 14) {
                             DishPhoto(title: idea.title)
@@ -603,6 +622,10 @@ struct AllIdeasSheet: View {
                             Text("Writing ideas for your fridge…")
                                 .font(.system(size: 13))
                         }
+                    } else if let aiProblem {
+                        Text("Ideas for your exact fridge didn't load. \(aiProblem)")
+                            .font(.system(size: 13))
+                            .multilineTextAlignment(.center)
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -618,11 +641,6 @@ struct AllIdeasSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
-            }
-            .alert("Kitchen Brain hit a snag", isPresented: errorIsPresented) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(errorMessage ?? "")
             }
         }
     }
