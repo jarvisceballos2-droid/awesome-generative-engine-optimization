@@ -71,7 +71,7 @@ Credits: dinner ideas 3, scan 2, chat 1. How to make this pay for itself each mo
 
 ## Design
 
-Warm light gray background (`#F3F1EE`), white cards, near-black text (`#1C1B1A`) and one tomato-orange accent (`#DC4A22`). Dish names are set in the system serif (New York), everything else in SF Pro. Food photos lead every screen, with a floating white tab bar. Colors and shared components are in `Views/Shared/`. The four dish photos are original images made for the app with Higgsfield (2370 × 1600, sharp on every iPhone). The sample fridge photo is still cropped from the reference mockup; replace it before release.
+Warm light gray background (`#F3F1EE`), white cards, near-black text (`#1C1B1A`) and one tomato-orange accent (`#DC4A22`). Dish names are set in the system serif (New York), everything else in SF Pro. Food photos lead every screen, with a floating white tab bar. Colors and shared components are in `Views/Shared/`. The four dish photos and the sample fridge photo are original images made for the app with Higgsfield, sized to stay sharp on every iPhone (dishes 2370 × 1600, fridge 1931 × 2560).
 
 ## Layout
 
