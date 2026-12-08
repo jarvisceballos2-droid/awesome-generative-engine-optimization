@@ -67,6 +67,55 @@ enum GeminiModel: String, CaseIterable, Identifiable {
     }
 }
 
+/// How long Gemini thinks before it answers. Google's default thinks a lot, which made scans and
+/// dinner ideas slow; reading a photo or writing familiar recipes needs very little.
+enum GeminiThinking {
+    /// Almost none: reading groceries in a photo.
+    case minimal
+    /// A little: writing recipes and chat answers.
+    case low
+
+    /// The ways to ask for less thinking, newest first. Models that turn one down get the next.
+    /// Some newer models skip the minimal level, so `lowLevel` asks for low instead.
+    enum Style: Int {
+        case level, lowLevel, budget, off
+
+        private static func storageKey(_ model: GeminiModel) -> String { "ai.geminiThinkingStyle." + model.rawValue }
+
+        static func remembered(for model: GeminiModel) -> Style {
+            Style(rawValue: UserDefaults.standard.integer(forKey: storageKey(model))) ?? .level
+        }
+
+        static func remember(_ style: Style, for model: GeminiModel) {
+            UserDefaults.standard.set(style.rawValue, forKey: storageKey(model))
+        }
+    }
+
+    /// The `thinkingConfig` for this amount in the given style, or nil to leave it out.
+    /// Levels are sent in capitals, the API's own spelling, since lowercase isn't accepted everywhere.
+    func config(_ style: Style) -> [String: Any]? {
+        switch style {
+        case .level:
+            return ["thinkingLevel": self == .minimal ? "MINIMAL" : "LOW"]
+        case .lowLevel:
+            return ["thinkingLevel": "LOW"]
+        case .budget:
+            return ["thinkingBudget": self == .minimal ? 0 : 1024]
+        case .off:
+            return nil
+        }
+    }
+
+    /// The style to try after `style` is turned down, skipping one that would send the same thing again.
+    func next(after style: Style) -> Style? {
+        guard var next = Style(rawValue: style.rawValue + 1) else { return nil }
+        if next == .lowLevel && self == .low {
+            next = .budget
+        }
+        return next
+    }
+}
+
 /// Minimal client for the Gemini API (`generateContent`) over HTTPS.
 struct GeminiClient {
     private static let base = "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -116,10 +165,12 @@ struct GeminiClient {
     }
 
     /// Sends one request. `contents` follows Gemini's shape (`role` + `parts`); pass `jsonSchema` to get JSON back.
+    /// `thinking` caps how long the model thinks before answering; nil leaves Google's default, which is slow.
     func send(
         system: String,
         contents: [[String: Any]],
         jsonSchema: [String: Any]? = nil,
+        thinking: GeminiThinking? = nil,
         maxOutputTokens: Int = 32768
     ) async throws -> Response {
         guard !apiKey.isEmpty else { throw GeminiError.missingAPIKey }
@@ -132,28 +183,46 @@ struct GeminiClient {
             generationConfig["responseMimeType"] = "application/json"
             generationConfig["responseJsonSchema"] = jsonSchema
         }
-
         let systemInstruction: [String: Any] = ["parts": [["text": system]]]
-        let body: [String: Any] = [
-            "systemInstruction": systemInstruction,
-            "contents": contents,
-            "generationConfig": generationConfig,
-        ]
 
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 180
-        request.setValue("application/json", forHTTPHeaderField: "content-type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        // Newer models take a thinking level, older ones a token budget. If the model turns one down,
+        // try the next form and remember it, so later requests don't pay for the failed attempt.
+        var style = thinking == nil ? GeminiThinking.Style.off : GeminiThinking.Style.remembered(for: model)
+        while true {
+            var config = generationConfig
+            if let thinking, let thinkingConfig = thinking.config(style) {
+                config["thinkingConfig"] = thinkingConfig
+            }
+            let body: [String: Any] = [
+                "systemInstruction": systemInstruction,
+                "contents": contents,
+                "generationConfig": config,
+            ]
 
-        let (data, status) = try await perform(request)
-        guard (200..<300).contains(status) else {
-            let decoded = try? JSONDecoder().decode(ErrorEnvelope.self, from: data)
-            let message = decoded?.error.message ?? String(decoding: data, as: UTF8.self)
-            throw GeminiError.http(status: status, message: message)
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 120
+            request.setValue("application/json", forHTTPHeaderField: "content-type")
+            request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+            let (data, status) = try await perform(request)
+            if !(200..<300).contains(status) {
+                let decoded = try? JSONDecoder().decode(ErrorEnvelope.self, from: data)
+                let message = decoded?.error.message ?? String(decoding: data, as: UTF8.self)
+                if status == 400, let thinking, let next = thinking.next(after: style), message.lowercased().contains("thinking") {
+                    style = next
+                    GeminiThinking.Style.remember(next, for: model)
+                    continue
+                }
+                throw GeminiError.http(status: status, message: message)
+            }
+            return try Self.check(data)
         }
+    }
 
+    /// Reads a successful answer, turning blocked or cut-off answers into errors.
+    private static func check(_ data: Data) throws -> Response {
         let response = try JSONDecoder().decode(Response.self, from: data)
         if let reason = response.promptFeedback?.blockReason, !reason.isEmpty {
             throw GeminiError.blocked(reason)
@@ -173,9 +242,10 @@ struct GeminiClient {
         _ type: T.Type,
         system: String,
         contents: [[String: Any]],
-        schema: [String: Any]
+        schema: [String: Any],
+        thinking: GeminiThinking? = nil
     ) async throws -> T {
-        let response = try await send(system: system, contents: contents, jsonSchema: schema)
+        let response = try await send(system: system, contents: contents, jsonSchema: schema, thinking: thinking)
         let text = response.text
         guard !text.isEmpty else { throw GeminiError.emptyResponse }
         do {

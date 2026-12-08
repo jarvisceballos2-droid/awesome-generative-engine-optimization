@@ -27,6 +27,10 @@ struct TonightView: View {
     @State private var pendingPaywall: PaywallReason?
     @State private var errorMessage: String?
     @State private var usingDemoAI = KitchenAI.isUsingDemo
+    /// The AI request still running for Tonight, so a new plan can cancel it.
+    @State private var aiTask: Task<Void, Never>?
+    /// What the kitchen held when the scanner opened, to tell whether the scan added anything.
+    @State private var pantryBeforeScan = ""
 
     private var membership: Membership { .shared }
 
@@ -67,7 +71,7 @@ struct TonightView: View {
         .fullScreenCover(item: $openRecipe) { recipe in
             RecipeDetailView(draft: recipe, saved: nil)
         }
-        .fullScreenCover(isPresented: $showingScanner) {
+        .fullScreenCover(isPresented: $showingScanner, onDismiss: replanIfStocked) {
             ScanGroceriesView()
         }
         .sheet(isPresented: $showingChat) {
@@ -141,7 +145,7 @@ struct TonightView: View {
                     Chip(title: option.label, isSelected: option == mood) {
                         guard option != mood else { return }
                         mood = option
-                        if !pantry.isEmpty && !isPlanning {
+                        if !pantry.isEmpty {
                             plan()
                         }
                     }
@@ -359,37 +363,76 @@ struct TonightView: View {
 
     // MARK: Actions
 
+    /// A new plan. With a real AI key, the cookbook's best fits show at once and the ideas the AI writes
+    /// for this exact fridge slot in right after the card on screen when they arrive, so nobody waits.
     private func plan() {
-        guard !isLoadingMore else { return }
         if let reason = membership.paywallReason(for: .recipeIdeas) {
             paywall = reason
             return
         }
-        let request = RecipeRequest(
+        // A new plan replaces whatever was still loading (say, after the mood changed).
+        aiTask?.cancel()
+        isLoadingMore = false
+
+        let request = recipeRequest(avoiding: [])
+        let inventory = pantry.promptInventory
+        let household = self.household
+        let ai = KitchenAI.make()
+
+        let quick = ai.isDemo ? [] : cookbookIdeas(for: request)
+        if !quick.isEmpty {
+            ideas = quick
+            current = 0
+            isPlanning = false
+            isLoadingMore = true
+        } else {
+            isPlanning = true
+        }
+
+        var aiRequest = request
+        aiRequest.avoidTitles = quick.map(\.title)
+        aiTask = Task {
+            do {
+                let recipes = try await ai.suggestRecipes(inventory: inventory, household: household, request: aiRequest)
+                guard !Task.isCancelled else { return }
+                if !ai.isDemo {
+                    membership.charge(.recipeIdeas)
+                }
+                if quick.isEmpty {
+                    ideas = recipes
+                    current = 0
+                } else {
+                    let shown = Set(ideas.map { $0.title.lowercased() })
+                    let new = recipes.filter { !shown.contains($0.title.lowercased()) }
+                    ideas.insert(contentsOf: new, at: min(current + 1, ideas.count))
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                errorMessage = error.localizedDescription
+            }
+            isPlanning = false
+            isLoadingMore = false
+        }
+    }
+
+    private func recipeRequest(avoiding titles: [String]) -> RecipeRequest {
+        RecipeRequest(
             mealType: mealType,
             preferences: preferences,
             prioritizeExpiring: prioritizeExpiring,
             count: membership.effectivePlan.recipesPerAsk,
             pantryNames: pantry.map(\.name),
             expiringNames: urgent.map(\.name),
+            avoidTitles: titles,
             mood: mood
         )
-        let inventory = pantry.promptInventory
-        let household = self.household
-        isPlanning = true
-        Task {
-            do {
-                let ai = KitchenAI.make()
-                let recipes = try await ai.suggestRecipes(inventory: inventory, household: household, request: request)
-                if !ai.isDemo {
-                    membership.charge(.recipeIdeas)
-                }
-                ideas = recipes
-                current = 0
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-            isPlanning = false
+    }
+
+    /// The cookbook's best fits for this kitchen and table. Local, so they're ready instantly.
+    private func cookbookIdeas(for request: RecipeRequest) -> [RecipeDraft] {
+        let have = request.pantryNames.map { $0.lowercased() }
+        return RecipeLibrary.suggest(for: request, household: household, count: request.count).map {
+            $0.draft(have: have, expiringNames: request.expiringNames, household: household)
         }
     }
 
@@ -414,38 +457,46 @@ struct TonightView: View {
             }
             return
         }
-        let request = RecipeRequest(
-            mealType: mealType,
-            preferences: preferences,
-            prioritizeExpiring: prioritizeExpiring,
-            count: membership.effectivePlan.recipesPerAsk,
-            pantryNames: pantry.map(\.name),
-            expiringNames: urgent.map(\.name),
-            avoidTitles: ideas.map(\.title),
-            mood: mood
-        )
+        let request = recipeRequest(avoiding: ideas.map(\.title))
         let inventory = pantry.promptInventory
         let household = self.household
+        let ai = KitchenAI.make()
+
+        // With a real key, cookbook fits show at once too; the AI's ideas join the end when ready.
+        let quick = ai.isDemo ? [] : cookbookIdeas(for: request)
+        if !quick.isEmpty {
+            let firstNew = ideas.count
+            ideas.append(contentsOf: quick)
+            if showFirstNew {
+                current = firstNew
+            }
+        }
+
+        var aiRequest = request
+        aiRequest.avoidTitles = ideas.map(\.title)
         isLoadingMore = true
-        Task {
+        aiTask = Task {
             do {
-                let ai = KitchenAI.make()
-                let recipes = try await ai.suggestRecipes(inventory: inventory, household: household, request: request)
+                let recipes = try await ai.suggestRecipes(inventory: inventory, household: household, request: aiRequest)
+                guard !Task.isCancelled else { return }
                 if !ai.isDemo {
                     membership.charge(.recipeIdeas)
                 }
                 let shown = Set(ideas.map { $0.title.lowercased() })
                 let new = recipes.filter { !shown.contains($0.title.lowercased()) }
                 if new.isEmpty {
-                    errorMessage = "No new ideas came back that time. Try again."
+                    if quick.isEmpty {
+                        errorMessage = "No new ideas came back that time. Try again."
+                    }
                 } else {
                     let firstNew = ideas.count
                     ideas.append(contentsOf: new)
-                    if showFirstNew {
+                    if showFirstNew && quick.isEmpty {
                         current = firstNew
                     }
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 errorMessage = error.localizedDescription
             }
             isLoadingMore = false
@@ -463,8 +514,19 @@ struct TonightView: View {
         if let reason = membership.paywallReason(for: .photoScan) {
             paywall = reason
         } else {
+            pantryBeforeScan = pantrySignature
             showingScanner = true
         }
+    }
+
+    private var pantrySignature: String {
+        pantry.map { "\($0.name)|\($0.quantity)" }.joined(separator: ",")
+    }
+
+    /// After a scan adds food, plan again with it. (An empty kitchen that just got food plans on its own.)
+    private func replanIfStocked() {
+        guard !pantryBeforeScan.isEmpty, !pantry.isEmpty, pantrySignature != pantryBeforeScan else { return }
+        plan()
     }
 
     private func openChat() {

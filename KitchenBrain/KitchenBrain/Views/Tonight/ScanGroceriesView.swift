@@ -257,9 +257,9 @@ struct ScanGroceriesView: View {
     private func scanSample() {
         image = nil
         usingSample = true
-        // The sample photo already has its labels, so no pins on top. With a real key, the AI reads it too.
+        // With a real key the AI reads the sample photo like any other and pins what it finds.
         let jpeg = KitchenAI.isUsingDemo ? nil : UIImage(named: ScanPhotoArea.sampleAsset).flatMap { ImagePrep.jpegForUpload($0) }
-        runScan(jpeg: jpeg, pinsAllowed: false)
+        runScan(jpeg: jpeg, pinsAllowed: true)
     }
 
     private func runScan(jpeg: Data?, pinsAllowed: Bool) {

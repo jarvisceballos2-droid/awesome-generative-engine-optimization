@@ -15,7 +15,7 @@ Native SwiftUI + SwiftData, iOS 17+, no third-party code.
 
 **Recipe page:** full photo, then time, servings (− / + rescales every amount) and cost per plate; ingredients with what you have checked and **Add to list** for the rest; a note for anyone at the table who needs a swap; the method and a tip. **Start Cooking** opens cooking mode: one big step at a time, a timer when a step mentions minutes, and the screen stays awake. The bookmark saves the recipe; the calendar button plans it for a day.
 
-**Scan:** take a photo with the built-in camera (full-quality 12 MP capture, tap to focus, 0.5× / 1× / 2× zoom, flash, and a Retake / Use Photo check), pick one from Photos, or try the sample fridge. Photos go to the AI at up to 2048 px so receipt print stays readable. Each item found gets a pin on the photo, then a review list where you tap to leave things out, and **Add to Kitchen**.
+**Scan:** take a photo with the built-in camera (full-quality 12 MP capture, tap to focus, 0.5× / 1× / 2× zoom, flash, and a Retake / Use Photo check), pick one from Photos, or try the sample fridge. Photos go to the AI at up to 1600 px, small enough to upload fast and big enough for receipt print. The AI is told to think only briefly, so a scan takes seconds. Each item found gets a pin on the photo, then a review list where you tap to leave things out, and **Add to Kitchen**.
 
 **Settings** (people button on Tonight) holds your plan, the **household** (names, diets, allergies, plus kosher, halal and budget rules), the AI (Gemini or Claude) and its model, the sample kitchen and erase-all.
 

@@ -264,7 +264,7 @@ struct ClaudeKitchenAI: KitchenAIService {
             system: KitchenPrompts.system,
             messages: [ClaudeContent.message(role: "user", blocks: blocks)],
             schema: KitchenPrompts.scanSchema,
-            effort: "medium"
+            effort: "low"
         )
     }
 
@@ -290,7 +290,8 @@ struct GeminiKitchenAI: KitchenAIService {
             KitchenPrompts.RecipeEnvelope.self,
             system: KitchenPrompts.system,
             contents: [GeminiContent.message(role: "user", text: prompt)],
-            schema: KitchenPrompts.recipeSchema
+            schema: KitchenPrompts.recipeSchema,
+            thinking: .low
         )
         return envelope.recipes
     }
@@ -302,7 +303,8 @@ struct GeminiKitchenAI: KitchenAIService {
             ScanResult.self,
             system: KitchenPrompts.system,
             contents: [GeminiContent.message(role: "user", parts: parts)],
-            schema: KitchenPrompts.scanSchema
+            schema: KitchenPrompts.scanSchema,
+            thinking: .minimal
         )
     }
 
@@ -314,7 +316,7 @@ struct GeminiKitchenAI: KitchenAIService {
             GeminiContent.message(role: message.role == .user ? "user" : "model", text: message.text)
         }
         guard !contents.isEmpty else { throw GeminiError.emptyResponse }
-        let response = try await client.send(system: system, contents: Array(contents))
+        let response = try await client.send(system: system, contents: Array(contents), thinking: .low)
         let text = response.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw GeminiError.emptyResponse }
         return text
