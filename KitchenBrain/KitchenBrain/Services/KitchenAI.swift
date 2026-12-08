@@ -299,13 +299,28 @@ struct GeminiKitchenAI: KitchenAIService {
     func scanGroceries(jpeg: Data?) async throws -> ScanResult {
         guard let jpeg else { throw GeminiError.emptyResponse }
         let parts = [GeminiContent.jpeg(jpeg), GeminiContent.text(KitchenPrompts.scan)]
-        return try await client.sendJSON(
-            ScanResult.self,
-            system: KitchenPrompts.system,
-            contents: [GeminiContent.message(role: "user", parts: parts)],
-            schema: KitchenPrompts.scanSchema,
-            thinking: .minimal
-        )
+        let contents = [GeminiContent.message(role: "user", parts: parts)]
+        // Reading groceries in a photo doesn't need the bigger model, and Flash-Lite answers about twice
+        // as fast. If Flash-Lite isn't available or its free quota is used up, the chosen model reads it.
+        var quick = client
+        quick.model = .flashLite
+        do {
+            return try await quick.sendJSON(
+                ScanResult.self,
+                system: KitchenPrompts.system,
+                contents: contents,
+                schema: KitchenPrompts.scanSchema,
+                thinking: .minimal
+            )
+        } catch let GeminiError.http(status, _) where (status == 404 || status == 429) && client.model != .flashLite {
+            return try await client.sendJSON(
+                ScanResult.self,
+                system: KitchenPrompts.system,
+                contents: contents,
+                schema: KitchenPrompts.scanSchema,
+                thinking: .minimal
+            )
+        }
     }
 
     func chat(history: [ChatMessage], inventory: String, household: Household) async throws -> String {

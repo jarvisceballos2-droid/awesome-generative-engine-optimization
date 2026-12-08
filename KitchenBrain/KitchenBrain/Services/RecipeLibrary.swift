@@ -234,8 +234,8 @@ enum RecipeLibrary {
         ]
         let pool = tiers.first { $0.count >= count } ?? safe
 
-        let have = request.pantryNames.map { $0.lowercased() }
-        let expiring = request.expiringNames.map { $0.lowercased() }
+        let have = KeywordMatcher(request.pantryNames)
+        let expiring = KeywordMatcher(request.expiringNames)
         let wants = Wants(request.preferences)
         let day = Calendar.current.ordinality(of: .day, in: .era, for: .now) ?? 0
 
@@ -272,28 +272,46 @@ enum RecipeLibrary {
         }
     }
 
+    /// Answers "is this keyword in one of these kitchen items?" and remembers each answer. The cookbook
+    /// shares a few hundred keywords across 15,000 ingredient lines, so this keeps a pick to milliseconds.
+    private final class KeywordMatcher {
+        private let names: [String]
+        private var answers: [String: Bool] = [:]
+
+        init(_ names: [String]) {
+            self.names = names.map { $0.lowercased() }
+        }
+
+        func contains(_ keyword: String) -> Bool {
+            if let known = answers[keyword] { return known }
+            let found = names.contains { $0.contains(keyword) }
+            answers[keyword] = found
+            return found
+        }
+    }
+
     private static func score(
         _ recipe: LibraryRecipe,
-        have: [String],
-        expiring: [String],
+        have: KeywordMatcher,
+        expiring: KeywordMatcher,
         request: RecipeRequest,
         wants: Wants,
         household: Household,
         day: Int
     ) -> Double {
         var score = 0.0
+        var missing = 0
         for ingredient in recipe.ingredients where !ingredient.isStaple {
-            if have.contains(where: { $0.contains(ingredient.keyword) }) {
+            if have.contains(ingredient.keyword) {
                 score += 2
+            } else {
+                missing += 1
             }
-            if request.prioritizeExpiring && expiring.contains(where: { $0.contains(ingredient.keyword) }) {
+            if request.prioritizeExpiring && expiring.contains(ingredient.keyword) {
                 score += 5
             }
         }
         // Fewer things to buy is better.
-        let missing = recipe.ingredients.filter { ingredient in
-            !ingredient.isStaple && !have.contains { $0.contains(ingredient.keyword) }
-        }.count
         score -= Double(missing) * 0.4
 
         score += wants.bonus(for: recipe)
@@ -378,10 +396,13 @@ enum RecipeLibrary {
             }
             if halal && (recipe.has("pork") || recipe.has("alcohol")) { return false }
             if recipe.contains.contains(where: { flags.contains($0) }) { return false }
-            let names = recipe.ingredients.map { $0.name.lowercased() }
-            if words.contains(where: { word in names.contains { $0.contains(word) } }) { return false }
-            let text = recipe.title.lowercased() + " " + names.joined(separator: " ")
-            if dislikes.contains(where: { text.contains($0) }) { return false }
+            // Building lowercase text for 1,500 recipes isn't free, so only when there's something to look for.
+            if !words.isEmpty || !dislikes.isEmpty {
+                let names = recipe.ingredients.map { $0.name.lowercased() }
+                if words.contains(where: { word in names.contains { $0.contains(word) } }) { return false }
+                let text = recipe.title.lowercased() + " " + names.joined(separator: " ")
+                if dislikes.contains(where: { text.contains($0) }) { return false }
+            }
             // A dish nobody at the table can eat as written isn't worth suggesting.
             if !members.isEmpty && members.allSatisfy({ $0.diet.excludes(style: recipe.style) }) { return false }
             if !members.isEmpty && members.allSatisfy({ $0.diet == .glutenFree }) && recipe.has("gluten") { return false }

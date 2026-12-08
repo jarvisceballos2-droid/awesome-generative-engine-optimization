@@ -8,10 +8,8 @@ struct TonightView: View {
     @Query(sort: \PantryItem.name) private var pantry: [PantryItem]
     @AppStorage(Household.storageKey) private var household = Household()
 
-    @State private var ideas: [RecipeDraft] = []
-    @State private var current = 0
-    @State private var isPlanning = false
-    @State private var isLoadingMore = false
+    /// Ideas for every mood. Lives as long as the tab, so nothing reloads when you come back.
+    @State private var planner = TonightPlanner()
     @State private var mealType: MealType = .forNow
     @State private var preferences = ""
     @State private var prioritizeExpiring = true
@@ -23,14 +21,11 @@ struct TonightView: View {
     @State private var showingChat = false
     @State private var showingSettings = false
     @State private var paywall: PaywallReason?
-    /// A paywall asked for while "See All" is open; it shows once that sheet closes.
-    @State private var pendingPaywall: PaywallReason?
-    @State private var errorMessage: String?
     @State private var usingDemoAI = KitchenAI.isUsingDemo
-    /// The AI request still running for Tonight, so a new plan can cancel it.
-    @State private var aiTask: Task<Void, Never>?
     /// What the kitchen held when the scanner opened, to tell whether the scan added anything.
     @State private var pantryBeforeScan = ""
+    /// The table before Settings opened, to plan again if someone's diet or allergies changed.
+    @State private var householdBeforeSettings: Household?
 
     private var membership: Membership { .shared }
 
@@ -40,8 +35,20 @@ struct TonightView: View {
             .sorted { ($0.daysUntilExpiry ?? Int.max) < ($1.daysUntilExpiry ?? Int.max) }
     }
 
+    private var ideas: [RecipeDraft] {
+        planner.ideas(for: mood)
+    }
+
+    private var current: Int {
+        planner.position(for: mood)
+    }
+
     private var currentIdea: RecipeDraft? {
         ideas.indices.contains(current) ? ideas[current] : nil
+    }
+
+    private var isPlanning: Bool {
+        planner.isBusy(mood)
     }
 
     var body: some View {
@@ -79,14 +86,20 @@ struct TonightView: View {
                 ChatView()
             }
         }
-        .sheet(isPresented: $showingSettings, onDismiss: { usingDemoAI = KitchenAI.isUsingDemo }) {
+        .sheet(isPresented: $showingSettings, onDismiss: settingsClosed) {
             NavigationStack {
                 SettingsView()
             }
         }
-        .sheet(isPresented: $showingAllIdeas, onDismiss: showPendingPaywall) {
-            AllIdeasSheet(ideas: ideas, isLoadingMore: isLoadingMore, errorMessage: $errorMessage, onLoadMore: { loadMore() }) { index in
-                current = index
+        .sheet(isPresented: $showingAllIdeas) {
+            AllIdeasSheet(
+                ideas: ideas,
+                isLoadingMore: planner.extending.contains(mood),
+                isWriting: planner.writing.contains(mood),
+                errorMessage: $planner.errorMessage,
+                onLoadMore: { loadMore() }
+            ) { index in
+                planner.select(index, for: mood)
                 showingAllIdeas = false
             }
         }
@@ -107,14 +120,16 @@ struct TonightView: View {
         .alert("Kitchen Brain hit a snag", isPresented: errorIsPresented) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(errorMessage ?? "")
+            Text(planner.errorMessage ?? "")
         }
         .onAppear {
             usingDemoAI = KitchenAI.isUsingDemo
         }
         .task(id: pantry.isEmpty) {
             // Plan as soon as there's food, so Tonight opens with a pick ready.
-            if ideas.isEmpty && !pantry.isEmpty && !isPlanning {
+            if pantry.isEmpty {
+                planner.clear()
+            } else if !planner.hasPlan {
                 plan()
             }
         }
@@ -125,7 +140,7 @@ struct TonightView: View {
     private var header: some View {
         ScreenHeader(eyebrow: Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day()), title: "Tonight") {
             Button {
-                showingSettings = true
+                openSettings()
             } label: {
                 AvatarStack(members: household.members)
             }
@@ -137,7 +152,7 @@ struct TonightView: View {
 
     // MARK: Mood
 
-    /// Family favorites, something new or gourmet. Picking one plans again.
+    /// Family favorites, something new or gourmet. Each mood keeps its own ideas, so switching is instant.
     private var moodPicker: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -146,7 +161,7 @@ struct TonightView: View {
                         guard option != mood else { return }
                         mood = option
                         if !pantry.isEmpty {
-                            plan()
+                            planner.show(mood: option, inputs: inputs)
                         }
                     }
                 }
@@ -191,23 +206,12 @@ struct TonightView: View {
         .frame(height: 430)
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .shadow(color: Color.black.opacity(0.14), radius: 20, y: 10)
-        .animation(.easeInOut(duration: 0.3), value: current)
-        .animation(.easeInOut(duration: 0.3), value: isPlanning)
+        .animation(.easeInOut(duration: 0.25), value: idea?.id)
     }
 
     @ViewBuilder
     private func heroText(_ idea: RecipeDraft?) -> some View {
-        if isPlanning {
-            SmallCaps("Planning for \(household.headcountLabel)", color: Color.white.opacity(0.85))
-            Text("Reading your fridge…")
-                .font(Theme.serif(32))
-                .foregroundStyle(Color.white)
-                .padding(.top, 6)
-            ProgressView()
-                .tint(Color.white)
-                .frame(height: 52)
-                .padding(.top, 12)
-        } else if let idea {
+        if let idea {
             SmallCaps("\(mood.pickLabel) · \(idea.onHandCount) of \(idea.ingredients.count) on hand", color: Color.white.opacity(0.85))
             Text(idea.title)
                 .font(Theme.serif(32))
@@ -229,16 +233,20 @@ struct TonightView: View {
             HStack(spacing: 10) {
                 Button("Let's Cook") { openRecipe = idea }
                     .buttonStyle(.whitePill)
-                if isLoadingMore && current >= ideas.count - 1 {
-                    ProgressView()
-                        .tint(Color.white)
-                        .frame(width: 52, height: 52)
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.6), lineWidth: 1.5))
-                } else {
-                    OutlineCircleButton(symbol: "shuffle", label: "Next idea", ink: .white, action: nextIdea)
-                }
+                // Always tappable: the next idea is ready at once, even while the AI writes more.
+                OutlineCircleButton(symbol: "shuffle", label: "Next idea", ink: .white, action: nextIdea)
             }
             .padding(.top, 16)
+        } else if isPlanning {
+            SmallCaps("Planning for \(household.headcountLabel)", color: Color.white.opacity(0.85))
+            Text("Finding dinner…")
+                .font(Theme.serif(32))
+                .foregroundStyle(Color.white)
+                .padding(.top, 6)
+            ProgressView()
+                .tint(Color.white)
+                .frame(height: 52)
+                .padding(.top, 12)
         } else if pantry.isEmpty {
             SmallCaps("Tonight", color: Color.white.opacity(0.85))
             Text("What's for dinner?")
@@ -303,12 +311,24 @@ struct TonightView: View {
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(Theme.accentText)
             }
+            if planner.writing.contains(mood) {
+                // A quiet note, never a lock: everything stays tappable while the AI writes.
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(Theme.accentText)
+                    Text("Writing ideas for your fridge…")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.inkSecondary)
+                }
+                .transition(.opacity)
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(Array(ideas.enumerated()), id: \.element.id) { index, idea in
                         if index != current {
                             Button {
-                                current = index
+                                planner.select(index, for: mood)
                             } label: {
                                 IdeaThumbnail(idea: idea)
                             }
@@ -318,14 +338,14 @@ struct TonightView: View {
                     Button {
                         loadMore()
                     } label: {
-                        MoreIdeasTile(isLoading: isLoadingMore)
+                        MoreIdeasTile(isLoading: planner.extending.contains(mood))
                     }
                     .buttonStyle(.plain)
-                    .disabled(isLoadingMore)
                 }
             }
             .scrollClipDisabled()
         }
+        .animation(.easeInOut(duration: 0.2), value: planner.writing.contains(mood))
     }
 
     // MARK: Tools
@@ -356,158 +376,47 @@ struct TonightView: View {
 
     private var errorIsPresented: Binding<Bool> {
         Binding(
-            get: { errorMessage != nil },
-            set: { if !$0 { errorMessage = nil } }
+            get: { planner.errorMessage != nil && !showingAllIdeas },
+            set: { if !$0 { planner.errorMessage = nil } }
         )
     }
 
     // MARK: Actions
 
-    /// A new plan. With a real AI key, the cookbook's best fits show at once and the ideas the AI writes
-    /// for this exact fridge slot in right after the card on screen when they arrive, so nobody waits.
-    private func plan() {
-        if let reason = membership.paywallReason(for: .recipeIdeas) {
-            paywall = reason
-            return
-        }
-        // A new plan replaces whatever was still loading (say, after the mood changed).
-        aiTask?.cancel()
-        isLoadingMore = false
-
-        let request = recipeRequest(avoiding: [])
-        let inventory = pantry.promptInventory
-        let household = self.household
-        let ai = KitchenAI.make()
-
-        let quick = ai.isDemo ? [] : cookbookIdeas(for: request)
-        if !quick.isEmpty {
-            ideas = quick
-            current = 0
-            isPlanning = false
-            isLoadingMore = true
-        } else {
-            isPlanning = true
-        }
-
-        var aiRequest = request
-        aiRequest.avoidTitles = quick.map(\.title)
-        aiTask = Task {
-            do {
-                let recipes = try await ai.suggestRecipes(inventory: inventory, household: household, request: aiRequest)
-                guard !Task.isCancelled else { return }
-                if !ai.isDemo {
-                    membership.charge(.recipeIdeas)
-                }
-                if quick.isEmpty {
-                    ideas = recipes
-                    current = 0
-                } else {
-                    let shown = Set(ideas.map { $0.title.lowercased() })
-                    let new = recipes.filter { !shown.contains($0.title.lowercased()) }
-                    ideas.insert(contentsOf: new, at: min(current + 1, ideas.count))
-                }
-            } catch {
-                guard !Task.isCancelled else { return }
-                errorMessage = error.localizedDescription
-            }
-            isPlanning = false
-            isLoadingMore = false
-        }
-    }
-
-    private func recipeRequest(avoiding titles: [String]) -> RecipeRequest {
-        RecipeRequest(
+    /// What the planner works from: the kitchen, the table and the meal options, right now.
+    private var inputs: PlanInputs {
+        PlanInputs(
+            inventory: pantry.promptInventory,
+            pantryNames: pantry.map(\.name),
+            expiringNames: urgent.map(\.name),
+            household: household,
             mealType: mealType,
             preferences: preferences,
             prioritizeExpiring: prioritizeExpiring,
-            count: membership.effectivePlan.recipesPerAsk,
-            pantryNames: pantry.map(\.name),
-            expiringNames: urgent.map(\.name),
-            avoidTitles: titles,
-            mood: mood
+            count: membership.effectivePlan.recipesPerAsk
         )
     }
 
-    /// The cookbook's best fits for this kitchen and table. Local, so they're ready instantly.
-    private func cookbookIdeas(for request: RecipeRequest) -> [RecipeDraft] {
-        let have = request.pantryNames.map { $0.lowercased() }
-        return RecipeLibrary.suggest(for: request, household: household, count: request.count).map {
-            $0.draft(have: have, expiringNames: request.expiringNames, household: household)
-        }
+    /// A fresh plan for every mood. Cookbook picks show at once; with a real AI key, ideas written for
+    /// this exact fridge are added in the background.
+    private func plan() {
+        guard !pantry.isEmpty else { return }
+        planner.replan(mood: mood, inputs: inputs)
     }
 
-    /// Shows the next idea. At the end of the list it asks for more, so the ideas never run out.
+    /// Shows the next idea. At the end of the list it adds more, so the ideas never run out.
     private func nextIdea() {
         if current < ideas.count - 1 {
-            current += 1
+            planner.select(current + 1, for: mood)
         } else {
-            loadMore(showFirstNew: true)
+            planner.more(mood: mood, inputs: inputs, showFirstNew: true)
         }
     }
 
     /// Adds more ideas that don't repeat any already shown.
-    private func loadMore(showFirstNew: Bool = false) {
-        guard !isLoadingMore, !isPlanning else { return }
-        if let reason = membership.paywallReason(for: .recipeIdeas) {
-            if showingAllIdeas {
-                pendingPaywall = reason
-                showingAllIdeas = false
-            } else {
-                paywall = reason
-            }
-            return
-        }
-        let request = recipeRequest(avoiding: ideas.map(\.title))
-        let inventory = pantry.promptInventory
-        let household = self.household
-        let ai = KitchenAI.make()
-
-        // With a real key, cookbook fits show at once too; the AI's ideas join the end when ready.
-        let quick = ai.isDemo ? [] : cookbookIdeas(for: request)
-        if !quick.isEmpty {
-            let firstNew = ideas.count
-            ideas.append(contentsOf: quick)
-            if showFirstNew {
-                current = firstNew
-            }
-        }
-
-        var aiRequest = request
-        aiRequest.avoidTitles = ideas.map(\.title)
-        isLoadingMore = true
-        aiTask = Task {
-            do {
-                let recipes = try await ai.suggestRecipes(inventory: inventory, household: household, request: aiRequest)
-                guard !Task.isCancelled else { return }
-                if !ai.isDemo {
-                    membership.charge(.recipeIdeas)
-                }
-                let shown = Set(ideas.map { $0.title.lowercased() })
-                let new = recipes.filter { !shown.contains($0.title.lowercased()) }
-                if new.isEmpty {
-                    if quick.isEmpty {
-                        errorMessage = "No new ideas came back that time. Try again."
-                    }
-                } else {
-                    let firstNew = ideas.count
-                    ideas.append(contentsOf: new)
-                    if showFirstNew && quick.isEmpty {
-                        current = firstNew
-                    }
-                }
-            } catch {
-                guard !Task.isCancelled else { return }
-                errorMessage = error.localizedDescription
-            }
-            isLoadingMore = false
-        }
-    }
-
-    private func showPendingPaywall() {
-        if let reason = pendingPaywall {
-            pendingPaywall = nil
-            paywall = reason
-        }
+    private func loadMore() {
+        guard !pantry.isEmpty else { return }
+        planner.more(mood: mood, inputs: inputs, showFirstNew: false)
     }
 
     private func openScanner() {
@@ -527,6 +436,22 @@ struct TonightView: View {
     private func replanIfStocked() {
         guard !pantryBeforeScan.isEmpty, !pantry.isEmpty, pantrySignature != pantryBeforeScan else { return }
         plan()
+    }
+
+    private func openSettings() {
+        householdBeforeSettings = household
+        showingSettings = true
+    }
+
+    /// A new key, or a change to who's at the table, means new ideas.
+    private func settingsClosed() {
+        let wasDemo = usingDemoAI
+        usingDemoAI = KitchenAI.isUsingDemo
+        let tableChanged = householdBeforeSettings.map { $0 != household } ?? false
+        householdBeforeSettings = nil
+        if tableChanged || wasDemo != usingDemoAI {
+            plan()
+        }
     }
 
     private func openChat() {
@@ -628,6 +553,8 @@ struct AllIdeasSheet: View {
 
     let ideas: [RecipeDraft]
     let isLoadingMore: Bool
+    /// The AI is writing more ideas in the background; they join this list when ready.
+    let isWriting: Bool
     @Binding var errorMessage: String?
     let onLoadMore: () -> Void
     let onPick: (Int) -> Void
@@ -664,19 +591,21 @@ struct AllIdeasSheet: View {
                     .buttonStyle(.plain)
                 }
 
-                // The last row asks for more, so the list keeps going.
-                HStack(spacing: 10) {
-                    Spacer()
-                    if isLoadingMore {
-                        ProgressView()
-                            .tint(Theme.accentText)
-                        Text("Finding more ideas…")
-                    } else {
-                        Button("Load more ideas", action: onLoadMore)
-                            .foregroundStyle(Theme.accentText)
+                // The last row asks for more, so the list keeps going. It never locks.
+                VStack(spacing: 8) {
+                    Button(isLoadingMore ? "Finding more…" : "Load more ideas", action: onLoadMore)
+                        .foregroundStyle(Theme.accentText)
+                    if isWriting {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(Theme.accentText)
+                            Text("Writing ideas for your fridge…")
+                                .font(.system(size: 13))
+                        }
                     }
-                    Spacer()
                 }
+                .frame(maxWidth: .infinity)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(Theme.inkSecondary)
                 .padding(.vertical, 10)
