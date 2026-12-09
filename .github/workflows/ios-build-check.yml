@@ -25,7 +25,9 @@ concurrency:
 jobs:
   build:
     name: Build with ${{ matrix.xcode }} Xcode
-    runs-on: macos-15
+    # GitHub's Apple-silicon Mac runners are short of capacity (jobs were not picked up);
+    # use the Intel Mac runners instead (the "Choose Xcode" step lists the Xcodes they have).
+    runs-on: macos-15-intel
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -76,7 +78,9 @@ jobs:
 
   screens:
     name: Simulator screenshots
-    runs-on: macos-15
+    # GitHub's Apple-silicon Mac runners are short of capacity (jobs were not picked up);
+    # use the Intel Mac runners instead (the "Choose Xcode" step lists the Xcodes they have).
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
