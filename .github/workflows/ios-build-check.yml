@@ -24,14 +24,17 @@ concurrency:
 
 jobs:
   build:
-    name: Build with ${{ matrix.xcode }} Xcode
-    # GitHub's Apple-silicon Mac runners are short of capacity (jobs were not picked up);
-    # use the Intel Mac runners instead (the "Choose Xcode" step lists the Xcodes they have).
-    runs-on: macos-15-intel
+    name: Build with ${{ matrix.xcode }} Xcode on ${{ matrix.os }}
+    # GitHub's hosted Macs are sometimes short of capacity: a job that no runner picks up within
+    # about 15 minutes is cancelled ("not acquired by Runner"). Apple-silicon and Intel runners ran
+    # out at different times, so every job runs on both kinds; whichever gets a Mac reports.
+    # (The "Choose Xcode" step lists the Xcodes each image has.)
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        os: [macos-15, macos-15-intel]
         xcode: [default, newest]
     steps:
       - uses: actions/checkout@v5
@@ -77,11 +80,14 @@ jobs:
         run: python3 .github/scripts/report_build.py "$RUNNER_TEMP/build.log" "${{ steps.build.outputs.status }}" "${{ steps.xcode.outputs.version }}"
 
   screens:
-    name: Simulator screenshots
-    # GitHub's Apple-silicon Mac runners are short of capacity (jobs were not picked up);
-    # use the Intel Mac runners instead (the "Choose Xcode" step lists the Xcodes they have).
-    runs-on: macos-15-intel
+    name: Simulator screenshots on ${{ matrix.os }}
+    # Same two kinds of Mac as the build, for the same reason.
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
     steps:
       - uses: actions/checkout@v5
 
