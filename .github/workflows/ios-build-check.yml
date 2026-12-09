@@ -124,6 +124,9 @@ jobs:
           BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
           xcrun simctl install "$UDID" "$APP"
           xcrun simctl privacy "$UDID" grant notifications "$BID" 2>/dev/null || true
+          mkdir -p shots
+          xcrun simctl spawn "$UDID" log stream --style compact --predicate 'process == "KitchenBrain"' > shots/app-log.txt 2>&1 &
+          LOGPID=$!
           # A DEBUG build launched with KB_SHOT writes Library/Caches/kbshot-ready.txt (the shot's name) once its
           # first screen is drawn and settled (Debug/ShotReady.swift); each screenshot waits for that file.
           READY="$(xcrun simctl get_app_container "$UDID" "$BID" data)/Library/Caches/kbshot-ready.txt"
@@ -134,49 +137,88 @@ jobs:
             done
             return 1
           }
+          launch() {
+            OUT=$(SIMCTL_CHILD_KB_SHOT="$1" xcrun simctl launch "$UDID" "$BID" 2>&1) || echo "launch failed: $1: $OUT"
+            PID=$(printf '%s\n' "$OUT" | sed -n 's/^.*: \([0-9][0-9]*\)$/\1/p' | tail -n 1)
+          }
+          # Where is the main thread? A launch that never draws is usually blocked there.
+          stack() {
+            [ -n "$PID" ] && { sample "$PID" 2 -file "shots/sample-$1.txt" >/dev/null 2>&1 || echo "sample failed: $1"; }
+          }
           # The first launch after a fresh boot is slow, so warm the app up once before the first screenshot.
           SIGNAL=yes
           rm -f "$READY"
-          SIMCTL_CHILD_KB_SHOT=warmup xcrun simctl launch "$UDID" "$BID" >/dev/null || true
-          wait_ready warmup 90 || { SIGNAL=no; echo "No ready signal from the warm-up launch: using fixed waits."; sleep 15; }
-          mkdir -p shots
+          START=$(date +%s)
+          launch warmup
+          if wait_ready warmup 90; then
+            echo "warm-up ready after $(( $(date +%s) - START )) s"
+          else
+            SIGNAL=no
+            echo "No ready signal from the warm-up launch: using fixed waits."
+            stack warmup
+            xcrun simctl io "$UDID" screenshot "shots/warmup.png" >/dev/null 2>&1 || true
+          fi
           for SHOT in $(grep -v '^#' .github/shots.txt); do
             xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
             rm -f "$READY"
             sleep 1
             START=$(date +%s)
-            SIMCTL_CHILD_KB_SHOT="$SHOT" xcrun simctl launch "$UDID" "$BID" >/dev/null || echo "launch failed: $SHOT"
+            launch "$SHOT"
             if [ "$SIGNAL" = yes ] && wait_ready "$SHOT" 40; then
               echo "ready: $SHOT after $(( $(date +%s) - START )) s"
               sleep 1
             else
               echo "no ready signal: $SHOT"
               sleep 10
+              stack "$SHOT"
             fi
             xcrun simctl io "$UDID" screenshot "shots/$SHOT.png" >/dev/null || echo "screenshot failed: $SHOT"
           done
-          xcrun simctl spawn "$UDID" log show --last 30m --style compact --predicate "process == \"KitchenBrain\"" > shots/app-log.txt 2>/dev/null || true
+          kill "$LOGPID" 2>/dev/null || true
           ls -la shots
 
       - name: Print the screenshots into the log
         # The log is readable where the artifact store is not: each screenshot is printed as a 786 x 1704 JPEG in base64.
         if: always()
         run: |
+          # The runner takes about 0.1 s per log line and can drop the lines still queued when a step ends,
+          # so the images go out in long lines and the step waits at the end for the log to drain.
           mkdir -p small
+          FIRST=yes
           for f in shots/*.png; do
             [ -f "$f" ] || continue
             n=$(basename "$f" .png)
-            sips -Z 1704 -s format jpeg -s formatOptions 85 "$f" --out "small/$n.jpg" >/dev/null 2>&1 || { echo "sips failed: $n"; continue; }
+            sips -Z 1704 -s format jpeg -s formatOptions 82 "$f" --out "small/$n.jpg" >/dev/null 2>&1 || { echo "sips failed: $n"; continue; }
             echo "KBSHOT-BEGIN $n"
-            base64 -i "small/$n.jpg" | tr -d '\n' | fold -w 1000
+            base64 -i "small/$n.jpg" | tr -d '\n' | fold -w 16000
             echo
             echo "KBSHOT-END $n"
+            if [ "$FIRST" = yes ]; then
+              # Control copy in short lines, to check that long lines arrive whole.
+              FIRST=no
+              echo "KBSHOT-BEGIN $n-w1000"
+              base64 -i "small/$n.jpg" | tr -d '\n' | fold -w 1000
+              echo
+              echo "KBSHOT-END $n-w1000"
+            fi
+          done
+          for f in shots/sample-*.txt; do
+            [ -f "$f" ] || continue
+            echo "KBSAMPLE-BEGIN $(basename "$f" .txt)"
+            awk '/^Call graph:/{f=1} /^Total number in stack/{f=0} f' "$f" | head -n 160 | cut -c1-260
+            awk '/^Sort by top of stack/{f=1} f' "$f" | head -n 30 | cut -c1-200
+            echo
+            echo "KBSAMPLE-END"
           done
           if [ -f shots/app-log.txt ]; then
             echo "KBSHOT-LOG-BEGIN"
-            grep -v -E 'Wi-?Fi|wifi|CoreTelephony' shots/app-log.txt | tail -n 400
+            grep -v -E 'Wi-?Fi|wifi|CoreTelephony|com.apple.xpc|securityd|SecItem|runningboard|BoardServices|MobileGestalt|SceneExtension|UIIntelligence' shots/app-log.txt \
+              | LC_ALL=C tr -cd '\11\12\40-\176' | cut -c1-400 | tail -n 600
+            echo
             echo "KBSHOT-LOG-END"
           fi
+          echo "KBSHOT-ALL-PRINTED"
+          sleep 45
 
       - name: Keep the screenshots
         if: always()
