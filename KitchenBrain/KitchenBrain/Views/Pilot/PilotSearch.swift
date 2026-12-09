@@ -35,7 +35,9 @@ struct AskPill: View {
                     .pilotText(.body)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Color.clear.frame(width: trailingWidth)        // the camera (and gear) buttons sit here
+                // The camera (and gear) buttons sit here. A fixed height: a bare Color.clear would take all the height
+                // it is offered, and over the home hero (a ZStack) that is the whole screen.
+                Color.clear.frame(width: trailingWidth, height: 1)
             }
             .foregroundStyle(PilotColor.ink)
             .padding(.leading, 16)

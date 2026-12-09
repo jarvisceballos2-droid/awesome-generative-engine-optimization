@@ -94,6 +94,9 @@ private struct PilotTabBarBackground: View {
             }
             Rectangle().fill(PilotColor.tabBarLine).frame(height: PilotLine.hairline)
         }
+        // At least the bar plus the home-indicator strip, drawn down from the bar's top: the simulator showed the
+        // safe-area extension alone stopping about 12 pt short of the screen's edge, with content showing below.
+        .frame(minHeight: PilotLayout.tabBarHeight + 48, alignment: .top)
         .ignoresSafeArea(edges: .bottom)
         .accessibilityHidden(true)
     }

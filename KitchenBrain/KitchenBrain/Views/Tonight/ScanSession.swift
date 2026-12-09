@@ -76,9 +76,10 @@ struct ScanEditTarget: Identifiable, Hashable {
     let id: UUID
 }
 
-/// Crops cut and decoded together off main: the files for the kitchen rows and the 120 px images for the screen.
+/// Crops cut, saved and decoded together off main: the crop files already in `ItemPhotoStore` (by item) for the
+/// kitchen rows, and the 120 px images for the screen.
 private struct ScanCrops: @unchecked Sendable {
-    var files: [UUID: Data] = [:]
+    var names: [UUID: String] = [:]
     var images: [UUID: UIImage] = [:]
 }
 
@@ -118,14 +119,15 @@ private struct ScanCrops: @unchecked Sendable {
 
     // MARK: Private state
 
-    @ObservationIgnored private var cropFiles: [UUID: Data] = [:]
+    /// This answer's crop files, saved in `ItemPhotoStore` as soon as they are cut, so "Add" only points the new rows
+    /// at files that are already there (spec (h7)). A file no row takes is left to the launch's orphan sweep (spec (c4)).
+    @ObservationIgnored private var cropNames: [UUID: String] = [:]
     /// `KitchenAI.isUsingDemo`, read once in `.task` (spec (d8)) and again when Settings closes (7.3).
     @ObservationIgnored private var keyLookup: Task<Bool, Never>?
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var clock: Task<Void, Never>?
+    /// Cuts, saves and decodes this answer's crops; "Add" waits for it when they are not saved yet.
     @ObservationIgnored private var cropping: Task<Void, Never>?
-    /// The detached cut of this answer's crops, so "Add" can wait for crops still being cut. Nil with no answer.
-    @ObservationIgnored private var cropMaking: Task<ScanCrops, Never>?
     /// Bumped by every new photo, Try again, Stop, Retake, the sample and Close; late answers compare against it.
     @ObservationIgnored private var attempt = 0
     /// When the cook took or picked the photo (PERF-16 `scan.total`); nil once that scan is logged.
@@ -389,8 +391,7 @@ private struct ScanCrops: @unchecked Sendable {
         result = answer
         items = answer.items
         crops = [:]
-        cropFiles = [:]
-        cropMaking = nil
+        cropNames = [:]
         // 7.4: `.replace` for a fridge photo, else `.add`. The sample always adds: it only puts in new rows
         // (`ScanSampleRule`), so it has no mode choice.
         mode = answer.isFridgePhoto && !answer.isSample ? .replace : .add
@@ -405,7 +406,9 @@ private struct ScanCrops: @unchecked Sendable {
         if let jpeg { cutCrops(from: jpeg, items: answer.items, attempt: mine) }
     }
 
-    /// `ItemCropper` and the 120 px decode, detached ((f7), (h6)). The rows show at once; the crops fade in.
+    /// `ItemCropper`, the crop files and the 120 px decode, detached ((f7), (h6)). The rows show at once; the crops
+    /// fade in. Each crop is saved with `ItemPhotoStore` as soon as it is cut, so "Add" writes no file before the
+    /// cover closes (spec (h7)).
     private func cutCrops(from jpeg: Data, items found: [ScannedItem], attempt mine: Int) {
         let boxed = found.filter { $0.cropRect != nil }
         guard !boxed.isEmpty else { return }
@@ -413,17 +416,17 @@ private struct ScanCrops: @unchecked Sendable {
         cropping?.cancel()
         let making: Task<ScanCrops, Never> = Task.detached(priority: .userInitiated) { () -> ScanCrops in
             var crops = ScanCrops()
-            crops.files = ItemCropper.crops(fromJPEG: jpeg, items: boxed)
-            for (id, data) in crops.files {
+            let store = ItemPhotoStore.shared
+            for (id, data) in ItemCropper.crops(fromJPEG: jpeg, items: boxed) {
+                if let name = try? store.save(data) { crops.names[id] = name }
                 if let image = ImagePrep.thumbnail(data, maxPixel: pixels) { crops.images[id] = image }
             }
             return crops
         }
-        cropMaking = making
         cropping = Task { [weak self] in
             let made = await making.value
             guard let self, mine == self.attempt, !Task.isCancelled else { return }
-            self.cropFiles = made.files
+            self.cropNames = made.names
             self.crops = made.images
         }
     }
@@ -457,53 +460,43 @@ private struct ScanCrops: @unchecked Sendable {
             && items.contains { $0.include && !Self.trimmed($0.name).isEmpty }
     }
 
-    /// Writes the included crops and, for a fridge photo, the last scan off main; then one batch
-    /// `KitchenStore.stock` with the photo file names, `try? context.save()`, the first-scan celebration and
-    /// `ScanEvents.didAdd`. The sample fridge never changes the cook's own rows (KB-01, KB-18): it adds only the names
-    /// that are not in the kitchen yet, as new rows with notes "Sample" (`ScanSampleRule`). Returns how many things
-    /// went in (a real scan's included items, the sample's new rows); 0 when none did.
+    /// One batch `KitchenStore.stock` with the photo file names (each crop was saved when it was cut), then
+    /// `try? context.save()` and the first-scan celebration, in one main-actor turn: the cover closes as soon as this
+    /// returns (spec (h7)), and the screen below already has the new rows then (Tonight plans again when the scan
+    /// closes). After that, off the cover's way, the last-scan photo is written off main and `ScanEvents.didAdd` is
+    /// posted. The sample fridge never changes the cook's own rows (KB-01, KB-18): it adds only the names that are not
+    /// in the kitchen yet, as new rows with notes "Sample" (`ScanSampleRule`). Returns how many things went in (a real
+    /// scan's included items, the sample's new rows); 0 when none did. After a save `isSaving` stays true, so a second
+    /// tap while the cover closes adds nothing.
     @discardableResult
     func add(in context: ModelContext) async -> Int {
-        guard !isSaving, stage == .found, let result else { return 0 }
-        var chosen = items.filter { $0.include && !Self.trimmed($0.name).isEmpty }
-        guard !chosen.isEmpty else { return 0 }
+        guard canAdd, let result else { return 0 }
         isSaving = true
-        defer { isSaving = false }
-
         let sample = result.isSample
-        let wanted = Set(chosen.map(\.id))
-        var cut: [UUID: Data] = sample ? [:] : cropFiles
-        if !sample, cut.isEmpty, let making = cropMaking {
-            // "Add" came before the crops were cut: they are a moment away, and each row should keep its photo.
-            cut = await making.value.files
+        if !sample, cropNames.isEmpty, let cutting = cropping {
+            // "Add" came before the crops were saved: they are a moment away, and each row should keep its photo.
+            await cutting.value
         }
-        let files = cut.filter { wanted.contains($0.key) }
-        // 6.1: only a real fridge photo that was added becomes the last scan.
-        let lastScan: Data? = !sample && result.isFridgePhoto ? photo?.jpeg : nil
-        let now = Date()
-        let names = await Task.detached(priority: .userInitiated) { () -> [UUID: String] in
-            let store = ItemPhotoStore.shared
-            var saved: [UUID: String] = [:]
-            for (id, jpeg) in files {
-                if let name = try? store.save(jpeg) { saved[id] = name }
-            }
-            if let lastScan {
-                try? LastScan.save(lastScan, at: now, folder: AppFolders.support, defaults: .standard)
-            }
-            return saved
-        }.value
-
+        var chosen = items.filter { $0.include && !Self.trimmed($0.name).isEmpty }
+        guard !chosen.isEmpty else {
+            isSaving = false
+            return 0
+        }
         let stockMode: StockMode
         if sample {
             // KB-01, KB-18: a name the kitchen already has is left out, as `SampleData.load` does, so no row of the
             // cook's own changes and "Remove sample data" takes every sample row out again. A failed fetch could
             // hide a name that is there, so then nothing goes in.
-            guard let pantry = try? context.fetch(FetchDescriptor<PantryItem>()) else { return 0 }
+            guard let pantry = try? context.fetch(FetchDescriptor<PantryItem>()) else {
+                isSaving = false
+                return 0
+            }
             chosen = ScanSampleRule.newItems(chosen, name: { $0.name }, kitchen: pantry.map(\.name))
             stockMode = .add
         } else {
             stockMode = mode
         }
+        let names: [UUID: String] = sample ? [:] : cropNames
         let incoming = chosen.map { item in
             StockIncoming(
                 name: Self.trimmed(item.name),
@@ -520,6 +513,8 @@ private struct ScanCrops: @unchecked Sendable {
         // One fetch and one save for the batch; a replaced row's old crop goes once that save lands (spec (d8)).
         let inserted = incoming.isEmpty ? 0 : KitchenStore.stock(incoming, mode: stockMode, in: context)
         try? context.save()
+        // The rows own their crops now. The crops of items left out stay for the launch's orphan sweep (spec (c4)).
+        cropNames = [:]
 
         // The first real scan, once ever (Effects off: no celebration and no haptic).
         if !sample, Celebration.firstScan.shouldCelebrate() {
@@ -527,9 +522,24 @@ private struct ScanCrops: @unchecked Sendable {
             Effects.play(.success)
         }
         let count = sample ? inserted : chosen.count
-        NotificationCenter.default.post(name: ScanEvents.didAdd, object: nil,
-                                        userInfo: ScanEvents.userInfo(count: count))
+        // 6.1: only a real fridge photo that was added becomes the last scan.
+        announce(count, lastScan: !sample && result.isFridgePhoto ? photo?.jpeg : nil)
         return count
+    }
+
+    /// After the save: the last-scan photo is written off main (Kitchen's strip reads it when it hears the event),
+    /// then `ScanEvents.didAdd` goes out on the main thread and the screen below shows the toast.
+    private func announce(_ count: Int, lastScan: Data?) {
+        let now = Date()
+        Task {
+            if let lastScan {
+                await Task.detached(priority: .userInitiated) { () -> Void in
+                    _ = try? LastScan.save(lastScan, at: now, folder: AppFolders.support, defaults: .standard)
+                }.value
+            }
+            NotificationCenter.default.post(name: ScanEvents.didAdd, object: nil,
+                                            userInfo: ScanEvents.userInfo(count: count))
+        }
     }
 
     // MARK: Stop, Try again, Retake, the sample
@@ -629,8 +639,7 @@ private struct ScanCrops: @unchecked Sendable {
         result = nil
         items = []
         crops = [:]
-        cropFiles = [:]
-        cropMaking = nil
+        cropNames = [:]
         showsAllItems = false
         editing = nil
     }

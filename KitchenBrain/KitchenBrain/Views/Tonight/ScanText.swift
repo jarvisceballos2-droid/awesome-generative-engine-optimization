@@ -289,9 +289,10 @@ enum ScanGeometry {
 
 // MARK: - What the scan tells the screen below
 
-/// Posted on the main thread once "Add <n> to Kitchen" has saved. The cover closes at the tap (spec (h7)), so this
-/// comes a moment after it. The screen below shows `ScanText.addedToast(count)` (7.4 "Toast on Kitchen"); V1 may
-/// replan from it. The count is 0 when the sample fridge put nothing new in (`ScanText.nothingNewToast`).
+/// Posted on the main thread after "Add <n> to Kitchen" saved its rows and wrote the last-scan photo. The cover
+/// closes as the rows are saved (spec (h7)), so this comes a moment after it. The screen below shows
+/// `ScanText.addedToast(count)` (7.4 "Toast on Kitchen"). The count is 0 when the sample fridge put nothing new in
+/// (`ScanText.nothingNewToast`).
 ///
 ///     .onReceive(NotificationCenter.default.publisher(for: ScanEvents.didAdd)) { note in
 ///         toast = PilotToastItem(text: ScanText.addedToast(ScanEvents.count(in: note)))

@@ -8,6 +8,7 @@
 // thread (cookbook picks, kitchen marks, AI), pictures load in detached tasks (TonightImages), and `KitchenAI`,
 // `MealHistory` and `PollStore` are first read in `.task`, never in an initializer (KB-15, PERF-06).
 
+import Combine
 import SwiftData
 import SwiftUI
 import UIKit
@@ -368,7 +369,8 @@ struct TonightView: View {
                 // A second cover needs its own host view.
                 Color.clear
                     .fullScreenCover(item: $recipe, onDismiss: recipeClosed) { open in
-                        RecipeDetailView(draft: open.draft, saved: open.saved)
+                        // After "We cooked this" the recipe closes and Tonight shows its toast (8.3 step 6).
+                        RecipeDetailView(draft: open.draft, saved: open.saved, onCooked: { item in toast = item })
                     }
             }
     }
@@ -389,6 +391,9 @@ struct TonightView: View {
                 if phase == .active { becameActive() }
             }
             .onChange(of: router?.showsScan) { old, new in scanChanged(from: old, to: new) }
+            .onReceive(NotificationCenter.default.publisher(for: ScanEvents.didAdd).receive(on: RunLoop.main)) { note in
+                scanAdded(note)
+            }
             .onChange(of: router?.showsSettings) { old, new in
                 if old == true && new != true { settingsClosed() }
             }
@@ -554,6 +559,14 @@ struct TonightView: View {
             guard cooking, recipe == nil else { return }
             recipe = TonightRecipeOpen(draft: draft, saved: savedRecipe(titled: draft.title))
         }
+    }
+
+    /// A scan started from Tonight says what went in (7.4), as Kitchen does on its own tab. Only while Tonight is the
+    /// tab in front and nothing covers it: a recipe or the poll shows its own toast.
+    private func scanAdded(_ note: Notification) {
+        guard (router?.tab ?? .tonight) == .tonight, recipe == nil, poll == nil else { return }
+        let count = ScanEvents.count(in: note)
+        toast = PilotToastItem(text: count > 0 ? ScanText.addedToast(count) : ScanText.nothingNewToast)
     }
 
     /// The recipe closed: a fresh pilot at rest, with no animation.

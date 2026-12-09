@@ -109,17 +109,20 @@ struct ScanGroceriesView: View {
 
     // MARK: Actions
 
-    /// "Add <n> to Kitchen" (7.4): the cover closes at the tap and the session saves behind it (spec (h7): the scan's
-    /// "Add" dismisses before the save completes). The save is not part of the session's cancellable work, so closing
-    /// does not stop it; the screen below shows the toast when it lands (`ScanEvents.didAdd`).
+    /// "Add <n> to Kitchen" (7.4, spec (h7)): the session saves the rows in one batch and the cover closes in that
+    /// same main-actor turn, with no file written in between: the crops were saved when they were cut, and the
+    /// last-scan photo and the toast (`ScanEvents.didAdd`) follow once the cover is on its way. So the screen below
+    /// has the new rows as the scan closes, and Tonight plans again from them. Only when the crops are still being cut
+    /// does the cover wait for them (a moment, with the key loading).
     private func add() {
         guard session.canAdd else { return }
         let saving = session
         let store = context
+        let close = dismiss
         Task { @MainActor in
             await saving.add(in: store)
+            close()
         }
-        dismiss()
     }
 
     /// Closing the cover at any point cancels what is in flight (7.2).
