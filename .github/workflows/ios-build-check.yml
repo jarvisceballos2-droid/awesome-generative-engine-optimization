@@ -2,7 +2,8 @@ name: iOS build check
 
 # Compiles Kitchen Brain with a real Xcode on every push to the working branch,
 # once with the runner's default Xcode and once with the newest Xcode installed
-# on it, so build errors are caught before the app is pulled onto a Mac.
+# on it, in Debug and in Release (what the shared scheme runs on the phone), so
+# build errors are caught before the app is pulled onto a Mac.
 
 on:
   push:
@@ -59,19 +60,31 @@ jobs:
         working-directory: KitchenBrain
         run: |
           set +e
+          # usage: build <destination> <configuration>; both builds go into one log for the report.
           build() {
-            xcodebuild -project KitchenBrain.xcodeproj -scheme KitchenBrain -configuration Debug \
+            xcodebuild -project KitchenBrain.xcodeproj -scheme KitchenBrain -configuration "$2" \
               -destination "$1" -derivedDataPath "$RUNNER_TEMP/dd" \
               CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO COMPILER_INDEX_STORE_ENABLE=NO \
-              build > "$RUNNER_TEMP/build.log" 2>&1
+              build >> "$RUNNER_TEMP/build.log" 2>&1
           }
-          build 'generic/platform=iOS'
+          : > "$RUNNER_TEMP/build.log"
+          DEST='generic/platform=iOS'
+          build "$DEST" Debug
           STATUS=$?
           if [ $STATUS -ne 0 ] && grep -q -E 'is not installed|Unable to find a destination|Ineligible destinations' "$RUNNER_TEMP/build.log"; then
             echo "The iPhone platform is not available on this Xcode; building for the simulator instead."
-            build 'generic/platform=iOS Simulator'
+            DEST='generic/platform=iOS Simulator'
+            : > "$RUNNER_TEMP/build.log"
+            build "$DEST" Debug
             STATUS=$?
           fi
+          # The shared scheme runs Release on the phone (fast, no debugger), and Release leaves out everything
+          # under `#if DEBUG` (the screenshot harness), so Release is built as well.
+          echo "=== Release build for $DEST ===" >> "$RUNNER_TEMP/build.log"
+          build "$DEST" Release
+          RELEASE=$?
+          echo "Debug exit $STATUS, Release exit $RELEASE"
+          if [ $STATUS -eq 0 ]; then STATUS=$RELEASE; fi
           echo "status=$STATUS" >> "$GITHUB_OUTPUT"
           tail -n 40 "$RUNNER_TEMP/build.log"
 
