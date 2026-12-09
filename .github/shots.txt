@@ -1,0 +1,2 @@
+# One screenshot per line: the value of KB_SHOT the app reads in Debug builds.
+default

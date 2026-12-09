@@ -12,6 +12,7 @@ on:
       - 'KitchenBrain/**'
       - '.github/workflows/ios-build-check.yml'
       - '.github/scripts/report_build.py'
+      - '.github/shots.txt'
   workflow_dispatch:
 
 permissions:
@@ -72,3 +73,72 @@ jobs:
       - name: Report compiler messages
         if: always()
         run: python3 .github/scripts/report_build.py "$RUNNER_TEMP/build.log" "${{ steps.build.outputs.status }}" "${{ steps.xcode.outputs.version }}"
+
+  screens:
+    name: Simulator screenshots
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Choose the newest Xcode and make an iPhone simulator
+        id: sim
+        run: |
+          NEWEST=$(python3 -c "import glob, re; apps = [a for a in glob.glob('/Applications/Xcode_*.app') if re.fullmatch(r'/Applications/Xcode_[0-9.]+\.app', a)]; print(sorted(apps, key=lambda a: [int(x) for x in re.findall(r'[0-9]+', a)])[-1] if apps else '')")
+          if [ -n "$NEWEST" ]; then sudo xcode-select -s "$NEWEST/Contents/Developer"; fi
+          xcodebuild -version
+          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json, sys; rs = [r for r in json.load(sys.stdin)['runtimes'] if r.get('platform') == 'iOS' and r.get('isAvailable')]; rs.sort(key=lambda r: [int(x) for x in r['version'].split('.')]); print(rs[-1]['identifier'] if rs else '')")
+          echo "Runtime: $RUNTIME"
+          UDID=""
+          for TYPE in iPhone-16-Pro iPhone-15-Pro iPhone-17-Pro iPhone-16; do
+            UDID=$(xcrun simctl create Shots "com.apple.CoreSimulator.SimDeviceType.$TYPE" "$RUNTIME" 2>/dev/null) && { echo "Device: $TYPE"; break; }
+          done
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID" || true
+
+      - name: Build for the simulator
+        id: build
+        working-directory: KitchenBrain
+        run: |
+          set +e
+          xcodebuild -project KitchenBrain.xcodeproj -scheme KitchenBrain -configuration Debug \
+            -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build > "$RUNNER_TEMP/sim-build.log" 2>&1
+          STATUS=$?
+          echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+          tail -n 30 "$RUNNER_TEMP/sim-build.log"
+          exit $STATUS
+
+      - name: Take screenshots
+        run: |
+          UDID="${{ steps.sim.outputs.udid }}"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
+            --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100 || true
+          APP=$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Debug-iphonesimulator/*.app | head -n 1)
+          BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl privacy "$UDID" grant notifications "$BID" 2>/dev/null || true
+          mkdir -p shots
+          for SHOT in $(grep -v '^#' .github/shots.txt); do
+            xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
+            sleep 1
+            SIMCTL_CHILD_KB_SHOT="$SHOT" xcrun simctl launch "$UDID" "$BID" || echo "launch failed: $SHOT"
+            sleep 7
+            xcrun simctl io "$UDID" screenshot "shots/$SHOT.png" || echo "screenshot failed: $SHOT"
+          done
+          xcrun simctl spawn "$UDID" log show --last 5m --style compact --predicate "process == \"KitchenBrain\"" > shots/app-log.txt 2>/dev/null || true
+          ls -la shots
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: shots
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Report compiler messages
+        if: failure() && steps.build.outputs.status != '0'
+        run: python3 .github/scripts/report_build.py "$RUNNER_TEMP/sim-build.log" "${{ steps.build.outputs.status }}" "Simulator build"
