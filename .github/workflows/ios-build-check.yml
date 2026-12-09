@@ -1,0 +1,74 @@
+name: iOS build check
+
+# Compiles Kitchen Brain with a real Xcode on every push to the working branch,
+# once with the runner's default Xcode and once with the newest Xcode installed
+# on it, so build errors are caught before the app is pulled onto a Mac.
+
+on:
+  push:
+    branches:
+      - 'claude/kitchen-brain-app-xcode-xtyiah'
+    paths:
+      - 'KitchenBrain/**'
+      - '.github/workflows/ios-build-check.yml'
+      - '.github/scripts/report_build.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build with ${{ matrix.xcode }} Xcode
+    runs-on: macos-15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        xcode: [default, newest]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Choose Xcode
+        id: xcode
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          if [ "${{ matrix.xcode }}" = "newest" ]; then
+            NEWEST=$(python3 -c "import glob, re; apps = [a for a in glob.glob('/Applications/Xcode_*.app') if re.fullmatch(r'/Applications/Xcode_[0-9.]+\.app', a)]; print(sorted(apps, key=lambda a: [int(x) for x in re.findall(r'[0-9]+', a)])[-1] if apps else '')")
+            if [ -n "$NEWEST" ]; then
+              echo "Selecting $NEWEST"
+              sudo xcode-select -s "$NEWEST/Contents/Developer"
+            fi
+          fi
+          xcodebuild -version
+          echo "version=$(xcodebuild -version | head -n 1)" >> "$GITHUB_OUTPUT"
+          xcodebuild -showsdks | grep -i -E 'ios|simulator' || true
+
+      - name: Build
+        id: build
+        working-directory: KitchenBrain
+        run: |
+          set +e
+          build() {
+            xcodebuild -project KitchenBrain.xcodeproj -scheme KitchenBrain -configuration Debug \
+              -destination "$1" -derivedDataPath "$RUNNER_TEMP/dd" \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO COMPILER_INDEX_STORE_ENABLE=NO \
+              build > "$RUNNER_TEMP/build.log" 2>&1
+          }
+          build 'generic/platform=iOS'
+          STATUS=$?
+          if [ $STATUS -ne 0 ] && grep -q -E 'is not installed|Unable to find a destination|Ineligible destinations' "$RUNNER_TEMP/build.log"; then
+            echo "The iPhone platform is not available on this Xcode; building for the simulator instead."
+            build 'generic/platform=iOS Simulator'
+            STATUS=$?
+          fi
+          echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+          tail -n 40 "$RUNNER_TEMP/build.log"
+
+      - name: Report compiler messages
+        if: always()
+        run: python3 .github/scripts/report_build.py "$RUNNER_TEMP/build.log" "${{ steps.build.outputs.status }}" "${{ steps.xcode.outputs.version }}"
