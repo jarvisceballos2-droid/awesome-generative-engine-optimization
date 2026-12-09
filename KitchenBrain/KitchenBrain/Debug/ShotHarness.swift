@@ -2,14 +2,14 @@
 // Kitchen Brain, direction "Pilot": the screenshot harness (wave-2 plan, "Screenshot shots"). Package V0b. DEBUG only.
 //
 // CI launches the app once per shot with KB_SHOT=<name>. KitchenBrainApp's DEBUG hook then shows
-// `ShotHarness.view(for:)` in place of ContentView:
+// `ShotHarness.view(for:)` in place of the first-run gate and ContentView:
 //
-//     if let shot = ShotHarness.requested { ShotHarness.view(for: shot) } else { ContentView(storeOutcome: storeOutcome) }
+//     if let shot = ShotHarness.requested { ShotHarness.view(for: shot) } else { FirstRunGate { ContentView(storeOutcome: storeOutcome) } }
 //
 // The component gallery is "gallery-1" to "gallery-5" (PilotGallery.swift). Each screen package adds
-// `extension ShotHarness { @MainActor static func shot<ID>(_ name: String) -> AnyView? }` in Debug/Shots<ID>.swift, and
-// the integrator makes view(for:) try those first. Any other name, CI's "warmup" launch included, shows a plain
-// "Unknown shot <name>" label.
+// `extension ShotHarness { @MainActor static func shot<ID>(_ name: String) -> AnyView? }` in Debug/Shots<ID>.swift
+// (nil for a name it does not draw), and view(for:) tries those first, V1 to V6, then the gallery pages. Any other name,
+// CI's "warmup" launch included, shows a plain "Unknown shot <name>" label. CI takes the names from .github/shots.txt.
 
 #if DEBUG
 import Foundation
@@ -24,13 +24,24 @@ enum ShotHarness {
         return shot.isEmpty || shot == "default" ? nil : shot
     }
 
-    /// One shot's screen: a gallery page, or a plain label naming a shot nobody draws.
-    @MainActor @ViewBuilder static func view(for shot: String) -> some View {
-        if let page = PilotGallery.Page(rawValue: shot) {
-            PilotGallery(page: page)
-        } else {
-            UnknownShot(name: shot)
-        }
+    /// One shot's screen: a screen package's shot (V1 to V6, each answers only its own names), a gallery page, or a
+    /// plain label naming a shot nobody draws.
+    @MainActor static func view(for shot: String) -> AnyView {
+        if let screen = screenShot(shot) { return screen }
+        if let page = PilotGallery.Page(rawValue: shot) { return AnyView(PilotGallery(page: page)) }
+        return AnyView(UnknownShot(name: shot))
+    }
+
+    /// The first screen package that draws `shot`. Each Shots<ID>.swift switches on the name before doing anything,
+    /// so asking a package about another package's name has no side effect.
+    @MainActor private static func screenShot(_ shot: String) -> AnyView? {
+        if let view = shotV1(shot) { return view }
+        if let view = shotV2(shot) { return view }
+        if let view = shotV3(shot) { return view }
+        if let view = shotV4(shot) { return view }
+        if let view = shotV5(shot) { return view }
+        if let view = shotV6(shot) { return view }
+        return nil
     }
 }
 

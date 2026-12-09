@@ -1,0 +1,59 @@
+// WeeknightsSetupView.swift
+// Kitchen Brain, direction "Pilot": 09 "How long on a weeknight?" (screens spec 2.4), step 3 of the first run, with no
+// still. Package V4.
+//
+//     WeeknightsSetupView(rules: $household.rules, onSkip: finish, onFinish: finish)
+//
+// The weeknight time cap (single select) and the cuisines the table loves (multi-select; "Surprise us" is on exactly
+// when none is picked). Both are HouseRules fields, saved with the household when the flow ends.
+
+import SwiftUI
+
+struct WeeknightsSetupView: View {
+    @Binding var rules: HouseRules
+    /// Skip: the setup ends with what is set.
+    let onSkip: () -> Void
+    /// "See tonight's dinner": the setup ends.
+    let onFinish: () -> Void
+
+    var body: some View {
+        SetupPage(bar: .flow(step: 3, of: 3, onSkip: onSkip), key: SetupText.finishKey, onKey: onFinish) {
+            VStack(alignment: .leading, spacing: 0) {
+                SetupHeading(title: SetupText.weeknightTitle, subtitle: SetupText.weeknightSubtitle)
+                timeChips
+                    .padding(.top, PilotSpace.xl)
+                SectionHeader(SetupText.lovesHead, kind: .head, detail: SetupText.lovesDetail)
+                    .padding(.top, PilotSpace.xxl)
+                cuisineChips
+                    .padding(.top, PilotSpace.m)
+            }
+        }
+    }
+
+    /// 30, 45, 60 minutes or no cap, in `HouseRules.weeknightChoices` order; no cap ("As long as it takes") by default.
+    private var timeChips: some View {
+        PilotFlowLayout(spacing: PilotSpace.s, lineSpacing: PilotSpace.s) {
+            ForEach(HouseRules.weeknightChoices, id: \.self) { minutes in
+                PilotChip(SetupText.weeknightChoice(minutes), isOn: rules.weeknightMinutes == minutes) {
+                    rules.weeknightMinutes = minutes
+                }
+            }
+        }
+        .padding(.horizontal, PilotLayout.margin)
+    }
+
+    /// `HouseRules.cuisineChoices` in order, then "Surprise us", which clears the list.
+    private var cuisineChips: some View {
+        PilotFlowLayout(spacing: PilotSpace.s, lineSpacing: PilotSpace.s) {
+            ForEach(HouseRules.cuisineChoices, id: \.self) { cuisine in
+                PilotChip(cuisine, isOn: rules.cuisines.contains(cuisine)) {
+                    rules.cuisines = SetupRules.toggling(cuisine, in: rules.cuisines)
+                }
+            }
+            PilotChip(SetupText.surpriseUs, isOn: rules.cuisines.isEmpty) {
+                rules.cuisines = []
+            }
+        }
+        .padding(.horizontal, PilotLayout.margin)
+    }
+}

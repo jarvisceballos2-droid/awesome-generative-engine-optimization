@@ -2,7 +2,7 @@
 // Kitchen Brain, direction "Pilot": the ask pill on the home hero and the search field (design-system.md 3.11).
 // Package V0b.
 //
-//     AskPill(prompt: "What\u{2019}s for dinner?", onTap: openAsk, onCamera: scan)
+//     AskPill(prompt: "What\u{2019}s for dinner?", onTap: openAsk, onCamera: scan, onSettings: openSettings)
 //     PilotSearchField(text: $query, prompt: "Try \u{201C}chicken, 30 min\u{201D}", onCamera: scan, onCancel: close)
 //
 // Neither makes a sound or a haptic (2.11: presses and navigation have none). Both are at least 52 pt tall and their
@@ -14,10 +14,18 @@ import SwiftUI
 
 /// 05: floats over the hero, 52 tall, radius 16, canvas with the `.float` shadow. It stays put while the hero
 /// scrolls under it (2.9). One Button "Search recipes" (hint: the prompt); the camera is its own Button.
+/// With `onSettings` (screens spec 1.5, 3.1) a gear, "Settings", sits 4 pt after the camera, also 44 × 44; the text
+/// column gives up 48 pt.
 struct AskPill: View {
     var prompt: String = "What\u{2019}s for dinner?"
     let onTap: () -> Void
     let onCamera: () -> Void
+    var onSettings: (() -> Void)? = nil
+
+    /// The camera, and the gear when there is one.
+    private var trailingWidth: CGFloat {
+        onSettings == nil ? PilotLayout.minTarget : PilotLayout.minTarget * 2 + 4
+    }
 
     var body: some View {
         Button(action: onTap) {
@@ -27,7 +35,7 @@ struct AskPill: View {
                     .pilotText(.body)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Color.clear.frame(width: PilotLayout.minTarget)        // the camera button sits here
+                Color.clear.frame(width: trailingWidth)        // the camera (and gear) buttons sit here
             }
             .foregroundStyle(PilotColor.ink)
             .padding(.leading, 16)
@@ -38,7 +46,12 @@ struct AskPill: View {
         .accessibilityLabel(Text("Search recipes"))
         .accessibilityHint(Text(prompt))
         .overlay(alignment: .trailing) {
-            PilotIconButton(.camera, label: "Scan the fridge", action: onCamera)
+            HStack(spacing: 4) {
+                PilotIconButton(.camera, label: "Scan the fridge", action: onCamera)
+                if let onSettings {
+                    PilotIconButton(.settings, label: "Settings", action: onSettings)
+                }
+            }
         }
         .pilotShadow(.float, in: PilotRadius.shape(PilotRadius.card))
         .padding(.horizontal, PilotLayout.margin)

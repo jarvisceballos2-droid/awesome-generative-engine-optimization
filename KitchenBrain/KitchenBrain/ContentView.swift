@@ -29,10 +29,12 @@ enum AppTab: String, CaseIterable, Identifiable, Hashable {
 
 /// Four tabs under a floating white tab bar. A tab is built the first time it is shown and then stays alive, so each
 /// keeps its place (PERF-07). Detail screens open full screen, so the tab bar never covers them.
+/// The router (screens spec 1.4, 14.3) holds the tab, hides the bar while Ask is up, and asks this view for Settings
+/// and Scan; every screen reads it from the environment.
 struct ContentView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
-    @State private var selection: AppTab
+    @State private var router: PilotRouter
     /// The tabs shown so far; only these are built.
     @State private var visited: Set<AppTab>
     /// The tab bar steps aside while the keyboard is up, so it never rides above it (KB-25).
@@ -48,7 +50,9 @@ struct ContentView: View {
     init(storeOutcome: StoreOpenOutcome = .opened) {
         self.storeOutcome = storeOutcome
         let start = LaunchOptions.startTab ?? .tonight
-        _selection = State(initialValue: start)
+        let router = PilotRouter()
+        router.tab = start
+        _router = State(initialValue: router)
         // The first tab is there in the first frame; the others wait for their first visit.
         _visited = State(initialValue: [start])
     }
@@ -56,7 +60,7 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             if visited.contains(.tonight) {
-                tab(.tonight) { TonightView(selection: $selection) }
+                tab(.tonight) { TonightView(selection: $router.tab) }
             }
             if visited.contains(.kitchen) {
                 tab(.kitchen) { KitchenView() }
@@ -69,17 +73,24 @@ struct ContentView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !keyboardShown {
-                FloatingTabBar(selection: $selection)
+            // Out while the keyboard is up (KB-25) and while Ask or search is up (screens spec 4.1).
+            if !keyboardShown && !router.hidesTabBar {
+                FloatingTabBar(selection: $router.tab)
             }
         }
         .background(Theme.bg.ignoresSafeArea())
         .tint(Theme.accent)
         .preferredColorScheme(.light)
-        .onChange(of: selection, initial: true) { _, newTab in
+        .onChange(of: router.tab, initial: true) { _, newTab in
             if !visited.contains(newTab) {
                 visited.insert(newTab)
             }
+        }
+        .onAppear {
+            takeTappedPoll()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: TimerNotifications.openPoll)) { _ in
+            takeTappedPoll()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             if !keyboardShown {
@@ -101,13 +112,21 @@ struct ContentView: View {
         } message: {
             Text(notices.joined(separator: "\n\n"))
         }
+        // Settings brings its own NavigationStack, detent and sheet look (screens spec 1.3, 11).
+        .sheet(isPresented: $router.showsSettings) {
+            SettingsView()
+        }
+        .fullScreenCover(isPresented: $router.showsScan) {
+            ScanGroceriesView()
+        }
         .task {
             await launch()
         }
+        .environment(router)
     }
 
     private func tab<Content: View>(_ tab: AppTab, @ViewBuilder content: () -> Content) -> some View {
-        let isActive = selection == tab
+        let isActive = router.tab == tab
         return content()
             .opacity(isActive ? 1 : 0)
             .allowsHitTesting(isActive)
@@ -136,6 +155,16 @@ struct ContentView: View {
             sweepOrphanPhotos(pantry: pantry, fetchedAt: fetchedAt)
         }
         rescheduleUseItReminder(pantry: pantry)
+    }
+
+    /// A tapped poll reminder (TimerNotifications) opens its poll on Tonight (screens spec 5.7): the id moves into the
+    /// router, which Tonight reads.
+    @MainActor
+    private func takeTappedPoll() {
+        guard let pollID = TimerNotifications.pendingPollID else { return }
+        TimerNotifications.pendingPollID = nil
+        router.openPollID = pollID
+        router.tab = .tonight
     }
 
     @MainActor
@@ -239,6 +268,9 @@ struct FloatingTabBar: View {
 
 /// Launch arguments for demos and screenshots, e.g. `-sampleKitchen YES -startTab groceries`.
 /// iOS reads `-key value` launch arguments into UserDefaults, so they are looked up there.
+/// The first-run gate reads two of them before this view exists (FirstRunLaunch, screens spec 1.1): `sampleKitchen`
+/// counts as a finished setup, so screenshot runs start on the tabs, and the DEBUG `firstRun` argument clears the setup
+/// flag and "pilot.introSeen" once per run. Clearing them again here, after the flow, would bring it back next launch.
 enum LaunchOptions {
     static var startTab: AppTab? {
         UserDefaults.standard.string(forKey: "startTab").flatMap { AppTab(rawValue: $0) }
@@ -248,6 +280,7 @@ enum LaunchOptions {
     /// with "Remove sample data" (KB-18).
     static func loadSampleKitchenIfRequested(into context: ModelContext) {
         guard UserDefaults.standard.bool(forKey: "sampleKitchen") else { return }
+        Household.markSetupCompleted()
         let existing = (try? context.fetchCount(FetchDescriptor<PantryItem>())) ?? 0
         guard existing == 0 else { return }
         SampleData.load(into: context, replaceHousehold: true)

@@ -1,689 +1,656 @@
-import SwiftUI
-import SwiftData
+// TonightView.swift
+// Kitchen Brain, direction "Pilot": the Tonight tab (screens.md 3). Package V1.
+// TonightView keeps `init(selection:)` (the wave-2 contract) and is the home's brain: the planner, the kitchen, the
+// table, the router, the covers and the sheets. TonightHome (TonightHome.swift) draws what it works out; the facts,
+// pictures, words and the Ask seam are in the other Tonight*.swift files.
+//
+// Main thread: no cookbook load, file read, image decode or AI call happens here. The planner works off the main
+// thread (cookbook picks, kitchen marks, AI), pictures load in detached tasks (TonightImages), and `KitchenAI`,
+// `MealHistory` and `PollStore` are first read in `.task`, never in an initializer (KB-15, PERF-06).
 
-/// "Tonight": the big photo card with tonight's pick, more ideas, and the AI tools.
+import SwiftData
+import SwiftUI
+import UIKit
+
+// MARK: - Presentation items and the fixed state
+
+/// A home in a fixed state, for screenshots and previews (DEBUG `TonightView(selection:fixed:)`). The planner is never
+/// called: the hero is `ideas[position]`, and "Not tonight" and the rail move through `ideas` only.
+struct TonightFixedState {
+    var ideas: [RecipeDraft]
+    var position: Int
+    var usingDemo: Bool
+    /// Shows the loading state (3.8) instead of the ideas.
+    var loading: Bool
+    /// The AI line under "Write ideas".
+    var aiProblem: String?
+    /// Opens Ask over the home at once (shot "ask"), on `askShortcut` when it is set, or with `askText` in the field,
+    /// searched as typed words (shot "search").
+    var opensAsk: Bool
+    var askShortcut: AskShortcut?
+    var askText: String?
+    /// A fixed clock for the planner inputs and Ask ("Ready by"); nil reads the time.
+    var now: Date?
+
+    init(ideas: [RecipeDraft], position: Int = 0, usingDemo: Bool = false, loading: Bool = false,
+         aiProblem: String? = nil, opensAsk: Bool = false, askShortcut: AskShortcut? = nil, askText: String? = nil,
+         now: Date? = nil) {
+        self.ideas = ideas
+        self.position = position
+        self.usingDemo = usingDemo
+        self.loading = loading
+        self.aiProblem = aiProblem
+        self.opensAsk = opensAsk
+        self.askShortcut = askShortcut
+        self.askText = askText
+        self.now = now
+    }
+}
+
+/// The recipe cover: a dish and the saved recipe of the same title, if any (3.6).
+struct TonightRecipeOpen: Identifiable {
+    let id = UUID()
+    let draft: RecipeDraft
+    let saved: Recipe?
+}
+
+/// The poll cover. `dishes` empty opens today's poll (the PollFlowView contract).
+struct TonightPollLaunch: Identifiable {
+    let id = UUID()
+    let dishes: [RecipeDraft]
+}
+
+// MARK: - Tonight
+
+/// "Tonight": one dinner the whole table can eat, made from the kitchen, with one slide to start cooking (05, 05c).
 struct TonightView: View {
     @Binding var selection: AppTab
+
+    @Environment(\.modelContext) private var context
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(PilotRouter.self) private var router: PilotRouter?
+    @AppStorage(Effects.settingKey) private var effectsOn = true
 
     @Query(sort: \PantryItem.name) private var pantry: [PantryItem]
     @AppStorage(Household.storageKey) private var household = Household()
 
-    /// Ideas for every mood. Lives as long as the tab, so nothing reloads when you come back.
+    /// Ideas for tonight. Lives as long as the tab, so nothing reloads when you come back.
     @State private var planner = TonightPlanner()
-    @State private var mealType: MealType = .forNow
-    @State private var preferences = ""
-    @State private var prioritizeExpiring = true
-    @AppStorage("tonightMood") private var mood: CookingMood = .mix
-    @State private var openRecipe: RecipeDraft?
-    @State private var showingOptions = false
-    @State private var showingAllIdeas = false
-    @State private var showingScanner = false
-    @State private var showingChat = false
-    @State private var showingSettings = false
-    @State private var paywall: PaywallReason?
-    @State private var usingDemoAI = KitchenAI.isUsingDemo
-    /// What the kitchen held when the scanner opened, to tell whether the scan added anything.
-    @State private var pantryBeforeScan = ""
-    /// The table before Settings opened, to plan again if someone's diet or allergies changed.
-    @State private var householdBeforeSettings: Household?
+    @State private var images = TonightImages()
+    @State private var fits = TonightFits()
+    @State private var fixed: TonightFixedState? = nil
 
-    private var membership: Membership { .shared }
+    // Read in `.task` and at the moments 3.6 names, never in a body or an initializer (KB-15).
+    @State private var usingDemo = false
+    @State private var tints: [UUID: PersonTint] = [:]
+    /// True after the first `.task`: the planner has been asked, and MealHistory and PollStore may be read.
+    @State private var started = false
+    /// The table the plan was made for; another one replans (3.6).
+    @State private var plannedHousehold: Household? = nil
+    /// The kitchen the on-hand marks were made for; another one refreshes them (KB-08).
+    @State private var markedPantry: String? = nil
+    /// The kitchen when Scan opened; a scan that changed it replans when Scan closes.
+    @State private var pantryAtScan: String? = nil
+    /// The calendar day of the plan; becoming active on another day plans again.
+    @State private var plannedDay = Date()
 
-    private var urgent: [PantryItem] {
-        pantry
-            .filter { $0.freshness.needsAttention }
-            .sorted { ($0.daysUntilExpiry ?? Int.max) < ($1.daysUntilExpiry ?? Int.max) }
+    // Covers, sheets and the pilot.
+    @State private var cooking = false
+    @State private var pilotID = 0
+    @State private var recipe: TonightRecipeOpen? = nil
+    @State private var poll: TonightPollLaunch? = nil
+    @State private var cookAfterPoll: RecipeDraft? = nil
+    /// The cook cancelled the poll (5.2): "Poll cancelled." shows once its cover has gone.
+    @State private var pollCancelled = false
+    @State private var showsWho = false
+    @State private var ask: TonightAskRequest? = nil
+    /// Ask's card facts, kept for the life of the tab (4.1 "Counts").
+    @State private var askCache = AskCardCache()
+    @State private var toast: PilotToastItem? = nil
+    /// The ask pill and Ask's search field share a frame here (`TonightAskMorph`).
+    @Namespace private var askSpace
+
+    init(selection: Binding<AppTab>) {
+        _selection = selection
     }
 
-    private var ideas: [RecipeDraft] {
-        planner.ideas(for: mood)
+    #if DEBUG
+    /// Starts the home in a fixed state for screenshots and previews; the planner is never called.
+    init(selection: Binding<AppTab>, fixed: TonightFixedState) {
+        _selection = selection
+        _fixed = State(initialValue: fixed)
     }
-
-    private var current: Int {
-        planner.position(for: mood)
-    }
-
-    private var currentIdea: RecipeDraft? {
-        ideas.indices.contains(current) ? ideas[current] : nil
-    }
-
-    private var isPlanning: Bool {
-        planner.isBusy(mood)
-    }
+    #endif
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                moodPicker
-                    .padding(.top, 14)
-                heroCard
-                    .padding(.top, 16)
-                if let problem = planner.aiProblem {
-                    aiProblemNote(problem)
-                        .padding(.top, 12)
-                }
-                if ideas.count > 1 {
-                    alsoGood
-                        .padding(.top, 28)
-                }
-                tools
-                    .padding(.top, 28)
-                if usingDemoAI {
-                    demoNote
-                        .padding(.top, 14)
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
-            .padding(.bottom, 24)
-        }
-        .background(Theme.bg)
-        .fullScreenCover(item: $openRecipe) { recipe in
-            RecipeDetailView(draft: recipe, saved: nil)
-        }
-        .fullScreenCover(isPresented: $showingScanner, onDismiss: replanIfStocked) {
-            ScanGroceriesView()
-        }
-        .sheet(isPresented: $showingChat) {
-            NavigationStack {
-                ChatView()
-            }
-        }
-        .sheet(isPresented: $showingSettings, onDismiss: settingsClosed) {
-            NavigationStack {
-                SettingsView()
-            }
-        }
-        .sheet(isPresented: $showingAllIdeas) {
-            AllIdeasSheet(
-                ideas: ideas,
-                isLoadingMore: planner.extending.contains(mood),
-                isWriting: planner.writing.contains(mood),
-                aiProblem: planner.aiProblem,
-                onLoadMore: { loadMore() }
-            ) { id in
-                planner.select(id: id, for: mood)
-                showingAllIdeas = false
-            }
-        }
-        .sheet(isPresented: $showingOptions) {
-            TonightOptionsSheet(
-                mealType: $mealType,
-                preferences: $preferences,
-                prioritizeExpiring: $prioritizeExpiring
-            ) {
-                showingOptions = false
-                plan()
-            }
-            .presentationDetents([.medium])
-        }
-        .sheet(item: $paywall) { reason in
-            PlansView(reason: reason)
-        }
-        .onAppear {
-            usingDemoAI = KitchenAI.isUsingDemo
-        }
-        .task(id: pantry.isEmpty) {
-            // Plan as soon as there's food, so Tonight opens with a pick ready.
-            if pantry.isEmpty {
-                planner.clear()
-            } else if !planner.hasPlan {
-                plan()
-            }
-        }
+        let screen = screenState()
+        lifecycle(presentations(home(screen.model)), crops: screen.crops)
     }
 
-    // MARK: Header
+    // MARK: - The plan on screen
 
-    private var header: some View {
-        ScreenHeader(eyebrow: Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day()), title: "Tonight") {
-            Button {
-                openSettings()
-            } label: {
-                AvatarStack(members: household.members)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Household and settings")
-            .padding(.bottom, 4)
-        }
+    private var ideas: [RecipeDraft] {
+        fixed?.ideas ?? planner.ideas(for: .mix)
     }
 
-    // MARK: Mood
-
-    /// Family favorites, something new or gourmet. Each mood keeps its own ideas, so switching is instant.
-    private var moodPicker: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(CookingMood.allCases) { option in
-                    Chip(title: option.label, isSelected: option == mood) {
-                        guard option != mood else { return }
-                        mood = option
-                        if !pantry.isEmpty {
-                            planner.show(mood: option, inputs: inputs)
-                        }
-                    }
-                }
-            }
-        }
-        .scrollClipDisabled()
+    private var position: Int {
+        if let fixed { return min(max(fixed.position, 0), max(fixed.ideas.count - 1, 0)) }
+        return planner.position(for: .mix)
     }
 
-    // MARK: Hero
-
-    private var heroCard: some View {
-        let idea = currentIdea
-        return ZStack(alignment: .bottomLeading) {
-            // Color.clear sets the size; the filled photo overflows it and is clipped.
-            Color.clear
-                .overlay { DishPhoto(title: idea?.title ?? "Za'atar chicken & crushed potatoes") }
-                .clipped()
-            LinearGradient(
-                colors: [Color.black.opacity(0.05), Color.black.opacity(0.12), Color.black.opacity(0.8)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            VStack(alignment: .leading, spacing: 0) {
-                if let tag = expiryTag(for: idea) {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(Theme.accent)
-                            .frame(width: 7, height: 7)
-                        Text(tag)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color.white)
-                    }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .background(Color.black.opacity(0.45), in: Capsule())
-                }
-                Spacer(minLength: 0)
-                heroText(idea)
-            }
-            .padding(18)
-        }
-        .frame(height: 430)
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .shadow(color: Color.black.opacity(0.14), radius: 20, y: 10)
-        .animation(.easeInOut(duration: 0.25), value: idea?.id)
+    /// Tonight's pick: `planner.ideas(for: .mix)[planner.position(for: .mix)]` (3.6).
+    private var hero: RecipeDraft? {
+        let list = ideas
+        let index = position
+        return list.indices.contains(index) ? list[index] : nil
     }
 
-    @ViewBuilder
-    private func heroText(_ idea: RecipeDraft?) -> some View {
-        if let idea {
-            SmallCaps("\(mood.pickLabel) · \(idea.onHandCount) of \(idea.ingredients.count) on hand", color: Color.white.opacity(0.85))
-            Text(idea.title)
-                .font(Theme.serif(32))
-                .foregroundStyle(Color.white)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 6)
-            Text("\(idea.minutes) min · Serves \(idea.servings) · \(idea.kindLabel)")
-                .font(.system(size: 15))
-                .foregroundStyle(Color.white.opacity(0.85))
-                .padding(.top, 6)
-            if let bridge = idea.bridge, !bridge.isEmpty {
-                // "If you like teriyaki, start here": a way in to a dish the family doesn't know yet.
-                Text(bridge)
-                    .font(Theme.serif(17).italic())
-                    .foregroundStyle(Color.white.opacity(0.92))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
-            }
-            HStack(spacing: 10) {
-                Button("Let's Cook") { openRecipe = idea }
-                    .buttonStyle(.whitePill)
-                // Always tappable: the next idea is ready at once, even while the AI writes more.
-                OutlineCircleButton(symbol: "shuffle", label: "Next idea", ink: .white, action: nextIdea)
-            }
-            .padding(.top, 16)
-        } else if isPlanning {
-            SmallCaps("Planning for \(household.headcountLabel)", color: Color.white.opacity(0.85))
-            Text("Finding dinner…")
-                .font(Theme.serif(32))
-                .foregroundStyle(Color.white)
-                .padding(.top, 6)
-            ProgressView()
-                .tint(Color.white)
-                .frame(height: 52)
-                .padding(.top, 12)
-        } else if pantry.isEmpty {
-            SmallCaps("Tonight", color: Color.white.opacity(0.85))
-            Text("What's for dinner?")
-                .font(Theme.serif(32))
-                .foregroundStyle(Color.white)
-                .padding(.top, 6)
-            Text("Scan your groceries and Kitchen Brain plans dinner for everyone.")
-                .font(.system(size: 15))
-                .foregroundStyle(Color.white.opacity(0.85))
-                .padding(.top, 6)
-            Button("Scan Groceries", action: openScanner)
-                .buttonStyle(.whitePill)
-                .padding(.top, 16)
-        } else {
-            SmallCaps("\(mealType.label) · for \(household.headcount)", color: Color.white.opacity(0.85))
-            Text(mealType.headline)
-                .font(Theme.serif(32))
-                .foregroundStyle(Color.white)
-                .padding(.top, 6)
-            HStack(spacing: 10) {
-                Button("Plan Tonight", action: planThisMood)
-                    .buttonStyle(.whitePill)
-                OutlineCircleButton(symbol: "slider.horizontal.3", label: "Meal options", ink: .white) {
-                    showingOptions = true
-                }
-            }
-            .padding(.top, 16)
-        }
+    /// Also while more ideas are found for a list that "Not tonight" emptied, so the home shows the loading state
+    /// rather than claiming nothing fits (3.8).
+    private var isLoading: Bool {
+        if let fixed { return fixed.loading }
+        return !started || planner.isBusy(.mix)
+            || (planner.extending.contains(.mix) && planner.ideas(for: .mix).isEmpty)
     }
 
-    /// "Chicken expires tomorrow", for the first expiring item the pick uses.
-    private func expiryTag(for idea: RecipeDraft?) -> String? {
-        let item: PantryItem?
-        if let idea, let name = idea.usesExpiring.first {
-            item = pantry.first { $0.name.lowercased() == name.lowercased() } ?? urgent.first
-        } else {
-            item = urgent.first
-        }
-        guard let item else { return nil }
-        let name = item.name
-        let lower = name.lowercased()
-        let plural = lower.hasSuffix("s") && !lower.hasSuffix("ss")
-        let verb = plural ? "expire" : "expires"
-        switch item.freshness {
-        case .expired: return plural ? "\(name) have expired" : "\(name) has expired"
-        case .today: return "\(name) \(verb) today"
-        case .soon(let days): return days == 1 ? "\(name) \(verb) tomorrow" : "\(name) \(verb) in \(days) days"
-        case .fresh, .unknown: return nil
-        }
+    private var aiProblem: String? {
+        if let fixed { return fixed.aiProblem }
+        return planner.aiProblem
     }
 
-    // MARK: More ideas
+    /// Tonight's pick first, then the other ideas, at most 8 (5.1).
+    private var tonightIdeas: [RecipeDraft] {
+        let list = ideas
+        guard let hero else { return Array(list.prefix(8)) }
+        return Array(([hero] + list.filter { $0.id != hero.id }).prefix(8))
+    }
 
-    private var alsoGood: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Also Good Tonight")
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(Theme.ink)
-                Spacer()
-                Button("See All") { showingAllIdeas = true }
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(Theme.accentText)
-            }
-            if planner.writing.contains(mood) {
-                // A quiet note, never a lock: everything stays tappable while the AI writes.
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(Theme.accentText)
-                    Text("Writing ideas for your fridge…")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.inkSecondary)
-                }
-                .transition(.opacity)
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 12) {
-                    ForEach(ideas) { idea in
-                        if idea.id != currentIdea?.id {
-                            Button {
-                                planner.select(id: idea.id, for: mood)
-                            } label: {
-                                IdeaThumbnail(idea: idea)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    Button {
-                        loadMore()
-                    } label: {
-                        MoreIdeasTile(isLoading: planner.extending.contains(mood))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .scrollClipDisabled()
+    /// Changes when a kitchen row's name, amount or date changes: what the plan and the on-hand marks read.
+    private var pantrySignature: String {
+        pantry.map { item in
+            "\(item.name)|\(item.quantity)|\(item.expiresOn?.timeIntervalSinceReferenceDate ?? 0)"
         }
-        .animation(.easeInOut(duration: 0.2), value: planner.writing.contains(mood))
+        .joined(separator: "\u{1E}")
     }
 
-    // MARK: Tools
-
-    private var tools: some View {
-        HStack(spacing: 12) {
-            ActionCard(
-                symbol: AIFeature.photoScan.symbol,
-                title: "Scan groceries",
-                subtitle: "Fridge, haul or receipt",
-                action: openScanner
-            )
-            ActionCard(
-                symbol: AIFeature.chat.symbol,
-                title: "Ask the kitchen",
-                subtitle: "Swaps, storage, plans",
-                action: openChat
-            )
-        }
-    }
-
-    private var demoNote: some View {
-        Text("Ideas come from Kitchen Brain's cookbook of \(RecipeLibrary.all.count.formatted()) recipes, free. Add a free Gemini key in Settings → AI to also get ideas written for your exact fridge.")
-            .font(.system(size: 13))
-            .foregroundStyle(Theme.inkSecondary)
-            .card(padding: 14, radius: 16)
-    }
-
-    /// Why the AI's ideas didn't come. Quiet and dismissible; cookbook ideas keep working.
-    private func aiProblemNote(_ problem: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.circle")
-                .foregroundStyle(Theme.accentText)
-            Text("Ideas for your exact fridge didn't load. \(problem)")
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.inkSecondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                planner.aiProblem = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.inkSecondary)
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss")
-        }
-        .card(padding: 12, radius: 16)
-    }
-
-    // MARK: Actions
-
-    /// What the planner works from: the kitchen, the table and the meal options, right now.
+    /// What the planner works from, right now (screens.md 1.8). Built in actions and tasks only, never in a body:
+    /// it reads MealHistory.
     private var inputs: PlanInputs {
-        PlanInputs(
+        let expiring = pantry
+            .filter { $0.freshness.isUseFirst }
+            .sorted { ($0.daysUntilExpiry ?? .max) < ($1.daysUntilExpiry ?? .max) }
+            .map(\.name)
+        let history = MealHistory.shared
+        return PlanInputs(
             inventory: pantry.promptInventory,
             pantryNames: pantry.map(\.name),
-            expiringNames: urgent.map(\.name),
+            expiringNames: expiring,
             household: household,
-            mealType: mealType,
-            preferences: preferences,
-            prioritizeExpiring: prioritizeExpiring,
-            count: membership.effectivePlan.recipesPerAsk
+            mealType: .dinner,
+            preferences: "",
+            prioritizeExpiring: true,
+            count: Membership.shared.effectivePlan.recipesPerAsk,
+            recentTitles: history.recentTitles,
+            notAgainTitles: history.notAgainTitles,
+            now: fixed?.now ?? .now,
+            lovedTitles: history.lovedTitles
         )
     }
 
-    /// A fresh plan for every mood. Cookbook picks show at once; with a real AI key, ideas written for
-    /// this exact fridge are added in the background.
-    private func plan() {
-        guard !pantry.isEmpty else { return }
-        planner.replan(mood: mood, inputs: inputs)
+    // MARK: - What the home draws
+
+    /// The home's model and the kitchen crops it wants loaded.
+    private func screenState() -> (model: TonightHomeModel, crops: [TonightCropRequest]) {
+        let hero = self.hero
+        let phase: TonightHomeModel.Phase = isLoading ? .loading : (hero == nil ? .emptyPlan : .ready)
+        var model = TonightHomeModel(
+            phase: phase, hero: hero, heroMedia: nil, fromFridge: nil, fit: TableFit(members: []),
+            household: household, rows: [], kitchenIsEmpty: pantry.isEmpty, rail: [], showsMore: false,
+            findingMore: false, tableRow: .hidden, writing: false, aiProblem: aiProblem, usingDemo: usingDemo,
+            busyTitle: TonightText.busyTitle(.dinner)
+        )
+        var crops: [TonightCropRequest] = []
+        if phase == .ready, let hero {
+            let rows = TonightKitchen.rows(for: hero, in: pantry, terms: fits.terms(for: pantry))
+            model.rows = rows
+            model.fit = fits.fit(for: hero, household: household)
+            crops = rows.prefix(3)
+                .compactMap { $0.photoFileName }
+                .filter { !$0.isEmpty }
+                .map { TonightCropRequest.thumb($0) }
+            if let photo = images.photo(for: hero.title) {
+                model.heroMedia = .photo(photo, focus: UnitPoint(x: 0.5, y: 0.58))
+                model.heroPlaceholder = DishArt.of(hero).tint.background
+            } else if !images.photoPending(for: hero.title) {
+                let art = DishArt.of(hero)
+                model.heroMedia = .tile(art.motif, tint: art.tint)
+                // The fridge group rides on a tile hero only (3.6). It shows from the first frame, so the motif takes
+                // its with-crop place at once and never jumps: the crop fades in over a surface square when it is
+                // decoded (loaded first), and a crop whose file is gone shows the item's own art (an empty UIImage).
+                if let row = TonightKitchen.fridgeRow(for: hero, rows: rows), let file = row.photoFileName {
+                    let request = TonightCropRequest.fridge(file)
+                    crops.insert(request, at: 0)
+                    model.fromFridge = DishHero.FromFridge(label: TonightText.fromYourFridge,
+                                                           crop: images.cropOrPlaceholder(request) ?? UIImage(),
+                                                           ingredient: row.name.lowercased())
+                }
+            }
+            model.rail = railItems(besides: hero)
+        }
+        model.showsMore = ideas.count < 12
+        model.findingMore = fixed == nil && planner.extending.contains(.mix)
+        model.writing = fixed == nil && planner.writing.contains(.mix)
+        model.tableRow = tableRow(for: phase)
+        return (model, crops)
     }
 
-    /// Tries this mood again without touching the ideas other moods already have.
-    private func planThisMood() {
-        guard !pantry.isEmpty else { return }
-        if planner.hasPlan {
-            planner.show(mood: mood, inputs: inputs)
-        } else {
-            plan()
+    /// The rail: every idea but tonight's pick, in the planner's order (3.7).
+    private func railItems(besides hero: RecipeDraft) -> [TonightRailItem] {
+        let loved: Set<String> = started ? Set(MealHistory.shared.lovedTitles) : []
+        let now = Date()
+        return ideas.filter { $0.id != hero.id }.map { draft in
+            let media: DishMedia
+            var placeholder: Color = PilotColor.surface
+            if let photo = images.photo(for: draft.title) {
+                media = .photo(photo)
+                placeholder = DishArt.of(draft).tint.background
+            } else {
+                let art = DishArt.of(draft)
+                media = .tile(art.motif, tint: art.tint)
+            }
+            let fit = fits.fit(for: draft, household: household)
+            return TonightRailItem(
+                id: draft.id,
+                title: DishText.split(draft.title).short,
+                detail: DishText.meta(draft, fit: fit, household: household, loved: loved, mustUse: [], now: now,
+                                      style: .rail),
+                media: media,
+                tag: TonightText.railTag(draft),
+                placeholder: placeholder
+            )
         }
     }
 
-    /// Shows the next idea. At the end of the list it adds more, so the ideas never run out.
-    private func nextIdea() {
-        if current < ideas.count - 1 {
-            planner.select(current + 1, for: mood)
-        } else {
-            planner.more(mood: mood, inputs: inputs, showFirstNew: true)
+    /// "Ask the table" with a voter besides the cook and two ideas; the poll row while a poll is on (3.3).
+    private func tableRow(for phase: TonightHomeModel.Phase) -> TonightHomeModel.TableRow {
+        guard started else { return .hidden }
+        if PollStore.shared.current != nil { return .pollRow }
+        guard PollPlanner.defaultVoters(household).count >= 2 else { return .hidden }
+        switch phase {
+        case .loading: return .askTheTable(enabled: false)
+        case .ready: return ideas.count >= 2 ? .askTheTable(enabled: true) : .hidden
+        case .emptyPlan: return .hidden
         }
     }
 
-    /// Adds more ideas that don't repeat any already shown.
-    private func loadMore() {
-        guard !pantry.isEmpty else { return }
-        planner.more(mood: mood, inputs: inputs, showFirstNew: false)
+    private var homeActions: TonightHomeActions {
+        TonightHomeActions(
+            openAsk: { openAsk(nil) },
+            scan: { router?.showsScan = true },
+            settings: { router?.showsSettings = true },
+            openHero: { openHero() },
+            seat: { seated() },
+            notTonight: { notTonight() },
+            who: { showsWho = true },
+            addMissing: { addMissing() },
+            askTable: { startPoll(tonightIdeas) },
+            openPoll: { poll = TonightPollLaunch(dishes: []) },
+            pick: { id in pick(id) },
+            more: { more() },
+            writeIdeas: { writeIdeas() }
+        )
     }
 
-    private func openScanner() {
-        if let reason = membership.paywallReason(for: .photoScan) {
-            paywall = reason
-        } else {
-            pantryBeforeScan = pantrySignature
-            showingScanner = true
+    // MARK: - Layers
+
+    private func home(_ model: TonightHomeModel) -> some View {
+        TonightHome(model: model, images: images, actions: homeActions, cooking: $cooking, pilotID: pilotID,
+                    asking: ask != nil, askSpace: morphSpace)
+            // Under Ask, the home is out of VoiceOver's way.
+            .accessibilityHidden(ask != nil)
+            .overlay { askLayer }
+            .pilotToast($toast)
+            .pilotRoot()
+    }
+
+    /// Ask (05b, x6) over the home: AskView (TonightAskSlot.swift, AskView.swift). A new request is a new Ask.
+    @ViewBuilder private var askLayer: some View {
+        if let ask {
+            TonightAskOverlay(hooks: askHooks(ask))
+                .id(ask.id)
+                .transition(.opacity)
         }
     }
 
-    private var pantrySignature: String {
-        pantry.map { "\($0.name)|\($0.quantity)" }.joined(separator: ",")
+    /// The pill-to-field morph runs with full motion only (Effects on, Reduce Motion off); otherwise Ask fades in
+    /// (Reduce Motion) or appears (Effects off) (4.1).
+    private var morphSpace: Namespace.ID? {
+        PilotMotion.isFull(effectsOn: effectsOn, reduceMotion: reduceMotion) ? askSpace : nil
     }
 
-    /// After a scan adds food, plan again with it. (An empty kitchen that just got food plans on its own.)
-    private func replanIfStocked() {
-        guard !pantryBeforeScan.isEmpty, !pantry.isEmpty, pantrySignature != pantryBeforeScan else { return }
-        plan()
+    /// `.snappy(duration: 0.25)` with full motion, the 150 ms fade under Reduce Motion, nil with Effects off (4.1).
+    private var askMotion: Animation? {
+        PilotMotion.gated(.snappy(duration: 0.25), effectsOn: effectsOn, reduceMotion: reduceMotion)
     }
 
-    private func openSettings() {
-        householdBeforeSettings = household
-        showingSettings = true
+    private func askHooks(_ request: TonightAskRequest) -> TonightAskHooks {
+        TonightAskHooks(
+            request: request,
+            planner: planner,
+            inputs: { inputs },
+            tonightIdeas: tonightIdeas,
+            scan: { router?.showsScan = true },
+            openRecipe: { draft in openRecipe(draft) },
+            askTable: { dishes in startPoll(dishes) },
+            close: { closeAsk() },
+            household: household,
+            pantry: pantry,
+            tints: tints,
+            loved: started ? Set(MealHistory.shared.lovedTitles) : [],
+            images: images,
+            fits: fits,
+            cache: askCache,
+            settings: { router?.showsSettings = true },
+            fixedNow: fixed?.now,
+            morph: morphSpace
+        )
     }
 
-    /// A new key, or a change to who's at the table, means new ideas.
+    private func presentations<Content: View>(_ content: Content) -> some View {
+        content
+            .sheet(isPresented: $showsWho) { whoSheet }
+            .fullScreenCover(item: $poll, onDismiss: pollClosed) { launch in
+                PollFlowView(dishes: launch.dishes, onCook: { dish in cookFromPoll(dish) },
+                             onCancel: { pollCancelled = true })
+            }
+            .background {
+                // A second cover needs its own host view.
+                Color.clear
+                    .fullScreenCover(item: $recipe, onDismiss: recipeClosed) { open in
+                        RecipeDetailView(draft: open.draft, saved: open.saved)
+                    }
+            }
+    }
+
+    private func lifecycle<Content: View>(_ content: Content, crops: [TonightCropRequest]) -> some View {
+        let signature = pantrySignature
+        return content
+            .sensoryFeedback(trigger: aiProblem) { old, new in
+                // An AI failure under "Write ideas" buzzes once as it appears (3.8, spec (f6)).
+                guard let new, !new.isEmpty, new != old else { return nil }
+                return Effects.feedback(.error)
+            }
+            .task { await firstAppearance() }
+            .task(id: household) { await tableChanged() }
+            .task(id: signature) { await kitchenChanged(signature) }
+            .task(id: crops) { await images.loadCrops(crops) }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { becameActive() }
+            }
+            .onChange(of: router?.showsScan) { old, new in scanChanged(from: old, to: new) }
+            .onChange(of: router?.showsSettings) { old, new in
+                if old == true && new != true { settingsClosed() }
+            }
+            .onChange(of: router?.pendingAsk, initial: true) { _, shortcut in
+                if let shortcut { openPendingAsk(shortcut) }
+            }
+            .onChange(of: router?.openPollID, initial: true) { _, id in
+                if let id { openPoll(fromReminder: id) }
+            }
+            .onChange(of: hero, initial: true) { _, pick in
+                router?.tonightPick = pick
+            }
+    }
+
+    private var whoSheet: some View {
+        let hero = self.hero
+        return TonightWhoSheet(
+            title: hero.map { DishText.split($0.title).short } ?? "",
+            fit: hero.map { fits.fit(for: $0, household: household) } ?? TableFit(members: []),
+            household: household,
+            tints: tints
+        )
+    }
+
+    // MARK: - Lifecycle (3.6)
+
+    /// First appearance: the demo flag, the AI availability and the first plan. Later appearances (a cover closing)
+    /// only make sure the dish photos are loaded.
+    private func firstAppearance() async {
+        if !started {
+            // The first frame draws before the stores, the Keychain and the planner are touched.
+            await Task.yield()
+            if !started { start() }
+        }
+        await images.loadPhotos()
+    }
+
+    private func start() {
+        // The two JSON stores read their small files on first touch: here, after the first frame, so the body (which
+        // reads them once `started` is true) never is the first touch. ContentView's launch usually got there first.
+        _ = MealHistory.shared
+        _ = PollStore.shared
+        tints = PersonTints.resolve(household.members.map(\.id), cook: household.members.first?.id)
+        plannedHousehold = household
+        markedPantry = pantrySignature
+        plannedDay = .now
+        if let fixed {
+            usingDemo = fixed.usingDemo
+            started = true
+            if fixed.opensAsk { openAsk(fixed.askShortcut, text: fixed.askText, animated: false) }
+            return
+        }
+        usingDemo = KitchenAI.isUsingDemo
+        planner.refreshAIAvailability()
+        planner.show(mood: .mix, inputs: inputs)
+        started = true
+    }
+
+    /// Another table plans again, half a second after the last change (3.6).
+    private func tableChanged() async {
+        guard started else { return }
+        try? await Task.sleep(for: .milliseconds(500))
+        guard !Task.isCancelled else { return }
+        tints = PersonTints.resolve(household.members.map(\.id), cook: household.members.first?.id)
+        guard fixed == nil, plannedHousehold != household else { return }
+        plannedHousehold = household
+        planner.replan(mood: .mix, inputs: inputs)
+    }
+
+    /// Any other kitchen change re-marks what is on hand, half a second after the last change (KB-08). A scan is
+    /// handled when it closes.
+    private func kitchenChanged(_ signature: String) async {
+        guard started, fixed == nil, signature != markedPantry else { return }
+        try? await Task.sleep(for: .milliseconds(500))
+        guard !Task.isCancelled, router?.showsScan != true else { return }
+        markedPantry = signature
+        planner.refreshOnHand(inputs: inputs)
+    }
+
+    private func scanChanged(from old: Bool?, to new: Bool?) {
+        if new == true {
+            pantryAtScan = pantrySignature
+        } else if old == true {
+            scanClosed()
+        }
+    }
+
+    /// Scan closed (`router.showsScan` back to false, where the old cover's dismiss was): a key may have been saved
+    /// inside Scan (7.3), and a scan that changed the kitchen plans again.
+    private func scanClosed() {
+        let before = pantryAtScan
+        pantryAtScan = nil
+        guard fixed == nil else { return }
+        usingDemo = KitchenAI.isUsingDemo
+        planner.refreshAIAvailability()
+        let now = pantrySignature
+        guard started, before != now else { return }
+        markedPantry = now
+        planner.replan(mood: .mix, inputs: inputs)
+    }
+
+    /// Settings closed: a key may have been saved or cleared, so the demo line and "Write ideas" follow (KB-01).
+    /// A table change made there replans through `tableChanged`.
     private func settingsClosed() {
-        let wasDemo = usingDemoAI
-        usingDemoAI = KitchenAI.isUsingDemo
-        let tableChanged = householdBeforeSettings.map { $0 != household } ?? false
-        householdBeforeSettings = nil
-        if tableChanged || wasDemo != usingDemoAI {
-            plan()
+        guard fixed == nil else { return }
+        usingDemo = KitchenAI.isUsingDemo
+        planner.refreshAIAvailability()
+    }
+
+    private func becameActive() {
+        guard started, fixed == nil else { return }
+        usingDemo = KitchenAI.isUsingDemo
+        planner.refreshAIAvailability()
+        if !Calendar.current.isDate(plannedDay, inSameDayAs: .now) {
+            plannedDay = .now
+            planner.replan(mood: .mix, inputs: inputs)
         }
     }
 
-    private func openChat() {
-        if let reason = membership.paywallReason(for: .chat) {
-            paywall = reason
-        } else {
-            showingChat = true
+    // MARK: - Ask
+
+    /// The pill grows into Ask's field (4.1); the tab bar goes in the same moment.
+    private func openAsk(_ shortcut: AskShortcut?, text: String? = nil, animated: Bool = true) {
+        withAnimation(animated ? askMotion : nil) {
+            ask = TonightAskRequest(shortcut: shortcut, text: text)
+            router?.hidesTabBar = true
         }
     }
-}
 
-/// Photo card in "Also Good Tonight".
-struct IdeaThumbnail: View {
-    let idea: RecipeDraft
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            DishPhoto(title: idea.title)
-                .frame(width: 124, height: 116)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            Text(idea.title)
-                .font(Theme.serif(17))
-                .foregroundStyle(Theme.ink)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-            Text("\(idea.minutes) min · \(idea.kindLabel)")
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.inkSecondary)
+    /// Cancel: the field goes back into the pill, the tab bar returns and the planner's ask is cleared (4.1).
+    private func closeAsk() {
+        withAnimation(askMotion) {
+            ask = nil
+            router?.hidesTabBar = false
         }
-        .frame(width: 124, alignment: .leading)
+        if fixed == nil { planner.clearAsk() }
     }
-}
 
-/// Last card in "Also Good Tonight": asks for more ideas.
-struct MoreIdeasTile: View {
-    let isLoading: Bool
+    /// Kitchen's use-first tap (6.1): Ask opens on that shortcut, and the request is used up.
+    private func openPendingAsk(_ shortcut: AskShortcut) {
+        router?.pendingAsk = nil
+        selection = .tonight
+        openAsk(shortcut)
+    }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Theme.accentSoft)
-                if isLoading {
-                    ProgressView()
-                        .tint(Theme.accentText)
-                } else {
-                    Image(systemName: "plus")
-                        .font(.system(size: 24, weight: .medium))
-                        .foregroundStyle(Theme.accentText)
-                }
+    // MARK: - Actions
+
+    private func openHero() {
+        guard let hero else { return }
+        openRecipe(hero)
+    }
+
+    private func openRecipe(_ draft: RecipeDraft) {
+        guard recipe == nil else { return }
+        recipe = TonightRecipeOpen(draft: draft, saved: savedRecipe(titled: draft.title))
+    }
+
+    /// The pilot seated: the recipe opens 400 ms later, so the seat is seen (3.6). Nothing is recorded here.
+    private func seated() {
+        guard let draft = hero else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard cooking, recipe == nil else { return }
+            recipe = TonightRecipeOpen(draft: draft, saved: savedRecipe(titled: draft.title))
+        }
+    }
+
+    /// The recipe closed: a fresh pilot at rest, with no animation.
+    private func recipeClosed() {
+        guard cooking else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            cooking = false
+            pilotID += 1
+        }
+    }
+
+    private func savedRecipe(titled title: String) -> Recipe? {
+        var descriptor = FetchDescriptor<Recipe>(predicate: #Predicate<Recipe> { recipe in recipe.title == title })
+        descriptor.fetchLimit = 1
+        return (try? context.fetch(descriptor))?.first
+    }
+
+    private func notTonight() {
+        guard let hero else { return }
+        if var state = fixed {
+            state.ideas.removeAll { $0.id == hero.id }
+            state.position = min(state.position, max(state.ideas.count - 1, 0))
+            fixed = state
+            return
+        }
+        planner.notTonight(hero.title, mood: .mix)
+        // The planner never refills a list: when that was the last idea, find more at once (cookbook only, avoiding
+        // today's "Not tonight" titles), and the card moves to the first new one. Only if the cookbook has nothing
+        // else that fits does the home say so (3.8 "Empty plan").
+        if planner.ideas(for: .mix).isEmpty {
+            planner.more(mood: .mix, inputs: inputs, showFirstNew: true)
+        }
+    }
+
+    private func pick(_ id: RecipeDraft.ID) {
+        if var state = fixed {
+            if let index = state.ideas.firstIndex(where: { $0.id == id }) {
+                state.position = index
+                fixed = state
             }
-            .frame(width: 124, height: 116)
-            Text(isLoading ? "Finding more…" : "More ideas")
-                .font(Theme.serif(17))
-                .foregroundStyle(Theme.ink)
-            Text("Never the same twice")
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.inkSecondary)
+            return
         }
-        .frame(width: 124, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(isLoading ? "Finding more ideas" : "More ideas")
+        planner.select(id: id, for: .mix)
     }
-}
 
-/// White card with an orange icon, for the AI tools.
-struct ActionCard: View {
-    let symbol: String
-    let title: String
-    let subtitle: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 10) {
-                Image(systemName: symbol)
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(Theme.accentText)
-                    .frame(width: 40, height: 40)
-                    .background(Theme.accentSoft, in: Circle())
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(Theme.ink)
-                    Text(subtitle)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.inkSecondary)
-                }
-            }
-            .card(padding: 14, radius: 20)
-        }
-        .buttonStyle(.plain)
+    private func more() {
+        guard fixed == nil else { return }
+        planner.more(mood: .mix, inputs: inputs, showFirstNew: false)
     }
-}
 
-/// Every idea from this plan, with photos.
-struct AllIdeasSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    let ideas: [RecipeDraft]
-    let isLoadingMore: Bool
-    /// The AI is writing more ideas in the background; they join this list when ready.
-    let isWriting: Bool
-    /// Why the AI's ideas didn't come, if they didn't.
-    let aiProblem: String?
-    let onLoadMore: () -> Void
-    let onPick: (RecipeDraft.ID) -> Void
-
-    var body: some View {
-        NavigationStack {
-            List {
-                ForEach(ideas) { idea in
-                    Button {
-                        onPick(idea.id)
-                    } label: {
-                        HStack(spacing: 14) {
-                            DishPhoto(title: idea.title)
-                                .frame(width: 64, height: 64)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(idea.title)
-                                    .font(Theme.serif(18))
-                                    .foregroundStyle(Theme.ink)
-                                Text("\(idea.minutes) min · \(idea.kindLabel) · \(idea.onHandCount) of \(idea.ingredients.count) on hand")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(Theme.inkSecondary)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                // The last row asks for more, so the list keeps going. It never locks.
-                VStack(spacing: 8) {
-                    Button(isLoadingMore ? "Finding more…" : "Load more ideas", action: onLoadMore)
-                        .foregroundStyle(Theme.accentText)
-                    if isWriting {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(Theme.accentText)
-                            Text("Writing ideas for your fridge…")
-                                .font(.system(size: 13))
-                        }
-                    } else if let aiProblem {
-                        Text("Ideas for your exact fridge didn't load. \(aiProblem)")
-                            .font(.system(size: 13))
-                            .multilineTextAlignment(.center)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(Theme.inkSecondary)
-                .padding(.vertical, 10)
-                .listRowBackground(Color.clear)
-            }
-            .kitchenBackground()
-            .navigationTitle("Tonight's ideas")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-        }
+    private func writeIdeas() {
+        guard fixed == nil else { return }
+        planner.writeIdeas(mood: .mix, inputs: inputs)
     }
-}
 
-/// Meal, cravings and "use expiring first", before planning.
-struct TonightOptionsSheet: View {
-    @Binding var mealType: MealType
-    @Binding var preferences: String
-    @Binding var prioritizeExpiring: Bool
-    let onPlan: () -> Void
+    /// "Add <name> to list" (3.2): what the kitchen and the list lack goes on the list; the toast says what happened.
+    /// No haptic.
+    private func addMissing() {
+        guard let hero else { return }
+        let kitchen = pantry.map { PantryTerm($0.name) }
+        let list = ((try? context.fetch(FetchDescriptor<GroceryItem>())) ?? [])
+            .filter { !$0.isChecked }
+            .map(\.name)
+        let names = GroceryMerge.missing(hero.ingredients, kitchen: kitchen, list: list).map(\.name)
+        let added = KitchenStore.addMissing(hero, in: context)
+        try? context.save()
+        toast = PilotToastItem(text: TonightText.addedToast(count: added, names: names))
+    }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Plan a meal")
-                .font(Theme.serif(30))
-                .foregroundStyle(Theme.ink)
+    /// One poll at a time: while one is on, the poll opens instead of a new one starting (5.1).
+    private func startPoll(_ dishes: [RecipeDraft]) {
+        poll = TonightPollLaunch(dishes: PollStore.shared.current == nil ? dishes : [])
+    }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(MealType.allCases) { meal in
-                        Chip(title: meal.label, isSelected: meal == mealType) {
-                            mealType = meal
-                        }
-                    }
-                }
-            }
+    /// A poll reminder (5.7): open today's poll when it is the one the reminder named. The request is used up.
+    private func openPoll(fromReminder id: UUID) {
+        router?.openPollID = nil
+        guard PollStore.shared.current?.id == id else { return }
+        selection = .tonight
+        poll = TonightPollLaunch(dishes: [])
+    }
 
-            TextField("Anything specific? Quick, spicy, kid-friendly…", text: $preferences, axis: .vertical)
-                .lineLimit(1...3)
-                .font(.system(size: 16))
-                .padding(14)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    /// The poll closed on a dish: its cover goes, then the recipe opens (the PollFlowView contract).
+    private func cookFromPoll(_ dish: RecipeDraft) {
+        cookAfterPoll = dish
+        poll = nil
+    }
 
-            Toggle("Use what's expiring first", isOn: $prioritizeExpiring)
-                .tint(Theme.accent)
-
-            Spacer(minLength: 0)
-
-            Button("Plan It", action: onPlan)
-                .buttonStyle(.accentPill)
+    private func pollClosed() {
+        if pollCancelled {
+            pollCancelled = false
+            toast = PilotToastItem(text: PollFlowRules.cancelledToast)
         }
-        .padding(20)
-        .presentationBackground(Theme.bg)
+        guard let dish = cookAfterPoll else { return }
+        cookAfterPoll = nil
+        recipe = TonightRecipeOpen(draft: dish, saved: nil)
     }
 }

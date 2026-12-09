@@ -1,365 +1,337 @@
-import SwiftUI
-import SwiftData
+// GroceriesView.swift
+// Kitchen Brain, direction "Pilot": the Groceries tab (screens spec 10, shot 13-groceries). Package V3b.
+// `GroceriesView()` keeps its init, and `GroceriesView.dollars(_:)` its whole-dollar money. What to buy in aisle order
+// against the weekly budget, what is running low in the kitchen, then the cart and "Put <n> away": one batch
+// `KitchenStore.stock` call (PERF-12) with a shelf life only for confident category guesses (KB-21). The Send bar
+// hides while the cook types (KB-25). A tick plays `.light`, Send `.primary` (spec (f6)). The parts are in
+// GroceryRows.swift; the words in GroceriesText.swift (Foundation only, tested on Linux).
+//
+// DECISION: a plain `List` holds the rows, for the system's swipe to delete (10); every row is edge to edge on the
+// canvas with no separator, and draws the Pilot spacing itself.
 
-/// This week's shopping: budget ring, what's about to run out, and the list by aisle.
+import SwiftData
+import SwiftUI
+import UIKit
+
+/// This week's shopping: the budget, the list by aisle, what is running low, the cart.
 struct GroceriesView: View {
     @Environment(\.modelContext) private var context
-    @Query(sort: \GroceryItem.addedOn) private var items: [GroceryItem]
-    @Query(sort: \PantryItem.name) private var pantry: [PantryItem]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(PilotRouter.self) private var router: PilotRouter?
+    @AppStorage(Effects.settingKey) private var effectsOn = true
     @AppStorage(Household.storageKey) private var household = Household()
 
+    @Query(sort: \GroceryItem.addedOn) private var items: [GroceryItem]
+    @Query(sort: \PantryItem.name) private var pantry: [PantryItem]
+
     @State private var newItemText = ""
-    @State private var toast: String?
-    @State private var editingBudget = false
-    @State private var budgetText = ""
-    @FocusState private var addFieldFocused: Bool
+    @FocusState private var addFocused: Bool
+    @State private var showsBudget = false
+    @State private var toast: PilotToastItem? = nil
+    /// Running-low crops by `RecipeCropWant.key`, decoded off the main thread.
+    @State private var crops: [String: UIImage] = [:]
+    /// Counts ticks and sends, for their haptics.
+    @State private var ticks = 0
+    @State private var sends = 0
 
-    private var toBuy: [GroceryItem] { items.filter { !$0.isChecked } }
-    private var checked: [GroceryItem] { items.filter { $0.isChecked } }
-    private var sections: [CategoryGroup<GroceryItem>] { items.groupedByCategory { $0.category } }
+    init() {}
 
-    private var estimatedTotal: Double {
-        items.reduce(0) { $0 + PriceEstimator.estimate($1) }
-    }
-
-    /// Kitchen items that are gone or nearly gone and aren't on the list yet.
-    private var runningOut: [PantryItem] {
-        let onList = Set(items.map { $0.name.lowercased() })
-        return pantry
-            .filter { !onList.contains($0.name.lowercased()) }
-            .filter { item in
-                switch item.freshness {
-                case .expired, .today: return true
-                default: return !item.unit.isEmpty && item.quantity < 1
-                }
-            }
-            .prefix(3)
-            .map { $0 }
-    }
-
-    var body: some View {
-        List {
-            Section {
-                header
-                budgetCard
-                addField
-            }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
-
-            if !runningOut.isEmpty {
-                Section {
-                    ForEach(runningOut) { item in
-                        runningOutRow(item)
-                    }
-                } header: {
-                    GroupHeader(title: "You'll Run Out Soon")
-                }
-            }
-
-            if items.isEmpty {
-                Section {
-                    EmptyState(
-                        symbol: "checklist",
-                        title: "Nothing to buy yet",
-                        message: "Type above, swipe left on anything in your kitchen, or add a recipe's missing ingredients."
-                    )
-                    .frame(maxWidth: .infinity)
-                }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            }
-
-            ForEach(sections) { section in
-                Section {
-                    ForEach(section.items) { item in
-                        GroceryRow(item: item)
-                            .listRowBackground(Theme.card)
-                            .listRowSeparatorTint(Theme.line)
-                    }
-                    .onDelete { offsets in
-                        for index in offsets {
-                            context.delete(section.items[index])
-                        }
-                    }
-                } header: {
-                    GroupHeader(title: section.category.label)
-                }
-            }
-
-            if !checked.isEmpty {
-                Section {
-                    Button(action: putAway) {
-                        Label("Put \(checked.count) Checked Away", systemImage: "refrigerator")
-                    }
-                    .buttonStyle(.outlinePill)
-                }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
-            }
-        }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(.compact)
-        .kitchenBackground()
-        .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !toBuy.isEmpty {
-                ShareLink(item: shareText) {
-                    Label("Send \(toBuy.count) \(toBuy.count == 1 ? "Item" : "Items")", systemImage: "cart")
-                }
-                .buttonStyle(.darkPill)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 8)
-            }
-        }
-        .alert("Weekly budget", isPresented: $editingBudget) {
-            TextField("Dollars", text: $budgetText)
-                .keyboardType(.numberPad)
-            Button("Save", action: saveBudget)
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Kitchen Brain checks your list against it.")
-        }
-        .toast($toast)
-    }
-
-    // MARK: Pieces
-
-    private var header: some View {
-        ScreenHeader(eyebrow: "This week", title: "Groceries") {
-            Menu {
-                ShareLink(item: shareText) {
-                    Label("Share list", systemImage: "square.and.arrow.up")
-                }
-                .disabled(toBuy.isEmpty)
-                Button(role: .destructive, action: clearChecked) {
-                    Label("Remove checked items", systemImage: "trash")
-                }
-                .disabled(checked.isEmpty)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(Theme.ink)
-                    .frame(width: 40, height: 40)
-                    .background(Theme.card, in: Circle())
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .accessibilityLabel("More")
-            .padding(.bottom, 4)
-        }
-        .padding(.top, 8)
-    }
-
-    private var budgetCard: some View {
-        let budget = household.rules.weeklyBudget
-        let total = estimatedTotal
-        let left = budget - total
-        return Button {
-            budgetText = String(Int(min(max(budget, 0), 100_000)))
-            editingBudget = true
-        } label: {
-            HStack(spacing: 18) {
-                BudgetRing(progress: budget > 0 ? total / budget : 0)
-                    .frame(width: 86, height: 86)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text(Self.dollars(total))
-                            .font(.system(size: 30, weight: .bold))
-                            .foregroundStyle(Theme.ink)
-                        Text("of \(Self.dollars(budget))")
-                            .font(.system(size: 16))
-                            .foregroundStyle(Theme.inkSecondary)
-                    }
-                    Text(left >= 0
-                         ? "\(Self.dollars(left)) left this week, from typical store prices."
-                         : "\(Self.dollars(-left)) over this week's budget, from typical store prices.")
-                        .font(.system(size: 15))
-                        .foregroundStyle(Theme.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .multilineTextAlignment(.leading)
-                }
-            }
-            .card(padding: 18, radius: 22)
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("Change the weekly budget")
-    }
-
-    private var addField: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "plus")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Theme.accentText)
-            TextField("Add an item, like 2 lb chicken thighs", text: $newItemText)
-                .foregroundStyle(Theme.ink)
-                .focused($addFieldFocused)
-                .submitLabel(.done)
-                .onSubmit(addTypedItem)
-        }
-        .padding(.horizontal, 16)
-        .frame(height: 50)
-        .background(Theme.card, in: Capsule())
-    }
-
-    private func runningOutRow(_ item: PantryItem) -> some View {
-        HStack(spacing: 12) {
-            Circle()
-                .fill(Theme.accent)
-                .frame(width: 10, height: 10)
-                .frame(width: 36, height: 36)
-                .background(Theme.accentSoft, in: Circle())
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.name)
-                    .font(.system(size: 17))
-                    .foregroundStyle(Theme.ink)
-                Text(runningOutReason(item))
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.inkSecondary)
-            }
-            Spacer(minLength: 8)
-            Button("Add") { restock(item) }
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.accentText)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(Theme.accentSoft, in: Capsule())
-                .buttonStyle(.plain)
-        }
-        .listRowBackground(Theme.card)
-        .listRowSeparatorTint(Theme.line)
-    }
-
-    private func runningOutReason(_ item: PantryItem) -> String {
-        switch item.freshness {
-        case .expired: return "Expired · time for a fresh one"
-        case .today: return "Use today, then restock"
-        default: return "Only \(item.quantityText) left"
-        }
-    }
-
-    private var shareText: String {
-        var lines = ["Groceries"]
-        for section in toBuy.groupedByCategory({ $0.category }) {
-            lines.append("")
-            lines.append(section.category.label)
-            for item in section.items {
-                let detail = item.detailText
-                lines.append(detail.isEmpty ? "• \(item.name)" : "• \(item.name) (\(detail))")
-            }
-        }
-        return lines.joined(separator: "\n")
-    }
-
+    /// Money as the list shows it: whole US dollars ("$42"). Kept from the old screen.
     static func dollars(_ value: Double) -> String {
-        value.formatted(.currency(code: "USD").precision(.fractionLength(0)))
+        GroceriesText.dollars(value)
     }
 
-    // MARK: Actions
+    var body: some View {
+        let toBuy = items.filter { !$0.isChecked }
+        let cart = items.filter { $0.isChecked }
+        let low = runningLow
+        let share = shareText(toBuy)
+        let wants = cropWants(low)
+        return VStack(spacing: 0) {
+            PilotNavBar(.root(title: GroceriesText.title)) {
+                navButtons(share: share, canShare: !toBuy.isEmpty)
+            }
+            List {
+                topRows(total: toBuy.reduce(0) { $0 + PriceEstimator.estimate($1) })
+                if items.isEmpty && low.isEmpty {
+                    PilotEmptyState(title: GroceriesText.emptyTitle, message: GroceriesText.emptyMessage)
+                        .groceriesListRow()
+                }
+                aisleRows(toBuy)
+                lowRows(low)
+                cartRows(cart)
+                Color.clear
+                    .frame(height: PilotSpace.xl)
+                    .accessibilityHidden(true)
+                    .groceriesListRow()
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .environment(\.defaultMinListRowHeight, 0)
+        }
+        .background(PilotColor.canvas.ignoresSafeArea())
+        .pilotToast($toast)
+        .safeAreaInset(edge: .bottom, spacing: 0) { sendBar(count: toBuy.count, share: share) }
+        .sensoryFeedback(trigger: ticks) { _, _ in Effects.feedback(.light) }
+        .sensoryFeedback(trigger: sends) { _, _ in Effects.feedback(.primary) }
+        .sheet(isPresented: $showsBudget) {
+            GroceryBudgetSheet(budget: household.rules.weeklyBudget) { value in
+                household.rules.weeklyBudget = value
+            }
+        }
+        .task(id: wants) { await loadCrops(wants) }
+        .pilotRoot()
+    }
 
-    private func addTypedItem() {
-        let text = newItemText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        let parsed = ItemTextParser.parse(text)
-        context.insert(GroceryItem(name: parsed.name, quantity: parsed.quantity, unit: parsed.unit))
+    // MARK: - Title row (10)
+
+    /// The gear, then the share button (a `ShareLink` of the list text in the 44 pt icon button's frame). The pair is
+    /// pulled 12 toward the edge, so the share glyph ends at the margin.
+    private func navButtons(share: String, canShare: Bool) -> some View {
+        HStack(spacing: 0) {
+            PilotIconButton(.settings, label: GroceriesText.settings) { router?.showsSettings = true }
+            ShareLink(item: share) {
+                PilotSymbol(.share)
+                    .frame(width: PilotLayout.minTarget, height: PilotLayout.minTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(DimOnPressStyle())
+            .foregroundStyle(canShare ? PilotColor.ink : PilotColor.ink2)
+            .disabled(!canShare)
+            .accessibilityLabel(Text(GroceriesText.shareList))
+        }
+        .padding(.trailing, -PilotSpace.m)
+    }
+
+    // MARK: - Rows (10)
+
+    /// The budget at 8 under the title row; the add field at +20.
+    @ViewBuilder private func topRows(total: Double) -> some View {
+        GroceryBudgetBlock(total: total, budget: household.rules.weeklyBudget) { showsBudget = true }
+            .padding(.top, PilotLayout.rootContentTop)
+            .groceriesListRow()
+        GroceryAddField(text: $newItemText, focused: $addFocused, onAdd: addTyped)
+            .padding(.top, PilotSpace.margin)
+            .groceriesListRow()
+    }
+
+    /// Per category, in aisle order: the aisle as a label header at +24, then its rows.
+    @ViewBuilder private func aisleRows(_ toBuy: [GroceryItem]) -> some View {
+        ForEach(toBuy.groupedByCategory { $0.category }) { aisle in
+            SectionHeader(GroceriesText.aisle(aisle.category), kind: .label)
+                .padding(.top, PilotSpace.xl)
+                .padding(.bottom, PilotSpace.xs)
+                .groceriesListRow()
+            ForEach(aisle.items) { item in
+                listRow(item)
+            }
+        }
+    }
+
+    /// "Running low" at +24, hidden when nothing is.
+    @ViewBuilder private func lowRows(_ low: [PantryItem]) -> some View {
+        if !low.isEmpty {
+            SectionHeader(GroceriesText.runningLow)
+                .padding(.top, PilotSpace.xl)
+                .padding(.bottom, PilotSpace.xs)
+                .groceriesListRow()
+            ForEach(low) { item in
+                let kitchenItem = RecipeKitchenItem(name: item.name, category: item.category,
+                                                    photoFileName: item.photoFileName)
+                GroceryLowRow(item: kitchenItem,
+                              reason: GroceriesText.lowReason(daysLeft: item.daysUntilExpiry,
+                                                              quantityText: item.quantityText),
+                              crop: crop(for: item)) {
+                    addLow(item)
+                }
+                .groceriesListRow()
+            }
+        }
+    }
+
+    /// "In the cart" at +24 with "Put <n> away", then the ticked rows in ink 2. Hidden when the cart is empty.
+    @ViewBuilder private func cartRows(_ cart: [GroceryItem]) -> some View {
+        if !cart.isEmpty {
+            SectionHeader(GroceriesText.inTheCart) {
+                Button(GroceriesText.putAwayTitle(cart.count)) { putAway(cart) }
+                    .buttonStyle(.pilotQuiet(.small))
+            }
+            .padding(.top, PilotSpace.xl)
+            .padding(.bottom, PilotSpace.xs)
+            .groceriesListRow()
+            ForEach(cart) { item in
+                listRow(item)
+            }
+        }
+    }
+
+    private func listRow(_ item: GroceryItem) -> some View {
+        GroceryListRow(name: item.name, detail: item.detailText, isChecked: item.isChecked,
+                       onToggle: { toggle(item) }, onRemove: { remove(item) })
+            .groceriesListRow()
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                Button(role: .destructive) {
+                    remove(item)
+                } label: {
+                    Label(GroceriesText.remove, systemImage: PilotIcon.delete.name)
+                }
+                .tint(PilotColor.ink)
+            }
+    }
+
+    // MARK: - Send (10, KB-25)
+
+    /// The key "Send <n> items", a `ShareLink` of the list. Hidden while the cook types and when nothing is left.
+    @ViewBuilder private func sendBar(count: Int, share: String) -> some View {
+        if !addFocused && count > 0 {
+            PinnedFooter {
+                ShareLink(item: share) {
+                    Text(GroceriesText.sendTitle(count))
+                }
+                .buttonStyle(.pilotKey)
+                .simultaneousGesture(TapGesture().onEnded { sends += 1 })
+            }
+        }
+    }
+
+    // MARK: - Words and pictures
+
+    /// Kitchen items not on the list that are past their date or due today, or have a unit and less than 1 left;
+    /// the first 3 (the old rule).
+    private var runningLow: [PantryItem] {
+        let lines = pantry.map { item in
+            GroceriesText.KitchenLine(name: item.name, unit: item.unit, quantity: item.quantity,
+                                      daysLeft: item.daysUntilExpiry)
+        }
+        return GroceriesText.runningLow(lines, listNames: items.map(\.name)).map { pantry[$0] }
+    }
+
+    /// "Groceries", then each aisle and its bullets, as Send and the share button send it.
+    private func shareText(_ toBuy: [GroceryItem]) -> String {
+        let aisles: [(name: String, items: [(name: String, detail: String)])] = toBuy
+            .groupedByCategory { $0.category }
+            .map { aisle in
+                (name: GroceriesText.aisle(aisle.category),
+                 items: aisle.items.map { (name: $0.name, detail: $0.detailText) })
+            }
+        return GroceriesText.shareText(aisles)
+    }
+
+    /// The running-low crops at 44 pt (132 px).
+    private func cropWants(_ low: [PantryItem]) -> [RecipeCropWant] {
+        low.compactMap { item in
+            item.photoFileName.map { RecipeCropWant(fileName: $0, maxPixel: PilotLayout.minTarget * 3) }
+        }
+    }
+
+    private func crop(for item: PantryItem) -> UIImage? {
+        guard let fileName = item.photoFileName else { return nil }
+        return crops[RecipeCropWant(fileName: fileName, maxPixel: PilotLayout.minTarget * 3).key]
+    }
+
+    private func loadCrops(_ wants: [RecipeCropWant]) async {
+        for want in wants where crops[want.key] == nil {
+            guard let image = await RecipeCropLoader.load(want), !Task.isCancelled else { continue }
+            crops[want.key] = image
+        }
+    }
+
+    // MARK: - Actions
+
+    /// "2 lb chicken thighs" → 2, "lb", "chicken thighs" (`ItemTextParser`). The field keeps focus; the new row is the
+    /// confirmation, so there is no toast.
+    private func addTyped() {
+        let typed = newItemText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return }
+        let parsed = ItemTextParser.parse(typed)
+        withAnimation(PilotMotion.gated(PilotMotion.fade, effectsOn: effectsOn, reduceMotion: reduceMotion)) {
+            context.insert(GroceryItem(name: parsed.name, quantity: parsed.quantity, unit: parsed.unit))
+        }
+        try? context.save()
         newItemText = ""
-        addFieldFocused = true
+        addFocused = true
     }
 
-    private func restock(_ item: PantryItem) {
-        context.insert(GroceryItem(name: item.name, unit: item.unit, category: item.category, note: "Restock"))
-        toast = "\(item.name) added"
+    /// Running low → the list: `GroceryItem(name:unit:category:)` with no note (DECISION 10).
+    private func addLow(_ item: PantryItem) {
+        let name = item.name
+        withAnimation(PilotMotion.gated(PilotMotion.fade, effectsOn: effectsOn, reduceMotion: reduceMotion)) {
+            context.insert(GroceryItem(name: name, unit: item.unit, category: item.category))
+        }
+        try? context.save()
+        toast = PilotToastItem(text: GroceriesText.addedToast(name))
     }
 
-    private func saveBudget() {
-        let digits = budgetText.filter { $0.isNumber || $0 == "." }
-        guard let value = Double(digits), value > 0, value <= 100_000 else { return }
-        household.rules.weeklyBudget = value
+    /// Into the cart or back, with the selection's own motion; `.light` (spec (f6)).
+    private func toggle(_ item: GroceryItem) {
+        withAnimation(PilotMotion.gated(PilotMotion.select, effectsOn: effectsOn, reduceMotion: reduceMotion)) {
+            item.isChecked.toggle()
+        }
+        try? context.save()
+        ticks += 1
     }
 
-    private func putAway() {
-        let bought = checked
-        guard !bought.isEmpty else { return }
-        for item in bought {
-            KitchenStore.stock(
-                name: item.name,
-                quantity: item.quantity,
-                unit: item.unit,
-                category: item.category,
-                shelfLifeDays: item.category.typicalShelfLifeDays,
-                in: context
-            )
+    /// Swipe or VoiceOver "Remove": gone, with "Undo" on the toast.
+    private func remove(_ item: GroceryItem) {
+        let copy = GroceryCopy(item)
+        withAnimation(PilotMotion.gated(PilotMotion.fade, effectsOn: effectsOn, reduceMotion: reduceMotion)) {
             context.delete(item)
         }
-        toast = bought.count == 1 ? "1 item put away" : "\(bought.count) items put away"
+        try? context.save()
+        toast = PilotToastItem(text: GroceriesText.removedToast(copy.name), actionTitle: GroceriesText.undo,
+                               action: { restore(copy) })
     }
 
-    private func clearChecked() {
-        for item in checked {
-            context.delete(item)
+    private func restore(_ copy: GroceryCopy) {
+        withAnimation(PilotMotion.gated(PilotMotion.fade, effectsOn: effectsOn, reduceMotion: reduceMotion)) {
+            let item = GroceryItem(name: copy.name, quantity: copy.quantity, unit: copy.unit, category: copy.category,
+                                   note: copy.note, addedOn: copy.addedOn)
+            item.isChecked = copy.isChecked
+            context.insert(item)
         }
+        try? context.save()
+        toast = nil
+    }
+
+    /// Put away (spec (d9), PERF-12, KB-21): one batch into the kitchen, a shelf life only where the category guess is
+    /// confident; then the ticked rows go, one save, the toast and `.success`.
+    private func putAway(_ cart: [GroceryItem]) {
+        guard !cart.isEmpty else { return }
+        let incoming = cart.map { item -> StockIncoming in
+            let stocking = GroceriesText.stocking(name: item.name, listed: item.category)
+            return StockIncoming(name: item.name, quantity: item.quantity, unit: item.unit,
+                                 category: stocking.category, shelfLifeDays: stocking.shelfLifeDays)
+        }
+        KitchenStore.stock(incoming, mode: .add, in: context)
+        withAnimation(PilotMotion.gated(PilotMotion.select, effectsOn: effectsOn, reduceMotion: reduceMotion)) {
+            for item in cart {
+                context.delete(item)
+            }
+        }
+        try? context.save()
+        toast = PilotToastItem(text: GroceriesText.putAwayToast(cart.count))
+        Effects.play(.success)
     }
 }
 
-/// Orange ring showing how much of the weekly budget the list uses.
-struct BudgetRing: View {
-    let progress: Double
+/// A removed row's values, so "Undo" can put it back as it was.
+private struct GroceryCopy {
+    let name: String
+    let quantity: Double
+    let unit: String
+    let category: FoodCategory
+    let note: String
+    let addedOn: Date
+    let isChecked: Bool
 
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(Theme.accentSoft, lineWidth: 13)
-            Circle()
-                .trim(from: 0, to: min(max(progress, 0), 1))
-                .stroke(progress > 1 ? Theme.expired : Theme.accent, style: StrokeStyle(lineWidth: 13, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-        }
-        .padding(7)
-        .animation(.easeOut(duration: 0.4), value: progress)
-        .accessibilityHidden(true)
-    }
-}
-
-struct GroceryRow: View {
-    let item: GroceryItem
-
-    private var amount: String? {
-        item.quantity != 1 || !item.unit.isEmpty ? Quantity.format(item.quantity, unit: item.unit) : nil
-    }
-
-    var body: some View {
-        Button {
-            withAnimation(.easeOut(duration: 0.2)) {
-                item.isChecked.toggle()
-            }
-        } label: {
-            HStack(spacing: 14) {
-                CheckCircle(isOn: item.isChecked)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.name)
-                        .font(.system(size: 17))
-                        .strikethrough(item.isChecked, color: Theme.inkTertiary)
-                        .foregroundStyle(item.isChecked ? Theme.inkTertiary : Theme.ink)
-                    if !item.note.isEmpty {
-                        Text(item.note)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.inkTertiary)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 8)
-                if let amount {
-                    Text(amount)
-                        .font(.system(size: 15))
-                        .foregroundStyle(Theme.inkTertiary)
-                }
-            }
-            .padding(.vertical, 3)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(item.isChecked ? .isSelected : [])
+    init(_ item: GroceryItem) {
+        name = item.name
+        quantity = item.quantity
+        unit = item.unit
+        category = item.category
+        note = item.note
+        addedOn = item.addedOn
+        isChecked = item.isChecked
     }
 }

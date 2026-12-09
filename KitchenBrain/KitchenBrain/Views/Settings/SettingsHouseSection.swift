@@ -1,0 +1,209 @@
+// SettingsHouseSection.swift
+// Kitchen Brain, direction "Pilot": Settings → "At the table" and "House rules" (screens spec 11.1, spec (d7) "House",
+// KB-02 warnings), package V6. The member editor is V4's `HouseholdEditorView()` (11.2), opened as a sheet.
+//
+// Both sections read and write the household through `@AppStorage(Household.storageKey)`, so a change made anywhere
+// (the editor, "Add food and sample family") shows here at once. Switches write as they change; the two text fields
+// write when they lose focus, on Return and when Settings closes, so Tonight is not asked to replan on every letter.
+
+import SwiftUI
+
+/// "At the table": the members as Who pills (wrapping, gap 6) and a chevron, 56 tall at least. A tap opens the
+/// household editor. VoiceOver reads the names, with the hint "Change who's at the table and what each person eats."
+struct SettingsTableSection: View {
+    @AppStorage(Household.storageKey) private var household = Household()
+    @State private var tints: [UUID: PersonTint] = [:]
+    @State private var showsEditor = false
+
+    var body: some View {
+        let members = household.members
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeader(SettingsText.tableHead, kind: .label)
+            Button { showsEditor = true } label: {
+                HStack(spacing: 8) {
+                    PilotFlowLayout(spacing: 6, lineSpacing: 6) {
+                        ForEach(members) { member in
+                            WhoPill(name: member.name, tint: tints[member.id] ?? .honey)
+                        }
+                    }
+                    PilotSymbol(.chevronForwardSmall).foregroundStyle(PilotColor.ink2)
+                }
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            }
+            .buttonStyle(ShadeOnPressStyle(shape: AnyShape(Rectangle()), rest: PilotColor.canvas,
+                                           pressed: PilotColor.surface, outlined: false))
+            .accessibilityLabel(Text(SettingsText.names(members.map(\.name))))
+            .accessibilityHint(Text(SettingsText.tableHint))
+            .padding(.horizontal, PilotLayout.margin)
+            .padding(.top, 4)
+        }
+        // The person colours (1.5): the cook first, so a new household's cook gets honey.
+        .task(id: members.map(\.id)) {
+            let ids = members.map(\.id)
+            tints = PersonTints.resolve(ids, cook: ids.first)
+        }
+        .sheet(isPresented: $showsEditor) {
+            HouseholdEditorView()
+                .presentationDetents([.large])
+                .pilotSheet()
+        }
+    }
+}
+
+/// "House rules": kosher, halal and budget switches; Weeknights and Cuisines; "Never cook with" with one KB-02 warning
+/// per unmatched term; "Family tradition"; Weekly budget.
+struct SettingsHouseSection: View {
+    private enum Field: Hashable { case never, tradition }
+
+    @AppStorage(Household.storageKey) private var household = Household()
+    @State private var neverDraft: String
+    @State private var traditionDraft: String
+    @State private var unmatched: [String] = []
+    @State private var sheet: SettingsHouseSheet?
+    @FocusState private var focus: Field?
+
+    init() {
+        let rules = Household.current().rules
+        _neverDraft = State(initialValue: rules.dislikes)
+        _traditionDraft = State(initialValue: rules.traditionNote)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeader(SettingsText.houseHead, kind: .label)
+            switches.padding(.top, 4)
+            valueRows
+            neverField.padding(.top, 12)
+            traditionField.padding(.top, 12)
+            SettingsValueRow(title: SettingsText.weeklyBudget, value: SettingsText.dollars(household.rules.weeklyBudget)) {
+                sheet = .budget
+            }
+            .padding(.horizontal, PilotLayout.margin)
+            .padding(.top, 12)
+        }
+        .sheet(item: $sheet) { which in sheetView(which) }
+        .onChange(of: focus) { old, new in
+            if old == .never && new != .never { commitNever() }
+            if old == .tradition && new != .tradition { commitTradition() }
+        }
+        .onChange(of: household.rules.dislikes) { _, stored in
+            if focus != .never { neverDraft = stored }
+        }
+        .onChange(of: household.rules.traditionNote) { _, stored in
+            if focus != .tradition { traditionDraft = stored }
+        }
+        .onDisappear {
+            commitNever()
+            commitTradition()
+        }
+        // KB-02: the warnings follow the typing after a short pause; the parse runs off the main thread.
+        .task(id: neverDraft) {
+            let text = neverDraft
+            if !unmatched.isEmpty || !text.isEmpty {
+                try? await Task.sleep(for: .milliseconds(350))
+            }
+            guard !Task.isCancelled else { return }
+            let found = await Task.detached(priority: .userInitiated) { AllergyText.parse(text).unmatched }.value
+            guard !Task.isCancelled else { return }
+            unmatched = found
+        }
+    }
+
+    // MARK: Rows
+
+    private var switches: some View {
+        VStack(spacing: 0) {
+            SettingsToggleRow(title: SettingsText.kosher, detail: SettingsText.kosherDetail, isOn: $household.rules.kosher)
+            SettingsToggleRow(title: SettingsText.halal, isOn: $household.rules.halal)
+            SettingsToggleRow(title: SettingsText.budget, detail: SettingsText.budgetDetail, isOn: $household.rules.budget)
+        }
+    }
+
+    private var valueRows: some View {
+        VStack(spacing: 0) {
+            SettingsValueRow(title: SettingsText.weeknights,
+                             value: SettingsText.weeknightLabel(household.rules.weeknightMinutes)) {
+                sheet = .weeknights
+            }
+            SettingsValueRow(title: SettingsText.cuisines, value: SettingsText.cuisineValue(household.rules.cuisines),
+                             valueLines: 1) {
+                sheet = .cuisines
+            }
+        }
+        .padding(.horizontal, PilotLayout.margin)
+    }
+
+    /// The title row (a hair line on top, like the value rows), the field, then one warning per unmatched term.
+    private var neverField: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsRowContent(title: SettingsText.neverHead, value: "").accessibilityHidden(true)
+            SettingsFieldBox {
+                TextField(SettingsText.neverHead, text: $neverDraft,
+                          prompt: Text(SettingsText.neverPrompt).foregroundStyle(PilotColor.ink2))
+                    .focused($focus, equals: .never)
+                    .submitLabel(.done)
+                    .onSubmit { commitNever() }
+            }
+            .padding(.top, 4)
+            ForEach(unmatched, id: \.self) { term in
+                SettingsNoteLine(text: SettingsText.unmatchedWarning(term), ink: true).padding(.top, 8)
+            }
+        }
+        .padding(.horizontal, PilotLayout.margin)
+    }
+
+    private var traditionField: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsRowContent(title: SettingsText.traditionHead, value: "").accessibilityHidden(true)
+            SettingsFieldBox {
+                TextField(SettingsText.traditionHead, text: $traditionDraft,
+                          prompt: Text(SettingsText.traditionPrompt).foregroundStyle(PilotColor.ink2))
+                    .focused($focus, equals: .tradition)
+                    .submitLabel(.done)
+                    .onSubmit { commitTradition() }
+            }
+            .padding(.top, 4)
+            SettingsNoteLine(text: SettingsText.traditionDetail).padding(.top, 8)
+        }
+        .padding(.horizontal, PilotLayout.margin)
+    }
+
+    // MARK: Sheets
+
+    @ViewBuilder private func sheetView(_ which: SettingsHouseSheet) -> some View {
+        switch which {
+        case .weeknights:
+            SettingsWeeknightSheet(minutes: household.rules.weeknightMinutes) { minutes in
+                if minutes != household.rules.weeknightMinutes { household.rules.weeknightMinutes = minutes }
+            }
+        case .cuisines:
+            SettingsCuisineSheet(cuisines: household.rules.cuisines) { picked in
+                if picked != household.rules.cuisines { household.rules.cuisines = picked }
+            }
+        case .budget:
+            SettingsBudgetSheet(budget: household.rules.weeklyBudget) { budget in
+                if budget != household.rules.weeklyBudget { household.rules.weeklyBudget = budget }
+            }
+        }
+    }
+
+    // MARK: Saving the fields
+
+    private func commitNever() {
+        let text = neverDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text != household.rules.dislikes { household.rules.dislikes = text }
+    }
+
+    private func commitTradition() {
+        let text = traditionDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text != household.rules.traditionNote { household.rules.traditionNote = text }
+    }
+}
+
+/// Which House rules sheet is open.
+enum SettingsHouseSheet: String, Identifiable {
+    case weeknights, cuisines, budget
+
+    var id: String { rawValue }
+}

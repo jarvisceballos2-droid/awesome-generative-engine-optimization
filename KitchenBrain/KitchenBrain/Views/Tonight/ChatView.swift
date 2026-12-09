@@ -1,5 +1,20 @@
-import SwiftUI
+// ChatView.swift
+// Kitchen Brain, direction "Pilot": "Ask the kitchen" (screens spec 4.3, no still; spec (d8); PERF-09, KB-22, KB-27).
+// Package V2.
+//
+// A `[.large]` sheet over the screen that opened it. It draws `ChatSession.shared`, which keeps the conversation and an
+// unsent question when the sheet closes (KB-27) and streams each answer (PERF-09). The only error text is the
+// session's `AIFailure` sentence (KB-22).
+//
+// DECISION (V2): the meta line shows once. With no messages it is the empty state's message (4.3 "States"); with
+// messages it sits under the title. It wraps rather than truncate: with a key it is 386 pt at 15 pt, wider than the
+// 353 pt column.
+// DECISION (V2): no paywall. `Membership.demoAllAccess` makes every gate nil and screens spec 1.9 keeps `PlansView`
+// unreachable, so the old `.chat` gate is gone; the session still charges a real answer (a no-op under the flag).
+
+import Accessibility
 import SwiftData
+import SwiftUI
 
 struct ChatMessage: Identifiable, Equatable {
     enum Role: String {
@@ -8,220 +23,398 @@ struct ChatMessage: Identifiable, Equatable {
 
     let id = UUID()
     let role: Role
-    let text: String
+    /// A `var`, so a streaming answer grows in place (`ChatSession`).
+    var text: String
 }
 
-/// "Ask the kitchen": free-form questions answered with the fridge and household in mind.
 struct ChatView: View {
-    @Environment(\.dismiss) private var dismiss
+    private let session: ChatSession
+
     @Query(sort: \PantryItem.name) private var pantry: [PantryItem]
     @AppStorage(Household.storageKey) private var household = Household()
+    @Environment(\.dismiss) private var dismiss
+    /// Counts sends, for Send's haptic.
+    @State private var sends = 0
 
-    @State private var messages: [ChatMessage] = []
-    @State private var draft = ""
-    @State private var isSending = false
-    @State private var errorMessage: String?
-    @State private var paywall: PaywallReason?
-    @FocusState private var inputFocused: Bool
+    /// The contract: the shared conversation.
+    init() {
+        session = ChatSession.shared
+    }
 
-    private var membership: Membership { .shared }
+    #if DEBUG
+    /// Screenshot shots: a session filled in advance (`ChatSession.shot()`), never the shared one.
+    init(session: ChatSession) {
+        self.session = session
+    }
+    #endif
 
-    private let starters = [
-        "What can I make in 20 minutes?",
-        "Plan three dinners from what I have",
-        "How long does cooked rice keep?",
-        "What can I use instead of buttermilk?",
-    ]
+    private var meta: String? {
+        ChatText.meta(isDemo: session.isDemo, headcount: household.headcountLabel)
+    }
 
     private var canSend: Bool {
-        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSending
+        !session.isAnswering && !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ChatTitleRow(meta: session.messages.isEmpty ? nil : meta) { dismiss() }
+            if session.messages.isEmpty {
+                ChatStarters(meta: meta) { ask($0) }
+            } else {
+                ChatTranscript(session: session) { retry() }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(PilotColor.canvas.ignoresSafeArea())
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // The footer rides on the keyboard; this is a chat, so it stays while typing (4.3).
+            ChatComposer(session: session, canSend: canSend, onSend: { send() }, onStop: { session.stop() })
+        }
+        .accessibilityAction(.escape) { dismiss() }
+        .sensoryFeedback(trigger: sends) { _, _ in Effects.feedback(.primary) }
+        .sensoryFeedback(trigger: session.failuresShown) { _, _ in Effects.feedback(.error) }
+        .onChange(of: session.answersCompleted) { _, _ in announceAnswer() }
+        .onChange(of: session.failure) { _, failure in
+            if let failure { AccessibilityNotification.Announcement(failure).post() }
+        }
+        // 1.9: whether answers are samples is read once as the sheet opens, off the main thread.
+        .task { await session.readKeyState() }
+        .presentationDetents([.large])
+        .pilotSheet()
+    }
+
+    // MARK: Actions
+
+    private func send() {
+        guard canSend else { return }
+        sends += 1
+        session.sendDraft(inventory: pantry.promptInventory, household: household)
+    }
+
+    private func ask(_ starter: String) {
+        session.send(starter, inventory: pantry.promptInventory, household: household)
+    }
+
+    private func retry() {
+        session.retry(inventory: pantry.promptInventory, household: household)
+    }
+
+    /// A new answer is announced once it is complete, not while it streams (4.3 Accessibility).
+    private func announceAnswer() {
+        guard let answer = session.messages.last(where: { $0.role == .assistant }) else { return }
+        let words = ChatAnswerText.plain(answer.text)
+        AccessibilityNotification.Announcement(ChatText.spoken(.assistant, text: words)).post()
+    }
+}
+
+// MARK: - Title
+
+/// "Ask the kitchen" (head 600 22/28) 24 below the sheet's top, the close button trailing at 8 on its centre line,
+/// and the meta line 2 below it in ink 2.
+private struct ChatTitleRow: View {
+    let meta: String?
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PilotSpace.xxs) {
+            Text(ChatText.title)
+                .pilotText(.head)
+                .foregroundStyle(PilotColor.ink)
+                .accessibilityAddTraits(.isHeader)
+                // Clear of the close button: its 44 pt plus 8 at the edge, less the 20 pt margin, plus an 8 pt gap.
+                .padding(.trailing, PilotLayout.minTarget + PilotSpace.s - PilotLayout.margin + PilotSpace.s)
+            if let meta {
+                Text(meta)
+                    .pilotText(.meta)
+                    .foregroundStyle(PilotColor.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, PilotLayout.margin)
+        .padding(.top, PilotSpace.xl)
+        .overlay(alignment: .topTrailing) {
+            PilotIconButton(.close, label: ChatText.close, action: onClose)
+                .padding(.trailing, PilotSpace.s)
+                // The button's 44 pt centred on the title's 28 pt line.
+                .padding(.top, PilotSpace.xl - (PilotLayout.minTarget - 28) / 2)
+        }
+    }
+}
+
+// MARK: - The conversation
+
+/// Messages 16 apart at the margin, kept at the bottom as answers grow (`.defaultScrollAnchor(.bottom)`). A new message
+/// fades in (at once with Effects off); a question scrolls the list to its end.
+private struct ChatTranscript: View {
+    let session: ChatSession
+    let onRetry: () -> Void
+
+    @AppStorage(Effects.settingKey) private var effectsOn = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let endID = "chat.end"
+
+    private var fade: Animation? {
+        PilotMotion.gated(PilotMotion.fade, effectsOn: effectsOn, reduceMotion: reduceMotion)
     }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if messages.isEmpty {
-                        intro
-                    }
-                    ForEach(messages) { message in
-                        ChatBubble(message: message)
-                            .id(message.id)
-                    }
-                    if isSending {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                                .tint(Theme.ink)
-                            Text("Thinking…")
-                                .font(.system(size: 15))
-                                .foregroundStyle(Theme.inkSecondary)
+                VStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: PilotSpace.l) {
+                        ForEach(session.messages) { message in
+                            ChatMessageRow(message: message)
+                                .transition(.opacity)
                         }
-                        .padding(.horizontal, 4)
+                        if session.isThinking {
+                            ChatThinkingLine()
+                                .transition(.opacity)
+                        }
+                        if let failure = session.failure {
+                            ChatFailureLine(text: failure, onRetry: onRetry)
+                                .transition(.opacity)
+                        }
                     }
+                    Color.clear
+                        .frame(height: 1)
+                        .id(Self.endID)
+                        .accessibilityHidden(true)
                 }
-                .padding(16)
+                .padding(.horizontal, PilotLayout.margin)
+                .padding(.top, PilotSpace.l)
+                .padding(.bottom, PilotSpace.m)
             }
+            .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: messages.count) { _, _ in
-                if let last = messages.last {
-                    withAnimation {
-                        proxy.scrollTo(last.id, anchor: .bottom)
-                    }
+            .animation(fade, value: session.messages.count)
+            .animation(fade, value: session.isThinking)
+            .animation(fade, value: session.failure)
+            .onChange(of: session.messages.count) { _, _ in
+                withAnimation(PilotMotion.gated(PilotMotion.select, effectsOn: effectsOn, reduceMotion: reduceMotion)) {
+                    proxy.scrollTo(Self.endID, anchor: .bottom)
                 }
             }
-        }
-        .background(Theme.bg)
-        .safeAreaInset(edge: .bottom) {
-            inputBar
-        }
-        .navigationTitle("Ask the kitchen")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Done") { dismiss() }
-            }
-        }
-        .sheet(item: $paywall) { reason in
-            PlansView(reason: reason)
-        }
-        .alert("Kitchen Brain hit a snag", isPresented: errorIsPresented) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(errorMessage ?? "")
-        }
-    }
-
-    private var intro: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Ask anything\nabout tonight.")
-                .font(Theme.serif(34))
-                .foregroundStyle(Theme.ink)
-            Text("Kitchen Brain knows what's in your fridge and who's eating (\(household.headcountLabel)).")
-                .font(.system(size: 15))
-                .foregroundStyle(Theme.inkSecondary)
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(starters, id: \.self) { starter in
-                    Button {
-                        send(starter)
-                    } label: {
-                        HStack {
-                            Text(starter)
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(Theme.ink)
-                                .multilineTextAlignment(.leading)
-                            Spacer()
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(Theme.accentText)
-                        }
-                        .card(padding: 16, radius: 18)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-        .padding(.bottom, 8)
-    }
-
-    private var inputBar: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            TextField("Ask about recipes, storage, swaps…", text: $draft, axis: .vertical)
-                .lineLimit(1...5)
-                .focused($inputFocused)
-                .foregroundStyle(Theme.ink)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            Button {
-                send(draft)
-            } label: {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(Color.white)
-                    .frame(width: 46, height: 46)
-                    .background(Theme.accent, in: Circle())
-            }
-            .disabled(!canSend)
-            .opacity(canSend ? 1 : 0.4)
-            .accessibilityLabel("Send")
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(Theme.bg)
-    }
-
-    private var errorIsPresented: Binding<Bool> {
-        Binding(
-            get: { errorMessage != nil },
-            set: { if !$0 { errorMessage = nil } }
-        )
-    }
-
-    private func send(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isSending else { return }
-        if let reason = membership.paywallReason(for: .chat) {
-            paywall = reason
-            return
-        }
-
-        let question = ChatMessage(role: .user, text: trimmed)
-        messages.append(question)
-        draft = ""
-        isSending = true
-
-        let history = messages
-        let inventory = pantry.promptInventory
-        let household = self.household
-
-        Task {
-            do {
-                let ai = KitchenAI.make()
-                let reply = try await ai.chat(history: history, inventory: inventory, household: household)
-                if !ai.isDemo {
-                    membership.charge(.chat)
-                }
-                messages.append(ChatMessage(role: .assistant, text: reply))
-            } catch {
-                // Take the question back out so the conversation still alternates user / assistant.
-                messages.removeAll { $0.id == question.id }
-                draft = trimmed
-                errorMessage = error.localizedDescription
-            }
-            isSending = false
         }
     }
 }
 
-struct ChatBubble: View {
+/// One element for VoiceOver: "You: …" or "Kitchen Brain: …".
+private struct ChatMessageRow: View {
     let message: ChatMessage
 
-    private var isUser: Bool { message.role == .user }
-
-    private var rendered: AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: message.text, options: options)) ?? AttributedString(message.text)
-    }
-
     var body: some View {
-        HStack {
-            if isUser {
-                Spacer(minLength: 48)
-            }
-            Text(rendered)
-                .font(.system(size: 16))
-                .textSelection(.enabled)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .foregroundStyle(isUser ? Color.white : Theme.ink)
-                .background(
-                    isUser ? Theme.ink : Theme.card,
-                    in: RoundedRectangle(cornerRadius: 22, style: .continuous)
-                )
-            if !isUser {
-                Spacer(minLength: 48)
+        Group {
+            switch message.role {
+            case .user:
+                ChatQuestionBubble(text: message.text)
+            case .assistant:
+                ChatAnswerText(text: message.text)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(ChatText.spoken(message.role, text: spokenText)))
+    }
+
+    private var spokenText: String {
+        switch message.role {
+        case .user: return message.text
+        case .assistant: return ChatAnswerText.plain(message.text)
+        }
+    }
+}
+
+/// The cook's question: trailing, ink fill, white body 17/24, radius 16, padding 10 14, at most 280 wide.
+private struct ChatQuestionBubble: View {
+    let text: String
+
+    private static let maxWidth: CGFloat = 280
+
+    var body: some View {
+        Text(verbatim: text)
+            .pilotText(.body)
+            .foregroundStyle(PilotColor.onInk)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, PilotSpace.s10)
+            .padding(.horizontal, PilotSpace.s14)
+            .background(PilotRadius.shape(PilotRadius.card).fill(PilotColor.ink))
+            .frame(maxWidth: Self.maxWidth, alignment: .trailing)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
+/// An answer: leading, no bubble, body 17/24 in ink, the full width, selectable. Inline Markdown (bold, italics,
+/// code) is drawn; anything else stays as written.
+private struct ChatAnswerText: View {
+    let text: String
+
+    var body: some View {
+        Text(Self.rendered(text))
+            .pilotText(.body)
+            .foregroundStyle(PilotColor.ink)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    static func rendered(_ text: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+    }
+
+    /// The words as drawn, without Markdown marks, for VoiceOver.
+    static func plain(_ text: String) -> String {
+        String(rendered(text).characters)
+    }
+}
+
+/// "Thinking…" in meta ink 2, until the first words.
+private struct ChatThinkingLine: View {
+    var body: some View {
+        Text(ChatText.thinking)
+            .pilotText(.meta)
+            .foregroundStyle(PilotColor.ink2)
+    }
+}
+
+/// The failure sentence in meta ink under the last message, then a quiet small "Try again" (its words at the margin).
+private struct ChatFailureLine: View {
+    let text: String
+    let onRetry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(text)
+                .pilotText(.meta)
+                .foregroundStyle(PilotColor.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(ChatText.tryAgain, action: onRetry)
+                .buttonStyle(.pilotQuiet(.small))
+                .padding(.leading, -PilotSpace.m)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - Empty
+
+/// "Ask anything about tonight." with the meta line as its message, then the four starters. Chips in the flow layout
+/// up to xLarge type; from xxLarge full-width rows that wrap, so no starter is cut off: a chip keeps to one line, and
+/// at xxLarge "What can I use instead of buttermilk?" is 348 pt with its padding, wider than a 375 pt phone's 335.
+private struct ChatStarters: View {
+    let meta: String?
+    let onAsk: (String) -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                // A space keeps the message's line until the Keychain has been read (a moment).
+                PilotEmptyState(title: ChatText.emptyTitle, message: meta ?? " ")
+                starters
+                    .padding(.top, PilotSpace.xl)
+                    .padding(.horizontal, PilotLayout.margin)
+            }
+            .padding(.bottom, PilotSpace.xl)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    @ViewBuilder private var starters: some View {
+        if typeSize >= .xxLarge {
+            VStack(alignment: .leading, spacing: PilotSpace.s) {
+                ForEach(ChatText.starters, id: \.self) { starter in
+                    ChatStarterRow(title: starter) { onAsk(starter) }
+                }
+            }
+        } else {
+            PilotFlowLayout(spacing: PilotSpace.s, lineSpacing: PilotSpace.s) {
+                ForEach(ChatText.starters, id: \.self) { starter in
+                    PilotChip(starter) { onAsk(starter) }
+                }
+            }
+        }
+    }
+}
+
+/// A starter from xxLarge type: the chip's surface and words, wrapping, at least 44 tall. Plays the chip's selection
+/// haptic.
+private struct ChatStarterRow: View {
+    let title: String
+    let action: () -> Void
+
+    @State private var taps = 0
+
+    var body: some View {
+        Button {
+            taps += 1
+            action()
+        } label: {
+            Text(title)
+                .pilotText(.chip)
+                .foregroundStyle(PilotColor.ink)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, PilotSpace.l)
+                .padding(.vertical, PilotSpace.s10)
+                .frame(maxWidth: .infinity, minHeight: PilotLayout.minTarget, alignment: .leading)
+        }
+        .buttonStyle(ShadeOnPressStyle(shape: AnyShape(PilotRadius.shape(PilotRadius.card))))
+        .sensoryFeedback(trigger: taps) { _, _ in Effects.feedback(.selection) }
+    }
+}
+
+// MARK: - Composer
+
+/// The pinned footer: the field (surface, radius 16, at least 52 tall, padding 14 16, body 17/24, up to 5 lines),
+/// then 8 after it the small key "Send", or a quiet small "Stop" in its place while an answer comes in.
+private struct ChatComposer: View {
+    @Bindable var session: ChatSession
+    let canSend: Bool
+    let onSend: () -> Void
+    let onStop: () -> Void
+
+    var body: some View {
+        PinnedFooter {
+            HStack(alignment: .bottom, spacing: PilotSpace.s) {
+                ChatField(text: $session.draft)
+                Group {
+                    if session.isAnswering {
+                        Button(ChatText.stop, action: onStop)
+                            .buttonStyle(.pilotQuiet(.small))
+                    } else {
+                        Button(ChatText.send, action: onSend)
+                            .buttonStyle(.pilotKey(.small))
+                            .disabled(!canSend)
+                    }
+                }
+                // Centred on a one-line field (52 against 44); at the bottom of a taller one.
+                .padding(.bottom, (ChatField.minHeight - PilotLayout.smallKeyHeight) / 2)
+            }
+        }
+    }
+}
+
+private struct ChatField: View {
+    @Binding var text: String
+
+    static let minHeight: CGFloat = 52
+
+    var body: some View {
+        TextField(ChatText.placeholder, text: $text,
+                  prompt: Text(ChatText.placeholder).foregroundStyle(PilotColor.ink2), axis: .vertical)
+            .lineLimit(1...5)
+            .pilotText(.body)
+            .foregroundStyle(PilotColor.ink)
+            .tint(PilotColor.ink)
+            .textInputAutocapitalization(.sentences)
+            .padding(.vertical, PilotSpace.s14)
+            .padding(.horizontal, PilotSpace.l)
+            .frame(maxWidth: .infinity, minHeight: Self.minHeight, alignment: .leading)
+            .background(PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface))
     }
 }

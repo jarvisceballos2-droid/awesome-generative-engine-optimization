@@ -1,5 +1,36 @@
-# One screenshot per line: the value of KB_SHOT the app reads in Debug builds.
+# One screenshot per line: the value of KB_SHOT the app reads in Debug builds ("default" is the real launch).
 default
+intro-a
+intro-b
+table
+diet
+weeknights
+home
+home-plain
+ask
+search
+chat
+kitchen
+kitchen-empty
+item
+scan
+scan-key
+scan-found
+scan-failed
+camera-off
+recipe
+cooking
+cooked
+plan
+groceries
+vote
+poll
+poll-closed
+poll-waiting
+answer
+settings
+household
+check
 gallery-1
 gallery-2
 gallery-3

@@ -1,0 +1,274 @@
+// GroceryRows.swift
+// Kitchen Brain, direction "Pilot": the Groceries tab's parts (screens spec 10). Package V3b.
+// The budget line and meter, the add field, a list row, a running-low row and the budget sheet, built from the V0
+// components and tokens. GroceriesView.swift lays them out; the words are in GroceriesText.swift.
+
+import SwiftUI
+import UIKit
+
+// MARK: - Budget (10)
+
+/// The budget line in meta ink ("About $42 of your $90 week"), the quiet small "Change" on the same line (pulled 12
+/// toward the edge, so its words end at the margin), and the meter 8 under it: ink, or amber over budget. The meter
+/// is never red, and red is never text (DECISION 10).
+struct GroceryBudgetBlock: View {
+    let total: Double
+    let budget: Double
+    let onChange: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PilotSpace.s) {
+            HStack(alignment: .center, spacing: PilotSpace.s) {
+                Text(GroceriesText.budgetLine(total: total, budget: budget))
+                    .pilotText(.meta)
+                    .foregroundStyle(PilotColor.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(GroceriesText.change, action: onChange)
+                    .buttonStyle(.pilotQuiet(.small))
+                    .accessibilityLabel(Text(GroceriesText.changeBudgetLabel))
+                    .padding(.trailing, -PilotSpace.m)
+            }
+            PilotMeter(value: CGFloat(GroceriesText.meterValue(total: total, budget: budget)),
+                       tint: GroceriesText.isOver(total: total, budget: budget) ? PilotColor.soon : PilotColor.ink)
+                .accessibilityLabel(Text(GroceriesText.budgetHead))
+        }
+        .padding(.horizontal, PilotLayout.margin)
+    }
+}
+
+// MARK: - Add field (10)
+
+/// Surface, 52 tall, radius 16, padding 0 14, the placeholder in ink 2; the small key "Add" 8 after it while there is
+/// text. Return adds too; the field keeps focus, so a list goes in one item after another.
+struct GroceryAddField: View {
+    @Binding var text: String
+    var focused: FocusState<Bool>.Binding
+    let onAdd: () -> Void
+
+    var body: some View {
+        HStack(spacing: PilotSpace.s) {
+            TextField(GroceriesText.addFieldLabel, text: $text,
+                      prompt: Text(GroceriesText.addPrompt).foregroundStyle(PilotColor.ink2))
+                .pilotText(.body)
+                .foregroundStyle(PilotColor.ink)
+                .tint(PilotColor.ink)
+                .focused(focused)
+                .onSubmit(onAdd)
+                .padding(.horizontal, PilotSpace.s14)
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                .background {
+                    PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface)
+                }
+            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button(GroceriesText.add, action: onAdd)
+                    .buttonStyle(.pilotKey(.small))
+            }
+        }
+        .padding(.horizontal, PilotLayout.margin)
+    }
+}
+
+// MARK: - List row (10)
+
+/// 52 tall at least: the tick in a 44 pt Button (an open circle; `SelectionCheck` once in the cart), the name (body)
+/// and `detailText` in meta ink 2; in the cart the name is ink 2 too. The circle's edge sits on the margin.
+/// One VoiceOver element: "Olive oil, 2 cans", a button that ticks it, "In the cart" once ticked, and "Remove".
+struct GroceryListRow: View {
+    let name: String
+    let detail: String
+    let isChecked: Bool
+    let onToggle: () -> Void
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack(spacing: PilotSpace.xxs) {
+            Button(action: onToggle) {
+                GroceryTick(isOn: isChecked)
+                    .frame(width: PilotLayout.minTarget, height: PilotLayout.minTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(DimOnPressStyle())
+            VStack(alignment: .leading, spacing: PilotSpace.xxs) {
+                Text(name)
+                    .pilotText(.body)
+                    .foregroundStyle(isChecked ? PilotColor.ink2 : PilotColor.ink)
+                if !detail.isEmpty {
+                    Text(detail)
+                        .pilotText(.meta)
+                        .foregroundStyle(PilotColor.ink2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, PilotSpace.xs)
+        }
+        .padding(.leading, PilotLayout.margin - GroceryTick.inset)
+        .padding(.trailing, PilotLayout.margin)
+        .frame(minHeight: 52)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(GroceriesText.rowLabel(name: name, detail: detail)))
+        .accessibilityValue(Text(isChecked ? GroceriesText.inTheCart : ""))
+        .accessibilityAddTraits(isChecked ? [.isButton, .isSelected] : [.isButton])
+        .accessibilityAction { onToggle() }
+        .accessibilityAction(named: Text(GroceriesText.remove), onRemove)
+    }
+}
+
+/// The tick: an open 24 pt circle (1.5 pt `line`) until the item is in the cart, then `SelectionCheck`.
+struct GroceryTick: View {
+    let isOn: Bool
+
+    /// The space between the 44 pt button's edge and the 24 pt circle.
+    static let inset: CGFloat = (PilotLayout.minTarget - 24) / 2
+
+    var body: some View {
+        ZStack {
+            if isOn {
+                SelectionCheck()
+            } else {
+                Circle()
+                    .strokeBorder(PilotColor.line, lineWidth: PilotLine.dash)
+                    .frame(width: 24, height: 24)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Running-low row (10)
+
+/// 56 tall at least: the item's 44 pt picture, the name, the reason in meta ink 2, and quiet small "Add" trailing
+/// (pulled 12 toward the edge). The words are one VoiceOver element; "Add kale to your list" is its own.
+struct GroceryLowRow: View {
+    let item: RecipeKitchenItem
+    let reason: String
+    let crop: UIImage?
+    let onAdd: () -> Void
+
+    var body: some View {
+        HStack(spacing: PilotSpace.m) {
+            GroceryKitchenThumb(item: item, crop: crop)
+            VStack(alignment: .leading, spacing: PilotSpace.xxs) {
+                Text(item.name)
+                    .pilotText(.body)
+                    .foregroundStyle(PilotColor.ink)
+                Text(reason)
+                    .pilotText(.meta)
+                    .foregroundStyle(PilotColor.ink2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            Button(GroceriesText.add, action: onAdd)
+                .buttonStyle(.pilotQuiet(.small))
+                .accessibilityLabel(Text(GroceriesText.addLowLabel(item.name)))
+                .padding(.trailing, -PilotSpace.m)
+        }
+        .padding(.horizontal, PilotLayout.margin)
+        .padding(.vertical, PilotSpace.s6)
+        .frame(minHeight: 56)
+    }
+}
+
+/// A kitchen item as a 44 pt picture, radius 10 (`.thumb`): its crop, else its motif tile, else the `.pantry` ground
+/// with its category glyph at half the side (motif-map.md 6, as the recipe's 28 pt thumbs).
+struct GroceryKitchenThumb: View {
+    let item: RecipeKitchenItem
+    let crop: UIImage?
+
+    var body: some View {
+        Group {
+            if let crop {
+                DishMediaView(.photo(crop), cornerRadius: PilotRadius.thumb)
+            } else if let motif = DishMotif.forItem(named: item.name) {
+                DishTile(motif, cornerRadius: PilotRadius.thumb)
+            } else {
+                ZStack {
+                    PilotRadius.shape(PilotRadius.thumb).fill(DishTint.pantry.background)
+                    Image(systemName: item.category.symbol)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: PilotLayout.minTarget / 2, height: PilotLayout.minTarget / 2)
+                        .foregroundStyle(PilotColor.ink2)
+                }
+            }
+        }
+        .frame(width: PilotLayout.minTarget, height: PilotLayout.minTarget)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Budget sheet (10)
+
+/// Head "Weekly budget", the meta under it, the field "Dollars" (focused, decimal pad) and the key "Save", which
+/// waits for a value from 1 to 100,000. Detent 260; it scrolls at large text sizes.
+struct GroceryBudgetSheet: View {
+    let onSave: (Double) -> Void
+
+    init(budget: Double, onSave: @escaping (Double) -> Void) {
+        self.onSave = onSave
+        _text = State(initialValue: GroceriesText.budgetText(budget))
+    }
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var text: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let value = GroceriesText.budgetValue(text)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(GroceriesText.budgetHead)
+                    .pilotText(.head)
+                    .foregroundStyle(PilotColor.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Text(GroceriesText.budgetMeta)
+                    .pilotText(.meta)
+                    .foregroundStyle(PilotColor.ink2)
+                    .padding(.top, PilotSpace.xxs)
+                TextField(GroceriesText.budgetField, text: $text,
+                          prompt: Text(GroceriesText.budgetField).foregroundStyle(PilotColor.ink2))
+                    .pilotText(.body)
+                    .foregroundStyle(PilotColor.ink)
+                    .tint(PilotColor.ink)
+                    .keyboardType(.decimalPad)
+                    .focused($focused)
+                    .padding(.horizontal, PilotSpace.s14)
+                    .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                    .background {
+                        PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface)
+                    }
+                    .padding(.top, PilotSpace.l)
+                Button(GroceriesText.save) { save(value) }
+                    .buttonStyle(.pilotKey)
+                    .disabled(value == nil)
+                    .padding(.top, PilotSpace.l)
+            }
+            .padding(.horizontal, PilotLayout.margin)
+            .padding(.top, PilotSpace.xl)
+            .padding(.bottom, PilotSpace.l)
+        }
+        .background(PilotColor.canvas.ignoresSafeArea())
+        .onAppear { focused = true }
+        .presentationDetents([.height(260)])
+        .pilotSheet()
+    }
+
+    private func save(_ value: Double?) {
+        guard let value else { return }
+        onSave(value)
+        dismiss()
+    }
+}
+
+// MARK: - List rows
+
+extension View {
+    /// A Groceries list row: edge to edge on the canvas, no separator; the row draws its own padding.
+    func groceriesListRow() -> some View {
+        self
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(PilotColor.canvas)
+    }
+}

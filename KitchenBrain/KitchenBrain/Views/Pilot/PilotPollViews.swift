@@ -30,6 +30,8 @@ struct PollResultRow: View {
     let count: Int
     var emphasis: Emphasis = .none
     var noVotesText: String = "No votes"
+    /// What a photo fades in over: the dish's tint ground.
+    var placeholder: Color = PilotColor.surface
 
     @State private var zoomed = false
     @State private var growToken = 0
@@ -43,7 +45,7 @@ struct PollResultRow: View {
         let winner = emphasis == .winner
         let lifted = winner && effectsOn                   // Effects off: the winner keeps only the lit ring (2.8)
         HStack(spacing: 12) {
-            DishMediaView(media, cornerRadius: PilotRadius.thumbSmall, zoom: zoomed ? 1.08 : 1)
+            DishMediaView(media, cornerRadius: PilotRadius.thumbSmall, zoom: zoomed ? 1.08 : 1, placeholder: placeholder)
                 .frame(width: 72, height: 72)
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).pilotText(.label).lineLimit(2)
@@ -136,6 +138,8 @@ struct PlateMark: View {
     var media: DishMedia?
     /// Its place in the close beat: 0.12 + 0.06 x index.
     var delay: TimeInterval = 0.12
+    /// What a photo fades in over: the dish's tint ground.
+    var placeholder: Color = PilotColor.surface
 
     @State private var appeared = false
     @AppStorage(Effects.settingKey) private var effectsOn = true
@@ -148,7 +152,7 @@ struct PlateMark: View {
             Circle().stroke(PilotColor.plateRim, lineWidth: PilotLine.plateRim).frame(width: 18.5, height: 18.5)
             Circle().stroke(PilotColor.plateRing, lineWidth: PilotLine.plateRing).frame(width: 11.8, height: 11.8)
             if filled, let media {
-                DishMediaView(media, cornerRadius: 6.5)
+                DishMediaView(media, cornerRadius: 6.5, placeholder: placeholder)
                     .frame(width: 13, height: 13)
                     .clipShape(Circle())
                     .pilotPopIn(PilotMotion.platePop, delay: delay, play: full && appeared)
@@ -179,6 +183,8 @@ struct PlatesLine: View {
     let filled: Int
     let media: DishMedia?
     var style: Style = .open
+    /// What the dish's photo fades in over: its tint ground.
+    var placeholder: Color = PilotColor.surface
 
     @AppStorage(Effects.settingKey) private var effectsOn = true
 
@@ -190,7 +196,7 @@ struct PlatesLine: View {
             Spacer(minLength: 0)
             HStack(spacing: 6) {
                 ForEach(0..<max(0, total), id: \.self) { i in
-                    PlateMark(filled: i < filled, media: media, delay: 0.12 + 0.06 * Double(i))
+                    PlateMark(filled: i < filled, media: media, delay: 0.12 + 0.06 * Double(i), placeholder: placeholder)
                 }
             }
         }

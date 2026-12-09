@@ -1,473 +1,304 @@
-import SwiftUI
-import SwiftData
+// ScanGroceriesView.swift
+// Kitchen Brain, direction "Pilot": the scan cover (screens spec 7, spec (d8) and (h5)). Package V2.
+//
+// One photo of the fridge, a receipt or the shopping, read once by the AI, then saved on the cook's word. The cover
+// draws `ScanSession`: the camera (7.1) or the photo (7.2 to 7.5) behind, the panel for the stage in front and the
+// close button above both. It presents the photo library, Settings (7.3, 7.5) and the small item editor (KB-13)
+// itself, because the root cannot present over its own cover (1.4).
+//
+// DECISION (V2): the status bar is white over the camera and the photos (7.1, 7.2) through the cover's preferred
+// scheme, while everything inside is drawn light; it turns dark over the sample's surface (7.4) and while a sheet or
+// the photo library is up, so nothing presented from here is ever drawn dark.
+
+import Accessibility
 import PhotosUI
+import SwiftData
+import SwiftUI
 import UIKit
 
-/// Photo of a receipt, haul or fridge → items pinned on the photo → reviewed → added to the kitchen.
-/// Present it full screen.
 struct ScanGroceriesView: View {
+    @State private var session: ScanSession
+    @State private var pickerItem: PhotosPickerItem?
+    /// `wantsWhiteStatusBar`, half a second late when it turns true, so a sheet on its way out stays light.
+    @State private var settledWhite = true
+
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(Effects.settingKey) private var effectsOn = true
 
-    @State private var photoItem: PhotosPickerItem?
-    @State private var showingCamera = false
-    @State private var image: UIImage?
-    @State private var usingSample = false
-    @State private var scanned: [ScannedItem] = []
-    @State private var summary = ""
-    @State private var isScanning = false
-    @State private var showPins = false
-    @State private var expanded = false
-    @State private var errorMessage: String?
+    /// The contract (7): `ContentView` presents it in a `fullScreenCover` while `router.showsScan` is true.
+    init() {
+        _session = State(initialValue: ScanSession())
+    }
 
-    private var membership: Membership { .shared }
-    private var selectedCount: Int { scanned.filter(\.include).count }
-    private var cameraAvailable: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
-    private var hasPhoto: Bool { image != nil || usingSample }
+    #if DEBUG
+    /// Screenshot shots: the cover in one state, on the bundled sample fridge photo. No camera, Keychain, network, AI,
+    /// permission prompt or sound (`ScanSession.Shot`).
+    init(shot: ScanSession.Shot) {
+        _session = State(initialValue: ScanSession(shot: shot))
+    }
+    #endif
 
     var body: some View {
-        Group {
-            if hasPhoto {
-                photoScreen
-            } else {
-                startScreen
+        GeometryReader { geo in
+            let metrics = ScanMetrics(size: geo.size, insets: geo.safeAreaInsets,
+                                      accessibilityType: typeSize.isAccessibilitySize)
+            ZStack(alignment: .bottom) {
+                ScanBackdrop(session: session, metrics: metrics)
+                ScanPanelArea(session: session, metrics: metrics, onAdd: { add() },
+                              onOpenSystemSettings: { openSystemSettings() })
             }
-        }
-        .onChange(of: photoItem) { _, newItem in
-            Task { await loadPhoto(newItem) }
-        }
-        .fullScreenCover(isPresented: $showingCamera) {
-            KitchenCameraView { photo in
-                showingCamera = false
-                scan(photo)
-            } onCancel: {
-                showingCamera = false
-            }
-        }
-        .alert("Couldn't scan that", isPresented: errorIsPresented) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(errorMessage ?? "")
-        }
-    }
-
-    // MARK: Start
-
-    private var startScreen: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.ink)
-                        .frame(width: 40, height: 40)
-                        .background(Theme.card, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close")
-                Spacer()
-            }
-
-            SmallCaps("Photo scan")
-                .padding(.top, 24)
-            Text("Scan groceries")
-                .font(Theme.title())
-                .foregroundStyle(Theme.ink)
-            Text("Snap a receipt, your haul on the counter, or the inside of the fridge. Kitchen Brain lists what it finds and how long each thing keeps.")
-                .font(.system(size: 16))
-                .foregroundStyle(Theme.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 8)
-
-            HStack(spacing: 10) {
-                ScanKindTile(symbol: "doc.text", title: "Receipt")
-                ScanKindTile(symbol: "bag", title: "Haul")
-                ScanKindTile(symbol: "refrigerator", title: "Fridge")
-            }
-            .padding(.top, 24)
-
-            Spacer(minLength: 24)
-
-            VStack(spacing: 10) {
-                if cameraAvailable {
-                    Button {
-                        showingCamera = true
-                    } label: {
-                        Label("Take a Photo", systemImage: "camera")
-                    }
-                    .buttonStyle(.accentPill)
-                }
-                PhotosPicker(selection: $photoItem, matching: .images) {
-                    Label("Choose from Photos", systemImage: "photo.on.rectangle")
-                }
-                .buttonStyle(.outlinePill)
-                Button("Try the Sample Fridge", action: scanSample)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(Theme.accentText)
-                    .frame(height: 44)
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 8)
-        .padding(.bottom, 12)
-        .background(Theme.bg.ignoresSafeArea())
-    }
-
-    // MARK: Photo and results
-
-    private var photoScreen: some View {
-        VStack(spacing: 0) {
-            ScanPhotoArea(
-                image: image,
-                items: scanned,
-                showPins: showPins && !isScanning,
-                isScanning: isScanning
-            )
-            .ignoresSafeArea(edges: .top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .overlay(alignment: .topLeading) {
-                GlassCircleButton(symbol: "xmark", label: "Close") { dismiss() }
-                    .padding(.leading, 16)
-                    .padding(.top, 4)
-            }
-
-            if !isScanning && !scanned.isEmpty {
-                resultsSheet
-                    .padding(.top, -26)
-                    .transition(.move(edge: .bottom))
+                ScanCloseButton(onSurface: session.showsSurface) { close() }
             }
         }
-        .background(Color.black.ignoresSafeArea())
-        .animation(.spring(duration: 0.35), value: isScanning)
-        .animation(.spring(duration: 0.35), value: expanded)
+        .animation(PilotMotion.gated(PilotMotion.select, effectsOn: effectsOn, reduceMotion: reduceMotion),
+                   value: session.stage)
+        .accessibilityAction(.escape) { close() }
+        .photosPicker(isPresented: $session.isShowingLibrary, selection: $pickerItem, matching: .images)
+        .onChange(of: pickerItem) { _, item in
+            guard let item else { return }
+            pickerItem = nil
+            session.libraryPicked(item)
+        }
+        .sheet(isPresented: $session.isShowingSettings, onDismiss: { session.settingsClosed() }) {
+            // It brings its own `[.large]`, `.pilotSheet()` and NavigationStack, and opens at the top (7.3).
+            SettingsView()
+        }
+        .sheet(item: $session.editing) { target in
+            editor(for: target)
+        }
+        // Everything inside is light; the preferred scheme below only sets the status bar.
+        .environment(\.colorScheme, .light)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+        .tint(PilotColor.ink)
+        .preferredColorScheme(wantsWhiteStatusBar && settledWhite ? .dark : .light)
+        .task { await session.start() }
+        .task(id: wantsWhiteStatusBar) { await settleStatusBar() }
+        .onChange(of: session.stage) { _, stage in announce(stage) }
+        .onDisappear { session.cancel() }
     }
 
-    private var resultsSheet: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Capsule()
-                .fill(Theme.inkTertiary.opacity(0.5))
-                .frame(width: 36, height: 5)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 8)
+    // MARK: Presentations
 
-            HStack(alignment: .firstTextBaseline) {
-                Text("\(scanned.count) Items Found")
-                    .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(Theme.ink)
-                Spacer()
-                Button(expanded ? "Done" : "Review") { expanded.toggle() }
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(Theme.accentText)
+    @ViewBuilder private func editor(for target: ScanEditTarget) -> some View {
+        if let item = session.item(target.id) {
+            ScanItemEditor(item: item, crop: session.crops[target.id]) { changed in
+                session.update(changed)
             }
-            .padding(.top, 10)
-            Text(subtitle)
-                .font(.system(size: 15))
-                .foregroundStyle(Theme.inkSecondary)
-                .padding(.top, 2)
-
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach($scanned) { $item in
-                        Button {
-                            item.include.toggle()
-                        } label: {
-                            ScannedItemRow(item: item)
-                        }
-                        .buttonStyle(.plain)
-                        if item.id != scanned.last?.id {
-                            Rectangle()
-                                .fill(Theme.line)
-                                .frame(height: 1)
-                                .padding(.leading, 70)
-                        }
-                    }
-                }
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .padding(.top, 14)
-                .padding(.bottom, 8)
-            }
-            .scrollIndicators(.hidden)
-
-            Button(selectedCount == 0 ? "Choose Items to Add" : "Add \(selectedCount) to Kitchen", action: addSelected)
-                .buttonStyle(.darkPill)
-                .disabled(selectedCount == 0)
-                .padding(.top, 4)
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
-        .containerRelativeFrame(.vertical) { length, _ in
-            length * (expanded ? 0.8 : 0.5)
-        }
-        .background(
-            Theme.bg,
-            in: UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
-        )
-        .background(alignment: .bottom) {
-            Theme.bg
-                .frame(height: 60)
-                .ignoresSafeArea(edges: .bottom)
         }
     }
 
-    private var subtitle: String {
-        let soon = scanned.filter { (1...2).contains($0.shelfLifeDays) }.count
-        if soon > 0 {
-            return soon == 1 ? "1 needs using soon. Tap any item to leave it out." : "\(soon) need using soon. Tap any item to leave it out."
-        }
-        return summary.isEmpty ? "Tap any item to leave it out." : summary
+    /// White over the camera and the photos; dark over the surface and while anything is presented over the cover.
+    private var wantsWhiteStatusBar: Bool {
+        !session.showsSurface && !session.isShowingLibrary && !session.isShowingSettings && session.editing == nil
     }
 
-    private var errorIsPresented: Binding<Bool> {
-        Binding(
-            get: { errorMessage != nil },
-            set: { if !$0 { errorMessage = nil } }
-        )
+    private func settleStatusBar() async {
+        let wanted = wantsWhiteStatusBar
+        if wanted {
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled else { return }
+        }
+        settledWhite = wanted
     }
 
     // MARK: Actions
 
-    @MainActor
-    private func loadPhoto(_ item: PhotosPickerItem?) async {
-        guard let item else { return }
-        // Clear the selection so picking the same photo again (e.g. after an error) triggers a new scan.
-        photoItem = nil
-        do {
-            guard let data = try await item.loadTransferable(type: Data.self),
-                  let photo = UIImage(data: data) else {
-                errorMessage = "That photo couldn't be opened."
-                return
-            }
-            scan(photo)
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    private func scan(_ photo: UIImage) {
-        guard let jpeg = ImagePrep.jpegForUpload(photo) else {
-            errorMessage = "That photo couldn't be prepared for upload."
-            return
-        }
-        image = photo
-        usingSample = false
-        runScan(jpeg: jpeg, pinsAllowed: true)
-    }
-
-    private func scanSample() {
-        image = nil
-        usingSample = true
-        // With a real key the AI reads the sample photo like any other and pins what it finds.
-        let jpeg = KitchenAI.isUsingDemo ? nil : UIImage(named: ScanPhotoArea.sampleAsset).flatMap { ImagePrep.jpegForUpload($0) }
-        runScan(jpeg: jpeg, pinsAllowed: true)
-    }
-
-    private func runScan(jpeg: Data?, pinsAllowed: Bool) {
-        if let reason = membership.paywallReason(for: .photoScan) {
-            errorMessage = reason.message
-            return
-        }
-        scanned = []
-        summary = ""
-        expanded = false
-        showPins = false
-        isScanning = true
-        Task {
-            do {
-                let ai = KitchenAI.make()
-                let result = try await ai.scanGroceries(jpeg: jpeg)
-                if !ai.isDemo {
-                    membership.charge(.photoScan)
-                }
-                scanned = result.items
-                summary = result.summary
-                // Demo answers describe the sample photo, so their positions don't fit the user's own photo.
-                showPins = pinsAllowed && !ai.isDemo
-                if result.items.isEmpty {
-                    errorMessage = "No groceries found in that photo. Try a clearer shot."
-                }
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-            isScanning = false
-            if scanned.isEmpty {
-                image = nil
-                usingSample = false
-            }
-        }
-    }
-
-    private func addSelected() {
-        for item in scanned where item.include {
-            KitchenStore.stock(
-                name: item.name,
-                quantity: item.quantity > 0 ? item.quantity : 1,
-                unit: item.unit,
-                category: item.foodCategory,
-                location: item.storage,
-                shelfLifeDays: item.shelfLifeDays,
-                in: context
-            )
+    /// "Add <n> to Kitchen" (7.4): the cover closes at the tap and the session saves behind it (spec (h7): the scan's
+    /// "Add" dismisses before the save completes). The save is not part of the session's cancellable work, so closing
+    /// does not stop it; the screen below shows the toast when it lands (`ScanEvents.didAdd`).
+    private func add() {
+        guard session.canAdd else { return }
+        let saving = session
+        let store = context
+        Task { @MainActor in
+            await saving.add(in: store)
         }
         dismiss()
     }
-}
 
-/// The scanned photo filling the screen, with a pin on each item the AI located.
-struct ScanPhotoArea: View {
-    static let sampleAsset = "scan-sample-fridge"
-
-    let image: UIImage?
-    let items: [ScannedItem]
-    let showPins: Bool
-    let isScanning: Bool
-
-    private var pixelSize: CGSize {
-        image?.size ?? UIImage(named: Self.sampleAsset)?.size ?? CGSize(width: 1, height: 1)
+    /// Closing the cover at any point cancels what is in flight (7.2).
+    private func close() {
+        session.cancel()
+        dismiss()
     }
 
+    /// 7.5 Camera access is off: the app's page in the Settings app.
+    private func openSystemSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        openURL(url)
+    }
+
+    /// VoiceOver hears each new state: the phase, the message head or what was found.
+    private func announce(_ stage: ScanStage) {
+        guard let text = ScanGroceriesView.announcement(for: stage, count: session.items.count,
+                                                        isSample: session.isSample) else { return }
+        AccessibilityNotification.Announcement(text).post()
+    }
+
+    static func announcement(for stage: ScanStage, count: Int, isSample: Bool) -> String? {
+        switch stage {
+        case .starting, .camera, .library:
+            return nil
+        case .working(let phase):
+            return phase.head
+        case .stopped:
+            return ScanText.stoppedHead
+        case .needsKey:
+            return ScanText.needsKeyHead
+        case .keySaved:
+            return ScanText.keySavedHead
+        case .failed:
+            return ScanText.failedHead
+        case .photoProblem:
+            return ScanText.unopenedHead
+        case .cameraOff:
+            return ScanText.cameraOffHead
+        case .found:
+            return isSample ? ScanText.sampleBanner + " " + ScanText.foundHead(count) : ScanText.foundHead(count)
+        case .nothingFound:
+            return ScanText.nothingHead
+        }
+    }
+}
+
+// MARK: - Behind the panel
+
+/// The camera (7.1), the photo (7.2 to 7.5), the sample's surface (7.4) or black.
+private struct ScanBackdrop: View {
+    let session: ScanSession
+    let metrics: ScanMetrics
+
+    @AppStorage(Effects.settingKey) private var effectsOn = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                photo
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-                    .clipped()
-
-                if showPins {
-                    ForEach(items) { item in
-                        if let point = item.pinPosition, let placed = place(point, in: proxy.size) {
-                            ScanPin(item: item)
-                                .fixedSize()
-                                .position(placed)
-                                .opacity(item.include ? 1 : 0.45)
-                        }
-                    }
-                }
-
-                if isScanning {
-                    Color.black.opacity(0.35)
-                    HStack(spacing: 10) {
-                        ProgressView()
-                            .tint(Theme.ink)
-                        Text("Reading your groceries…")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(Theme.ink)
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
-                    .background(.ultraThinMaterial, in: Capsule())
-                }
+        ZStack(alignment: .top) {
+            if session.showsSurface {
+                PilotColor.surface.ignoresSafeArea()
+            } else {
+                ScanScrim.backdrop.ignoresSafeArea()
+            }
+            if session.showsCamera {
+                KitchenCameraView(
+                    showsControls: session.stage == .camera,
+                    still: session.cameraStill,
+                    onShutter: { session.shutterTapped() },
+                    onPhoto: { data in session.cameraFinished(data) },
+                    onLibrary: { session.chooseFromPhotos() },
+                    onSample: { session.runSample() },
+                    onDenied: { session.cameraDenied() },
+                    onUnavailable: { session.cameraUnavailable() }
+                )
+                .transition(.opacity)
+            } else if session.showsPhoto, let photo = session.photo {
+                ScanPhotoLayer(photo: photo, session: session, metrics: metrics)
+                    .transition(.opacity)
             }
         }
-        .background(Color.black)
-    }
-
-    @ViewBuilder
-    private var photo: some View {
-        if let image {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFill()
-        } else {
-            Image(Self.sampleAsset)
-                .resizable()
-                .scaledToFill()
-        }
-    }
-
-    /// Maps a 0–1 point in the photo to the screen, accounting for the aspect-fill crop.
-    private func place(_ point: CGPoint, in frame: CGSize) -> CGPoint? {
-        let size = pixelSize
-        guard size.width > 0, size.height > 0 else { return nil }
-        let scale = max(frame.width / size.width, frame.height / size.height)
-        let shown = CGSize(width: size.width * scale, height: size.height * scale)
-        let x = (frame.width - shown.width) / 2 + point.x * shown.width
-        let y = (frame.height - shown.height) / 2 + point.y * shown.height
-        guard x >= 24, x <= frame.width - 24, y >= 60, y <= frame.height - 40 else { return nil }
-        return CGPoint(x: x, y: y)
+        // The frozen camera hands over to the photo with a fade (at once with Effects off).
+        .animation(PilotMotion.gated(PilotMotion.fade, effectsOn: effectsOn, reduceMotion: reduceMotion),
+                   value: session.showsCamera)
     }
 }
 
-/// "Salmon · use tomorrow" label on the photo.
-struct ScanPin: View {
-    let item: ScannedItem
-
-    private var urgent: Bool { (1...2).contains(item.shelfLifeDays) }
-
-    private var text: String {
-        if item.shelfLifeDays == 1 {
-            return "\(item.name) · use tomorrow"
-        }
-        if item.quantity > 1 && item.unit.isEmpty {
-            return "\(item.name) · \(Quantity.format(item.quantity, unit: ""))"
-        }
-        return item.name
-    }
+/// The 1600 px photo across the top, `scaledToFill`, down to 48 under the panel's top (7.2), under the 100 pt top
+/// scrim; on success, a box and a tag around each found item (7.4).
+private struct ScanPhotoLayer: View {
+    let photo: ScanPhoto
+    let session: ScanSession
+    let metrics: ScanMetrics
 
     var body: some View {
-        HStack(spacing: 7) {
-            Circle()
-                .fill(urgent ? Theme.accent : Color.white)
-                .frame(width: 10, height: 10)
-                .overlay(Circle().strokeBorder(Color.white, lineWidth: urgent ? 2 : 0))
-            Text(text)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.white)
+        let frame = CGSize(width: metrics.width, height: metrics.photoHeight)
+        VStack(spacing: 0) {
+            Image(uiImage: photo.image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: frame.width, height: frame.height)
+                .clipped()
+                .accessibilityIgnoresInvertColors()
+                .overlay(alignment: .top) {
+                    LinearGradient(colors: [ScanScrim.top, ScanScrim.top.opacity(0)], startPoint: .top,
+                                   endPoint: .bottom)
+                        .frame(height: ScanScrim.topHeight)
+                }
+                .overlay(alignment: .topLeading) {
+                    if session.stage == .found {
+                        ScanPhotoBoxes(items: session.items, imageSize: photo.image.size, frame: frame,
+                                       visibleBottom: metrics.fullHeight - metrics.compact)
+                            .transition(.opacity)
+                    }
+                }
+            Spacer(minLength: 0)
         }
-        .padding(.leading, 7)
-        .padding(.trailing, 11)
-        .padding(.vertical, 6)
-        .background(Color.black.opacity(0.5), in: Capsule())
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
     }
 }
 
-/// One found item in the results sheet.
-struct ScannedItemRow: View {
-    let item: ScannedItem
+// MARK: - The panel
 
-    private var urgent: Bool { (1...2).contains(item.shelfLifeDays) }
+/// The bottom panel for the stage: the reading and message panels (7.2, 7.3, 7.5, "Nothing found") or the found
+/// items (7.4). It slides up when it first appears; between stages only its content cross-fades.
+private struct ScanPanelArea: View {
+    let session: ScanSession
+    let metrics: ScanMetrics
+    let onAdd: () -> Void
+    let onOpenSystemSettings: () -> Void
+
+    @AppStorage(Effects.settingKey) private var effectsOn = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 12) {
-            CategoryIcon(category: item.foodCategory, size: 44)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.name)
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(Theme.ink)
-                Text(item.detailLine)
-                    .font(.system(size: 13))
-                    .foregroundStyle(urgent ? Theme.accentText : Theme.inkSecondary)
-                    .lineLimit(1)
+        if hasPanel {
+            ZStack(alignment: .bottom) {
+                if session.stage == .found {
+                    ScanResultsPanel(session: session, metrics: metrics, onAdd: onAdd)
+                        .transition(.opacity)
+                } else {
+                    ScanPanel(minHeight: metrics.compactInside, maxHeight: metrics.largeInside) {
+                        ScanStagePanel(session: session, onOpenSystemSettings: onOpenSystemSettings)
+                    }
+                    .transition(.opacity)
+                }
             }
-            Spacer(minLength: 8)
-            CheckCircle(isOn: item.include)
+            .transition(arrival)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(item.include ? .isSelected : [])
+    }
+
+    private var hasPanel: Bool {
+        switch session.stage {
+        case .starting, .camera:
+            return false
+        case .library, .cameraOff, .working, .stopped, .needsKey, .keySaved, .failed, .photoProblem, .found,
+             .nothingFound:
+            return true
+        }
+    }
+
+    /// Up from the bottom like a sheet; a fade under Reduce Motion.
+    private var arrival: AnyTransition {
+        PilotMotion.isFull(effectsOn: effectsOn, reduceMotion: reduceMotion)
+            ? AnyTransition.move(edge: .bottom)
+            : AnyTransition.opacity
     }
 }
 
-/// Small white tile on the scan start screen.
-struct ScanKindTile: View {
-    let symbol: String
-    let title: String
+/// The close button (xmark in the leading 44, at x 8 under the status bar, 7.1): white over the camera and photos,
+/// ink over the sample's surface.
+private struct ScanCloseButton: View {
+    let onSurface: Bool
+    let action: () -> Void
 
     var body: some View {
-        VStack(spacing: 8) {
-            Image(systemName: symbol)
-                .font(.system(size: 20, weight: .regular))
-                .foregroundStyle(Theme.accentText)
-                .frame(width: 44, height: 44)
-                .background(Theme.accentSoft, in: Circle())
-            Text(title)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(Theme.ink)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 16)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        PilotIconButton(.close, label: ScanText.close, color: onSurface ? PilotColor.ink : PilotColor.onInk,
+                        action: action)
+            .padding(.leading, PilotSpace.s)
     }
 }

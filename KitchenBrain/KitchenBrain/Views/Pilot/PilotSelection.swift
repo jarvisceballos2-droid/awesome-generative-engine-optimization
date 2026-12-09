@@ -116,6 +116,8 @@ struct VoteCard: View {
     let me: PersonRef
     let isMine: Bool
     let burst: [String]              // [🤤, the dish's emoji, my reaction ?? 😋] (2.5)
+    /// What a photo fades in over: the dish's tint ground.
+    var placeholder: Color = PilotColor.surface
     let action: () -> Void
 
     @State private var restColumn: CGFloat = 54      // measured text columns: 22 + 4 + 28 for one line at rest
@@ -136,7 +138,8 @@ struct VoteCard: View {
             taps += 1
             action()
         } label: {
-            VoteCardMorph(p: isMine ? 1 : 0, h0: h0, h1: h1, media: media, lifted: effectsOn, full: full) {
+            VoteCardMorph(p: isMine ? 1 : 0, h0: h0, h1: h1, media: media, placeholder: placeholder,
+                          lifted: effectsOn, full: full) {
                 column(mine: isMine)
             } decoration: {
                 decoration
@@ -326,6 +329,7 @@ private struct VoteCardMorph<Column: View, Decoration: View>: View, Animatable {
     let h0: CGFloat
     let h1: CGFloat
     let media: DishMedia
+    let placeholder: Color
     let lifted: Bool                          // Effects on: the selected shadow
     let full: Bool
     @ViewBuilder let column: () -> Column
@@ -346,7 +350,7 @@ private struct VoteCardMorph<Column: View, Decoration: View>: View, Animatable {
         ZStack(alignment: .topLeading) {
             PilotSurface(shape: AnyShape(shape), color: pressed && !full && c == 0 ? PilotColor.surface2 : PilotColor.surface)
             shape.fill(PilotColor.selectedFill).opacity(c)                   // #F5F5F5 -> #FFFFFF, linear in p
-            DishMediaView(media, corners: corners)
+            DishMediaView(media, corners: corners, placeholder: placeholder)
                 .frame(width: g.mediaSize.width, height: g.mediaSize.height)
                 .offset(x: g.mediaInset, y: g.mediaInset)
             column()

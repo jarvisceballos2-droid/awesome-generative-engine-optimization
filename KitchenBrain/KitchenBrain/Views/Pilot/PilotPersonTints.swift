@@ -41,6 +41,18 @@ enum PersonTints {
         if assigned != stored {
             defaults.set(assigned, forKey: defaultsKey)
         }
+        return tints(memberIDs, from: assigned)
+    }
+
+    /// The colours `resolve` would give, read without writing: for a view's first frame (its init, which runs again
+    /// on every parent update). Call `resolve` once on appear to store them.
+    static func peek(_ memberIDs: [UUID], cook: UUID?, defaults: UserDefaults = .standard) -> [UUID: PersonTint] {
+        guard !memberIDs.isEmpty else { return [:] }
+        let assigned = assign(memberIDs.map(\.uuidString), cook: cook?.uuidString, stored: storedMap(defaults))
+        return tints(memberIDs, from: assigned)
+    }
+
+    private static func tints(_ memberIDs: [UUID], from assigned: [String: Int]) -> [UUID: PersonTint] {
         var out: [UUID: PersonTint] = [:]
         for id in memberIDs {
             out[id] = PersonTint(rawValue: assigned[id.uuidString] ?? 0) ?? .honey

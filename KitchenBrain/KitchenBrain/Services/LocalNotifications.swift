@@ -79,8 +79,16 @@ enum PollReminder {
     }
 
     private static func identifier(for pollID: UUID) -> String {
-        "kitchenbrain.poll.\(pollID.uuidString)"
+        "\(identifierPrefix)\(pollID.uuidString)"
     }
+
+    /// The poll a reminder's request identifier names ("kitchenbrain.poll.<uuid>"); nil for any other request.
+    static func pollID(fromIdentifier identifier: String) -> UUID? {
+        guard identifier.hasPrefix(identifierPrefix) else { return nil }
+        return UUID(uuidString: String(identifier.dropFirst(identifierPrefix.count)))
+    }
+
+    private static let identifierPrefix = "kitchenbrain.poll."
 }
 
 /// The daily use-it-up reminder. `reschedule` removes any pending one, then, when `UseItText.settingKey` is on and
@@ -128,9 +136,17 @@ enum UseItReminder {
     }
 }
 
-/// Shows banners and plays the sound while the app is open. `install()` once at launch.
+/// Shows banners and plays the sound while the app is open, and opens the poll when its reminder is tapped (screens
+/// spec 5.7). `install()` once at launch.
 final class TimerNotifications: NSObject, UNUserNotificationCenterDelegate {
     static let shared = TimerNotifications()
+
+    /// Posted on the main actor when a poll reminder is tapped, after `pendingPollID` is set. ContentView moves the id
+    /// into its router (`openPollID`) and shows Tonight, which opens the poll.
+    static let openPoll = Notification.Name("kitchenbrain.openPoll")
+
+    /// The poll whose reminder was tapped, until ContentView takes it (on appear, or on `openPoll`).
+    @MainActor static var pendingPollID: UUID?
 
     /// Sets `UNUserNotificationCenter.current().delegate = shared`.
     static func install() {
@@ -140,6 +156,18 @@ final class TimerNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// Calls `completionHandler([.banner, .sound, .list])`.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .sound, .list])
+    }
+
+    /// A tapped poll reminder ("kitchenbrain.poll.<uuid>") stores its poll in `pendingPollID` on the main actor and
+    /// posts `openPoll`. Any other notification only opens the app. The completion handler is always called.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        if let pollID = PollReminder.pollID(fromIdentifier: response.notification.request.identifier) {
+            Task { @MainActor in
+                TimerNotifications.pendingPollID = pollID
+                NotificationCenter.default.post(name: TimerNotifications.openPoll, object: nil)
+            }
+        }
+        completionHandler()
     }
 }
 

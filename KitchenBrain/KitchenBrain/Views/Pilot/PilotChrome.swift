@@ -67,7 +67,8 @@ struct PilotTabBar: View {
         .contentShape(Rectangle())
     }
 
-    /// The frying pan on Tonight (DECISION 3.17: SF Symbols 5 has no cooking pot).
+    /// Tonight draws the mockups' cooking pot (Phosphor, the brand-tab-pot and brand-tab-pot-fill imagesets) through
+    /// PilotSymbol; SF Symbols' frying pan is only its fallback (PilotIcons.swift).
     static func icon(_ tab: AppTab, on: Bool) -> PilotIcon {
         switch tab {
         case .tonight: return on ? .tabTonightOn : .tabTonight

@@ -98,13 +98,32 @@ struct FreshnessMeter: View {
 /// a wide salmon crop never pushes the row past the margins.
 struct KitchenItemColumn: View {
     let name: String
-    let crop: UIImage
+    let media: DishMedia
     let freshness: Freshness
     var useFirst: Bool = false
 
+    /// `.photo` for a scan crop, `.tile` for a drawn item (screens spec 6.1).
+    init(name: String, media: DishMedia, freshness: Freshness, useFirst: Bool = false) {
+        self.name = name
+        self.media = media
+        self.freshness = freshness
+        self.useFirst = useFirst
+    }
+
+    /// A crop; an empty UIImage (no photo) shows the item's art (KitchenItemPicture).
+    init(name: String, crop: UIImage, freshness: Freshness, useFirst: Bool = false) {
+        self.init(name: name, media: .photo(crop), freshness: freshness, useFirst: useFirst)
+    }
+
+    /// The crop: the photo; an empty UIImage for a tile.
+    var crop: UIImage {
+        if case let .photo(image, _) = media { return image }
+        return UIImage()
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            KitchenItemPicture(name: name, crop: crop, cornerRadius: PilotRadius.card)
+            KitchenItemMedia(name: name, media: media, cornerRadius: PilotRadius.card)
                 .frame(maxWidth: .infinity)
                 .frame(height: 96)
                 .pilotLit(useFirst)
@@ -134,12 +153,30 @@ struct KitchenItemColumn: View {
 /// With no crop (an empty UIImage) the same 80 x 64 frame shows the item's art (motif-map.md 6).
 struct FridgeItem: View {
     let name: String
-    let crop: UIImage
+    let media: DishMedia
     var count: String? = nil
+
+    /// `.photo` for a scan crop, `.tile` for a drawn item (screens spec 6.1).
+    init(name: String, media: DishMedia, count: String? = nil) {
+        self.name = name
+        self.media = media
+        self.count = count
+    }
+
+    /// A crop; an empty UIImage (no photo) shows the item's art (KitchenItemPicture).
+    init(name: String, crop: UIImage, count: String? = nil) {
+        self.init(name: name, media: .photo(crop), count: count)
+    }
+
+    /// The crop: the photo; an empty UIImage for a tile.
+    var crop: UIImage {
+        if case let .photo(image, _) = media { return image }
+        return UIImage()
+    }
 
     var body: some View {
         VStack(spacing: 6) {
-            KitchenItemPicture(name: name, crop: crop, cornerRadius: PilotRadius.small)
+            KitchenItemMedia(name: name, media: media, cornerRadius: PilotRadius.small)
                 .frame(width: 80, height: 64)
                 .overlay(alignment: .bottomLeading) { if let count { PhotoTag(count, size: .small).padding(4) } }
             Text(name).pilotText(.caption).foregroundStyle(PilotColor.ink).lineLimit(1).frame(width: 96)
@@ -215,6 +252,24 @@ struct KitchenItemPicture: View {
             DishTile(found, cornerRadius: cornerRadius)
         case .glyph:
             KitchenGlyphTile(symbol: CategoryGuesser.guess(name).symbol, cornerRadius: cornerRadius)
+        }
+    }
+}
+
+/// The media of a use-first column or a fridge item (screens spec 6.1): a photo with pixels and a tile go through
+/// DishMediaView as given; a photo with no pixels (an empty UIImage) is no photo, so the item's art shows instead
+/// (KitchenItemPicture: its motif, else its category glyph).
+private struct KitchenItemMedia: View {
+    let name: String
+    let media: DishMedia
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        switch media {
+        case let .photo(image, _) where !KitchenItemArt.hasPixels(image.size):
+            KitchenItemPicture(name: name, crop: nil, cornerRadius: cornerRadius)
+        case .photo, .tile:
+            DishMediaView(media, cornerRadius: cornerRadius)
         }
     }
 }

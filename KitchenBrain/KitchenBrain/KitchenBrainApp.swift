@@ -34,15 +34,17 @@ struct KitchenBrainApp: App {
         }
     }
 
+    /// The first-run gate (screens spec 1.1) shows the intro and the household setup until the household is set up,
+    /// then the tabs. A screenshot shot (DEBUG, KB_SHOT) replaces both.
     var body: some Scene {
         WindowGroup {
             #if DEBUG
             Group {
-                if let shot = ShotHarness.requested { ShotHarness.view(for: shot) } else { ContentView(storeOutcome: storeOutcome) }
+                if let shot = ShotHarness.requested { ShotHarness.view(for: shot) } else { FirstRunGate { ContentView(storeOutcome: storeOutcome) } }
             }
             .task { await ShotHarness.signalReady() }
             #else
-            ContentView(storeOutcome: storeOutcome)
+            FirstRunGate { ContentView(storeOutcome: storeOutcome) }
             #endif
         }
         .modelContainer(container)

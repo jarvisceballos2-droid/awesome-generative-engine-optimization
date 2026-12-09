@@ -1,613 +1,832 @@
-import SwiftUI
+// RecipeDetailView.swift
+// Kitchen Brain, direction "Pilot": the recipe (08), screens spec 8.1. Package V3a.
+// `RecipeDetailView(draft:saved:)` keeps its init; `onCooked` is an added parameter with a default. Presented with
+// `.fullScreenCover`; it holds cooking mode (CookingModeView.swift) and "We cooked this" (CookedSheet.swift).
+// Built from the V0 components and tokens; the shared parts are in RecipeDetailParts.swift, the words in
+// RecipeScreenText.swift (Foundation only, tested on Linux).
+//
+// DECISION (8.1, the 05 still): the status bar is light over a photo hero and dark over a tile, as Scan does it (7):
+// everything inside is drawn light, and the cover's preferred scheme only picks the status bar. It turns dark once the
+// bar is solid and while a sheet or cover is up (and 450 ms after it goes), so nothing presented from here is dark.
+
+import Combine
 import SwiftData
+import SwiftUI
 import UIKit
 
-/// Full recipe: big photo, white sheet with stats, ingredients and method, and a "Start Cooking" bar.
-/// Works for a fresh idea and for a saved recipe. Present it full screen; it has its own back button.
+/// The whole dish: what it needs, who it fits, how to make it.
 struct RecipeDetailView: View {
-    @Environment(\.modelContext) private var context
-    @Environment(\.dismiss) private var dismiss
-    @Query private var groceries: [GroceryItem]
-    @Query private var savedRecipes: [Recipe]
-
     let draft: RecipeDraft
     let saved: Recipe?
+    /// Where the recipe was opened shows the "We cooked this" toast (8.3 step 6). When set, the recipe closes once
+    /// cooking is done and hands its toast here; when nil, the recipe stays open and shows the toast itself.
+    let onCooked: ((PilotToastItem) -> Void)?
 
-    @State private var servings: Int
-    @State private var toast: String?
-    @State private var paywall: PaywallReason?
-    @State private var cooking = false
-
-    private var membership: Membership { .shared }
-
-    init(draft: RecipeDraft, saved: Recipe?) {
+    init(draft: RecipeDraft, saved: Recipe?, onCooked: ((PilotToastItem) -> Void)? = nil) {
         self.draft = draft
         self.saved = saved
-        _servings = State(initialValue: max(draft.servings, 1))
+        self.onCooked = onCooked
+        let servings = RecipeScreenText.clampedServings(draft.servings)
+        _servings = State(initialValue: servings)
+        _model = State(initialValue: RecipeModel.unrefreshed(draft))
+        _shown = State(initialValue: draft.scaled(toServings: servings))
     }
 
-    /// The saved copy of this recipe, if there is one.
-    private var savedCopy: Recipe? {
-        savedRecipes.first { $0 === saved } ?? savedRecipes.first { $0.title == draft.title }
-    }
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(Effects.settingKey) private var effectsOn = true
+    @AppStorage(Household.storageKey) private var household = Household()
 
-    private var scale: Double {
-        Double(servings) / Double(max(draft.servings, 1))
-    }
+    @Query(sort: \PantryItem.name) private var pantry: [PantryItem]
+    @Query(sort: \GroceryItem.addedOn) private var groceries: [GroceryItem]
+    /// Oldest first, so the saved copy found by title is always the same one.
+    @Query(sort: \Recipe.createdOn) private var recipes: [Recipe]
 
-    private var onList: Set<String> {
-        Set(groceries.filter { !$0.isChecked }.map { $0.name.lowercased() })
-    }
+    /// The dish with fresh kitchen marks, its fit and the facts' rows (KB-08, KB-12).
+    @State private var model: RecipeModel
+    @State private var servings: Int
+    /// `model.current` at `servings` (KB-19, KB-23): what the page lists, shares, adds and cooks.
+    @State private var shown: RecipeDraft
+    /// The cookbook's own count (`m`), for the servings line; nil for an AI dish.
+    @State private var serves: Int? = nil
+    @State private var heroPhoto: UIImage? = nil
+    @State private var photoTried = false
+    /// Kitchen crops by `RecipeCropWant.key`.
+    @State private var crops: [String: UIImage] = [:]
+    @State private var barSolid = false
+    /// The status bar's height, read from where the hero sits as the page opens.
+    @State private var safeTop: CGFloat = 0
+    @State private var showsDays = false
+    @State private var cover: RecipeCover? = nil
+    /// False while a sheet or cover is up and for 450 ms after it goes: the status bar stays dark meanwhile.
+    @State private var presentationSettled = true
+    /// The dish as it was when "Start cooking" was tapped.
+    @State private var cookingDish: RecipeDraft? = nil
+    /// Handed up by cooking mode once "We cooked this" is done.
+    @State private var finishedToast: PilotToastItem? = nil
+    @State private var toast: PilotToastItem? = nil
 
-    private var nextDays: [Date] {
-        let today = Calendar.current.startOfDay(for: .now)
-        return (0..<7).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: today) }
-    }
+    private static let space = NamedCoordinateSpace.named("recipe.page")
+    private static let whoAnchor = "recipe.who"
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                Color.clear
-                    .frame(height: 400)
-                    .overlay { DishPhoto(title: draft.title) }
-                    .clipped()
-                sheet
-                    .padding(.top, -30)
-            }
-        }
-        .ignoresSafeArea(edges: .top)
-        .background(Theme.card)
-        .overlay(alignment: .top) { topButtons }
-        .safeAreaInset(edge: .bottom) { cookBar }
-        .fullScreenCover(isPresented: $cooking) {
-            CookingModeView(title: draft.title, steps: draft.steps)
-        }
-        .sheet(item: $paywall) { reason in
-            PlansView(reason: reason)
-        }
-        .toast($toast)
-        .preferredColorScheme(.light)
+        presentingPage
+            .modifier(RecipeRootStyle(lightStatusBar: showsLightStatusBar))
     }
 
-    // MARK: Top
-
-    private var topButtons: some View {
-        HStack(spacing: 10) {
-            GlassCircleButton(symbol: "chevron.left", label: "Back") { dismiss() }
-            Spacer()
-            ShareLink(item: shareText) {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .frame(width: 40, height: 40)
-                    .background(.ultraThinMaterial, in: Circle())
+    /// The page with its toast, footer, loads and the scan's listener.
+    private var livePage: some View {
+        let key = refreshKey
+        return page
+            .pilotToast($toast)
+            .safeAreaInset(edge: .bottom) { footer }
+            .onChange(of: key, initial: true) { _, newKey in refresh(newKey) }
+            .onReceive(NotificationCenter.default.publisher(for: ScanEvents.didAdd).receive(on: RunLoop.main)) { note in
+                scanAdded(note)
             }
-            .accessibilityLabel("Share recipe")
-            GlassCircleButton(
-                symbol: savedCopy == nil ? "bookmark" : "bookmark.fill",
-                label: savedCopy == nil ? "Save recipe" : "Remove from saved",
-                action: toggleSaved
-            )
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
+            .task(id: photoName) { await loadPhoto() }
+            .task(id: draft.title) { await loadServes() }
+            .task(id: cropWants) { await loadCrops() }
     }
 
-    // MARK: Sheet
+    /// The sheet and covers the recipe presents, and the status bar settling after them.
+    private var presentingPage: some View {
+        livePage
+            .onChange(of: isPresenting) { _, now in
+                if now { presentationSettled = false }
+            }
+            .task(id: isPresenting) { await settlePresentation() }
+            .sheet(isPresented: $showsDays) { daySheet }
+            .fullScreenCover(item: $cover, onDismiss: coverClosed) { which in coverView(which) }
+            .sensoryFeedback(trigger: servings) { _, _ in Effects.feedback(.selection) }
+    }
 
-    private var sheet: some View {
+    // MARK: - Page
+
+    private var page: some View {
+        ZStack(alignment: .top) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    content(proxy: proxy)
+                }
+                .ignoresSafeArea(edges: .top)
+            }
+            topBar
+        }
+        .coordinateSpace(Self.space)
+        .background(PilotColor.canvas.ignoresSafeArea())
+    }
+
+    private func content(proxy: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            SmallCaps("\(MealType.forNow.label) for \(servings) · \(draft.kindLabel)", color: Theme.accentText)
-            Text(draft.title)
-                .font(Theme.serif(32))
-                .foregroundStyle(Theme.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 6)
-            if !draft.summary.isEmpty {
-                Text(draft.summary)
-                    .font(.system(size: 15))
-                    .foregroundStyle(Theme.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
+            heroArea
+            titleBlock
+                .padding(.top, PilotSpace.l)
+            RecipeFactsBlock(dish: shown, fit: model.fit, household: household, thumbs: model.thumbs, crops: crops,
+                             kitchenIsEmpty: model.kitchenIsEmpty, toAdd: model.toAdd,
+                             onWho: { showWho(proxy) }, onAdd: addMissing, onScan: { cover = .scan })
+                .padding(.horizontal, PilotLayout.margin)
+                .padding(.top, PilotSpace.l)
+            servingsBlock
+                .padding(.top, PilotSpace.xl)
+            ingredientsBlock
+                .padding(.top, PilotSpace.xl)
+            whoBlock
+            methodBlock
+            tipBlock
+            PilotValueRow(title: RecipeScreenText.thisWeek,
+                          value: RecipeScreenText.weekValue(planned: savedCopy?.plannedFor, now: Date())) {
+                showsDays = true
             }
-            if let bridge = draft.bridge, !bridge.isEmpty {
-                Text(bridge)
-                    .font(Theme.serif(17).italic())
-                    .foregroundStyle(Theme.accentText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
-            }
+            .padding(.horizontal, PilotLayout.margin)
+            .padding(.top, PilotSpace.xl)
+        }
+        .padding(.bottom, PilotSpace.xl)
+    }
 
-            stats
-                .padding(.top, 18)
+    // MARK: Hero (3.6)
 
-            ingredients
-                .padding(.top, 24)
-
-            if !draft.adaptations.isEmpty {
-                tableNotes
-                    .padding(.top, 24)
-            }
-
-            planMenu
-                .padding(.top, 24)
-
-            method
-                .padding(.top, 28)
-
-            if !draft.tip.isEmpty {
-                tip
-                    .padding(.top, 20)
+    /// The photo for an exact title in the bundled set, else the dish's tile; a surface block while the photo loads.
+    /// An AI dish carries "New" under the top buttons (DECISION 8.1).
+    private var heroArea: some View {
+        ZStack(alignment: .topLeading) {
+            heroPicture
+            if draft.origin == .ai {
+                PhotoTag(RecipeScreenText.newTag)
+                    .padding(.leading, PilotLayout.margin)
+                    .padding(.top, safeTop + PilotLayout.navHeight + PilotSpace.s)
+                    .accessibilityHidden(true)
             }
         }
-        .padding(.horizontal, 22)
-        .padding(.top, 26)
-        .padding(.bottom, 24)
+        .frame(maxWidth: .infinity)
+        .frame(height: PilotLayout.heroHeight)
+        .clipped()
+        .background { heroTracker }
+        .animation(PilotMotion.gated(PilotMotion.fade, effectsOn: effectsOn, reduceMotion: reduceMotion),
+                   value: heroMedia == nil)
+    }
+
+    @ViewBuilder private var heroPicture: some View {
+        if let media = heroMedia {
+            DishHero(media: media, time: RecipeScreenText.heroTime(model.current),
+                     fromFridge: heroPhoto == nil ? fromFridge : nil, placeholder: model.art.tint.background)
+                .transition(.opacity)
+        } else {
+            PilotColor.surface
+                .frame(maxWidth: .infinity)
+                .frame(height: PilotLayout.heroHeight)
+                .accessibilityHidden(true)
+                .transition(.opacity)
+        }
+    }
+
+    private var photoName: String? { DishPhotos.asset(for: draft.title) }
+
+    private var heroMedia: DishMedia? {
+        if let heroPhoto { return .photo(heroPhoto, focus: UnitPoint(x: 0.5, y: 0.58)) }
+        if photoName != nil && !photoTried { return nil }
+        return .tile(model.art.motif, tint: model.art.tint)
+    }
+
+    /// The fridge group rides on a tile hero only: the dish's kitchen row with a photo, the expiring one first.
+    private var fromFridge: DishHero.FromFridge? {
+        guard let row = model.fridge, let file = row.photoFileName, !file.isEmpty,
+              let crop = crops[RecipeCropWant.fridge(file).key] else { return nil }
+        return DishHero.FromFridge(crop: crop, ingredient: RecipeScreenText.sentenceName(row.name))
+    }
+
+    /// Reads where the hero is: once it has scrolled under the top buttons, the bar turns solid canvas with ink.
+    private var heroTracker: some View {
+        GeometryReader { geometry in
+            let frame = geometry.frame(in: Self.space)
+            let covered = frame.maxY <= PilotLayout.navHeight
+            Color.clear
+                .onAppear {
+                    safeTop = max(0, -frame.minY)
+                    barSolid = covered
+                }
+                .onChange(of: covered) { _, now in
+                    withAnimation(PilotMotion.gated(PilotMotion.fade, effectsOn: effectsOn, reduceMotion: reduceMotion)) {
+                        barSolid = now
+                    }
+                }
+        }
+    }
+
+    // MARK: Status bar (8.1)
+
+    /// A sheet or cover is up over the recipe.
+    private var isPresenting: Bool { showsDays || cover != nil }
+
+    /// Light over a photo while the top bar is clear; dark over a tile or the loading block, once the bar is solid,
+    /// and while a sheet or cover is up or has just gone.
+    private var showsLightStatusBar: Bool {
+        heroPhoto != nil && !barSolid && !isPresenting && presentationSettled
+    }
+
+    /// A sheet or cover keeps the status bar dark until 450 ms after it goes, so it is never redrawn dark on its way
+    /// out (the delay Scan uses, 7). `presentationSettled` turns false as the presentation starts (`onChange`).
+    private func settlePresentation() async {
+        guard !isPresenting, !presentationSettled else { return }
+        try? await Task.sleep(for: .milliseconds(450))
+        guard !Task.isCancelled, !isPresenting else { return }
+        presentationSettled = true
+    }
+
+    // MARK: Top buttons
+
+    /// Back leading 8; share (a `ShareLink`) and more (a `Menu`) trailing 8. White over a photo, ink over a tile and
+    /// once the bar is solid.
+    private var topBar: some View {
+        let color: Color = heroPhoto != nil && !barSolid ? PilotColor.onInk : PilotColor.ink
+        let share = RecipeScreenText.shareText(shown)
+        return HStack(spacing: 0) {
+            PilotIconButton(.back, label: RecipeScreenText.back, color: color) { dismiss() }
+            Spacer(minLength: 0)
+            ShareLink(item: share) {
+                RecipeBarGlyph(icon: .share, color: color)
+            }
+            .buttonStyle(DimOnPressStyle())
+            .accessibilityLabel(Text(RecipeScreenText.shareRecipe))
+            Menu {
+                Button(isSaved ? RecipeScreenText.removeFromSaved : RecipeScreenText.saveRecipe, action: toggleSaved)
+                Button(RecipeScreenText.sheetHead) { showsDays = true }
+                ShareLink(RecipeScreenText.shareRecipe, item: share)
+            } label: {
+                RecipeBarGlyph(icon: .more, color: color)
+            }
+            .menuStyle(.button)
+            .buttonStyle(DimOnPressStyle())
+            .accessibilityLabel(Text(RecipeScreenText.more))
+        }
+        .padding(.horizontal, PilotSpace.s)
+        .frame(height: PilotLayout.navHeight)
+        .background {
+            if barSolid {
+                PilotColor.canvas
+                    .ignoresSafeArea(edges: .top)
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(PilotColor.hair).frame(height: PilotLine.hairline)
+                    }
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    // MARK: Title
+
+    /// The short title (title 28/32, up to 3 lines), the gloss in body ink 2 at +4, the summary in body ink at +8.
+    private var titleBlock: some View {
+        let parts = DishText.split(draft.title)
+        let summary = draft.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(parts.short)
+                .pilotText(.title)
+                .foregroundStyle(PilotColor.ink)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(Text("\(parts.short), \(RecipeScreenText.heroTime(model.current))"))
+                .accessibilityAddTraits(.isHeader)
+            if let gloss = parts.gloss, !gloss.isEmpty {
+                Text(gloss)
+                    .pilotText(.body)
+                    .foregroundStyle(PilotColor.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, PilotSpace.xs)
+            }
+            if !summary.isEmpty {
+                Text(summary)
+                    .pilotText(.body)
+                    .foregroundStyle(PilotColor.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, PilotSpace.s)
+            }
+        }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            Theme.card,
-            in: UnevenRoundedRectangle(topLeadingRadius: 30, topTrailingRadius: 30, style: .continuous)
+        .padding(.horizontal, PilotLayout.margin)
+    }
+
+    // MARK: Servings (KB-19)
+
+    private var servingsBlock: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            servingsHeader
+            servingsNote
+        }
+    }
+
+    /// `SectionHeader("Servings", kind: .label)` with minus, the number (600 17/22 tabular, 32 wide) and plus. One
+    /// adjustable element for VoiceOver.
+    private var servingsHeader: some View {
+        let atLeast = servings <= RecipeScreenText.servingsRange.lowerBound
+        let atMost = servings >= RecipeScreenText.servingsRange.upperBound
+        return SectionHeader(RecipeScreenText.servingsHead, kind: .label) {
+            HStack(spacing: 0) {
+                PilotIconButton(.minus, label: RecipeScreenText.fewerServings,
+                                color: atLeast ? PilotColor.ink2 : PilotColor.ink) {
+                    setServings(servings - 1)
+                }
+                .disabled(atLeast)
+                Text("\(servings)")
+                    .monospacedDigit()
+                    .pilotText(.label)
+                    .foregroundStyle(PilotColor.ink)
+                    .frame(width: 32)
+                PilotIconButton(.plus, label: RecipeScreenText.moreServings,
+                                color: atMost ? PilotColor.ink2 : PilotColor.ink) {
+                    setServings(servings + 1)
+                }
+                .disabled(atMost)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(RecipeScreenText.servingsHead))
+        .accessibilityValue(Text("\(servings)"))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment:
+                setServings(servings + 1)
+            case .decrement:
+                setServings(servings - 1)
+            @unknown default:
+                break
+            }
+        }
+    }
+
+    /// "Scaled for 5 (recipe serves 4)" in meta ink 2 at +4, or the quiet small "Make it for 5" in its place.
+    @ViewBuilder private var servingsNote: some View {
+        switch RecipeScreenText.servingsNote(servings: servings, serves: serves, plates: household.plates) {
+        case .none:
+            EmptyView()
+        case .line(let text):
+            Text(text)
+                .pilotText(.meta)
+                .foregroundStyle(PilotColor.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, PilotLayout.margin)
+                .padding(.top, PilotSpace.xs)
+        case .makeItFor(let plates):
+            Button(RecipeScreenText.makeItForLabel(plates)) { setServings(plates) }
+                .buttonStyle(.pilotQuiet(.small))
+                .padding(.vertical, -overhang(.tag))
+                .padding(.leading, PilotLayout.margin - PilotSpace.m)
+                .padding(.top, PilotSpace.xs)
+        }
+    }
+
+    // MARK: Ingredients
+
+    private var ingredientsBlock: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeader(RecipeScreenText.ingredientsHead)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(shown.ingredients) { ingredient in
+                    RecipeIngredientRow(ingredient: ingredient, onList: model.onList.contains(ingredient.id)) {
+                        addOne(ingredient)
+                    }
+                }
+            }
+            .padding(.horizontal, PilotLayout.margin)
+            .padding(.top, PilotSpace.xs)
+            if let label = RecipeScreenText.addMissingLabel(toAdd: model.toAdd) {
+                Button(label, action: addMissing)
+                    .buttonStyle(.pilotQuiet(.small))
+                    .padding(.vertical, -overhang(.tag))
+                    .padding(.leading, PilotLayout.margin - PilotSpace.m)
+                    .padding(.top, PilotSpace.m)
+            }
+        }
+    }
+
+    // MARK: Who can eat it (3.5)
+
+    @ViewBuilder private var whoBlock: some View {
+        if !model.fit.members.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                SectionHeader(RecipeScreenText.whoHead)
+                    .id(Self.whoAnchor)
+                VStack(alignment: .leading, spacing: PilotSpace.s) {
+                    ForEach(model.fit.members) { member in
+                        PollFact(name: TableText.names([member.memberID], in: household),
+                                 tint: model.tints[member.memberID] ?? .honey,
+                                 text: RecipeScreenText.fitWords(member))
+                    }
+                }
+                .padding(.horizontal, PilotLayout.margin)
+                .padding(.top, PilotSpace.m)
+                Text(TableText.footnote(household))
+                    .pilotText(.meta)
+                    .foregroundStyle(PilotColor.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, PilotLayout.margin)
+                    .padding(.top, PilotSpace.m)
+            }
+            .padding(.top, PilotSpace.xl)
+        }
+    }
+
+    // MARK: Method and tip
+
+    @ViewBuilder private var methodBlock: some View {
+        let steps = RecipeScreenText.cookSteps(draft.steps)
+        if !steps.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                SectionHeader(RecipeScreenText.methodHead)
+                VStack(alignment: .leading, spacing: PilotSpace.l) {
+                    ForEach(steps.indices, id: \.self) { index in
+                        RecipeMethodStep(number: index + 1, text: steps[index])
+                    }
+                }
+                .padding(.horizontal, PilotLayout.margin)
+                .padding(.top, PilotSpace.m)
+            }
+            .padding(.top, PilotSpace.xl)
+        }
+    }
+
+    @ViewBuilder private var tipBlock: some View {
+        let tip = draft.tip.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tip.isEmpty {
+            VStack(alignment: .leading, spacing: PilotSpace.xs) {
+                Text(RecipeScreenText.tipHead)
+                    .pilotText(.label)
+                    .foregroundStyle(PilotColor.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Text(tip)
+                    .pilotText(.body)
+                    .foregroundStyle(PilotColor.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, PilotLayout.margin)
+            .padding(.top, PilotSpace.l)
+        }
+    }
+
+    // MARK: Footer, sheets and covers
+
+    private var footer: some View {
+        PinnedFooter {
+            Button(RecipeScreenText.startCooking, action: startCooking)
+                .buttonStyle(.pilotKey)
+        }
+    }
+
+    private var daySheet: some View {
+        RecipeDaySheet(title: DishText.split(draft.title).short, planned: savedCopy?.plannedFor,
+                       onChoose: { day in plan(day) }, onUnplan: { unplan() })
+    }
+
+    @ViewBuilder private func coverView(_ which: RecipeCover) -> some View {
+        switch which {
+        case .cooking:
+            CookingModeView(dish: cookingDish ?? shown) { done in
+                finishedToast = done
+            }
+        case .scan:
+            ScanGroceriesView()
+        }
+    }
+
+    // MARK: - Reading the kitchen
+
+    /// What the page reads from the kitchen, the list and the household; the model is rebuilt when it changes.
+    private var refreshKey: RecipeRefreshKey {
+        RecipeRefreshKey(
+            pantry: pantry.map { item in
+                RecipePantryEntry(item: RecipeKitchenItem(name: item.name, category: item.category,
+                                                          photoFileName: item.photoFileName),
+                                  useFirst: item.freshness.isUseFirst, daysLeft: item.daysUntilExpiry)
+            },
+            list: groceries.filter { !$0.isChecked }.map(\.name),
+            household: household
         )
     }
 
-    private var stats: some View {
-        HStack(spacing: 0) {
-            statColumn("Time") {
-                HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Text("\(draft.minutes)")
-                        .font(.system(size: 24, weight: .semibold))
-                    Text("min")
-                        .font(.system(size: 15))
-                        .foregroundStyle(Theme.inkSecondary)
-                }
-            }
-            divider
-            statColumn("Serves") {
-                HStack(spacing: 12) {
-                    Button {
-                        servings = max(1, servings - 1)
-                    } label: {
-                        Image(systemName: "minus")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(servings > 1 ? Theme.inkSecondary : Theme.line)
-                            .frame(width: 22, height: 30)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(servings <= 1)
-                    .accessibilityLabel("Fewer servings")
-                    Text("\(servings)")
-                        .font(.system(size: 24, weight: .semibold))
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                    Button {
-                        servings = min(40, servings + 1)
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Theme.accentText)
-                            .frame(width: 22, height: 30)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("More servings")
-                }
-                .animation(.snappy, value: servings)
-            }
-            divider
-            statColumn("Per plate") {
-                Text(draft.costPerPlate.map { $0.formatted(.currency(code: "USD")) } ?? "—")
-                    .font(.system(size: 24, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
+    private func refresh(_ key: RecipeRefreshKey) {
+        let next = RecipeModel.make(draft: draft, key: key)
+        model = next
+        shown = next.current.scaled(toServings: servings)
+    }
+
+    /// The 28 pt thumbs at 84 px, and the fridge crop at 192 px while the hero is not a photo.
+    private var cropWants: [RecipeCropWant] {
+        var wants: [RecipeCropWant] = model.thumbs.prefix(3)
+            .compactMap { $0.photoFileName }
+            .filter { !$0.isEmpty }
+            .map { RecipeCropWant.thumb($0) }
+        if heroPhoto == nil, let file = model.fridge?.photoFileName, !file.isEmpty {
+            wants.append(RecipeCropWant.fridge(file))
         }
-        .foregroundStyle(Theme.ink)
-        .padding(.vertical, 14)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+        return wants
     }
 
-    private var divider: some View {
-        Rectangle()
-            .fill(Theme.line)
-            .frame(width: 1, height: 48)
-    }
-
-    private func statColumn<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            SmallCaps(title)
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
-    }
-
-    private var ingredients: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            GroupHeader(title: "Ingredients", detail: "\(draft.onHandCount) of \(draft.ingredients.count) on hand")
-            ForEach(Array(draft.ingredients.enumerated()), id: \.offset) { index, ingredient in
-                HStack(spacing: 14) {
-                    CheckCircle(isOn: ingredient.inPantry)
-                    Text(ingredient.name)
-                        .font(.system(size: 17))
-                        .foregroundStyle(Theme.ink)
-                    Spacer(minLength: 8)
-                    if ingredient.inPantry {
-                        Text(AmountScaler.scale(ingredient.amount, by: scale))
-                            .font(.system(size: 16))
-                            .foregroundStyle(Theme.inkSecondary)
-                    } else if onList.contains(ingredient.name.lowercased()) {
-                        Label("On list", systemImage: "checkmark")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(Theme.inkTertiary)
-                    } else {
-                        Button("Add to list") { addToList(ingredient) }
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(Theme.accentText)
-                            .buttonStyle(.plain)
-                    }
-                }
-                .padding(.vertical, 11)
-                if index < draft.ingredients.count - 1 {
-                    Rectangle()
-                        .fill(Theme.line)
-                        .frame(height: 1)
-                        .padding(.leading, 38)
-                }
-            }
-            let missing = draft.missingIngredients.filter { !onList.contains($0.name.lowercased()) }
-            if missing.count > 1 {
-                Button("Add all \(missing.count) to list", action: addMissingToList)
-                    .buttonStyle(.outlinePill)
-                    .padding(.top, 10)
+    private func loadCrops() async {
+        for want in cropWants where crops[want.key] == nil {
+            guard !Task.isCancelled else { return }
+            if let image = await RecipeCropLoader.load(want) {
+                crops[want.key] = image
             }
         }
     }
 
-    private var tableNotes: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SmallCaps("For everyone at the table", color: Theme.accentText)
-            ForEach(draft.adaptations, id: \.self) { line in
-                HStack(alignment: .top, spacing: 10) {
-                    Circle()
-                        .fill(Theme.accent)
-                        .frame(width: 6, height: 6)
-                        .padding(.top, 7)
-                    Text(line)
-                        .font(.system(size: 15))
-                        .foregroundStyle(Theme.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+    private func loadPhoto() async {
+        guard let name = photoName else {
+            photoTried = true
+            return
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        let image = await DishPhotoLoader.image(named: name)
+        heroPhoto = image
+        photoTried = true
     }
 
-    private var planMenu: some View {
-        Menu {
-            ForEach(nextDays, id: \.self) { day in
-                Button(day.formatted(.dateTime.weekday(.wide).month().day())) {
-                    plan(for: day)
-                }
-            }
-        } label: {
-            Label(plannedLabel, systemImage: "calendar")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Theme.ink)
-                .frame(maxWidth: .infinity)
-                .frame(height: 52)
-                .overlay(Capsule().strokeBorder(Theme.ink.opacity(0.35), lineWidth: 1.5))
-                .contentShape(Capsule())
+    /// `m`: the cookbook's own count, for every dish but an AI one (an AI dish shows no line).
+    private func loadServes() async {
+        guard draft.origin != .ai else {
+            serves = nil
+            return
         }
+        let index = await RecipeLibrary.ready()
+        serves = index.recipe(titled: draft.title)?.serves
     }
 
-    private var plannedLabel: String {
-        if let date = savedCopy?.plannedFor {
-            return "Planned for \(date.formatted(.dateTime.weekday(.wide)))"
-        }
-        return "Add to this week's plan"
+    private func overhang(_ style: PilotTextStyle) -> CGFloat {
+        max(0, (PilotLayout.minTarget - style.lineHeight * style.scale(at: typeSize)) / 2)
     }
 
-    private var method: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            GroupHeader(title: "Method", detail: "\(draft.steps.count) steps")
-            ForEach(Array(draft.steps.enumerated()), id: \.offset) { index, step in
-                HStack(alignment: .firstTextBaseline, spacing: 14) {
-                    Text("\(index + 1)")
-                        .font(Theme.serif(22))
-                        .foregroundStyle(Theme.accentText)
-                        .frame(width: 24, alignment: .leading)
-                    Text(step)
-                        .font(.system(size: 17))
-                        .foregroundStyle(Theme.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+    // MARK: - Actions
+
+    private func setServings(_ value: Int) {
+        let next = RecipeScreenText.clampedServings(value)
+        guard next != servings else { return }
+        servings = next
+        shown = model.current.scaled(toServings: next)
+    }
+
+    private func showWho(_ proxy: ScrollViewProxy) {
+        withAnimation(PilotMotion.gated(PilotMotion.select, effectsOn: effectsOn, reduceMotion: reduceMotion)) {
+            proxy.scrollTo(Self.whoAnchor, anchor: UnitPoint(x: 0.5, y: 0.15))
         }
     }
 
-    private var tip: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "lightbulb")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Theme.accentText)
-            Text(draft.tip)
-                .font(.system(size: 15))
-                .foregroundStyle(Theme.ink)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    private func startCooking() {
+        cookingDish = shown
+        cover = .cooking
     }
 
-    // MARK: Bottom bar
-
-    private var cookBar: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Ready in \(draft.minutes) min")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
-                if let hint = draft.firstStepHint {
-                    Text(hint)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.inkSecondary)
-                        .lineLimit(1)
-                }
-            }
-            Spacer(minLength: 8)
-            Button("Start Cooking") { cooking = true }
-                .buttonStyle(FilledPillStyle(height: 50))
-                .frame(width: 156)
-                .disabled(draft.steps.isEmpty)
+    /// The cover closed: after "We cooked this", the toast goes where the recipe was opened (and the recipe closes),
+    /// or shows here when nobody asked for it.
+    private func coverClosed() {
+        cookingDish = nil
+        guard let done = finishedToast else { return }
+        finishedToast = nil
+        if let onCooked {
+            onCooked(done)
+            dismiss()
+        } else {
+            toast = done
         }
-        .padding(.leading, 18)
-        .padding(.trailing, 8)
-        .padding(.vertical, 8)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .shadow(color: Color.black.opacity(0.1), radius: 16, y: 6)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 4)
     }
 
-    private var shareText: String {
-        var lines = [draft.title, ""]
-        lines.append("\(draft.minutes) min · serves \(servings)")
-        lines.append("")
-        lines.append("Ingredients")
-        for ingredient in draft.ingredients {
-            let amount = AmountScaler.scale(ingredient.amount, by: scale)
-            lines.append("• \(ingredient.name)" + (amount.isEmpty ? "" : " — \(amount)"))
-        }
-        lines.append("")
-        lines.append("Method")
-        for (index, step) in draft.steps.enumerated() {
-            lines.append("\(index + 1). \(step)")
-        }
-        lines.append("")
-        lines.append("Planned with Kitchen Brain")
-        return lines.joined(separator: "\n")
+    /// "Scan the fridge" in the facts: the scan closes once it has added something, and its toast shows here, on the
+    /// screen below (7.4 step 6). The marks refresh on their own through the pantry query.
+    private func scanAdded(_ note: Notification) {
+        let count = ScanEvents.count(in: note)
+        guard count > 0 else { return }
+        toast = PilotToastItem(text: ScanText.addedToast(count))
     }
 
-    // MARK: Actions
-
-    /// Saves the recipe if it isn't yet. Returns nil when the plan's limit blocks it.
-    @discardableResult
-    private func ensureSaved() -> Recipe? {
-        if let copy = savedCopy {
-            return copy
-        }
-        if !Membership.demoAllAccess, let limit = membership.effectivePlan.savedRecipeLimit, savedRecipes.count >= limit {
-            paywall = .recipeLimit(limit)
-            return nil
-        }
-        let recipe = Recipe(draft: draft)
-        context.insert(recipe)
-        return recipe
+    /// Every missing ingredient that is not on the list yet (spec (d9)). No haptic.
+    private func addMissing() {
+        let names = model.toAdd
+        let added = KitchenStore.addMissing(shown, in: context)
+        let name: String? = added == 1 && names.count == 1 ? names.first : nil
+        toast = PilotToastItem(text: RecipeScreenText.addedToast(added: added, name: name))
     }
 
+    /// One row's "Add": that ingredient, with its amount at these servings.
+    private func addOne(_ ingredient: RecipeIngredient) {
+        let name = ingredient.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        context.insert(GroceryItem(name: name, category: ingredient.foodCategory,
+                                   note: ingredient.amount.trimmingCharacters(in: .whitespacesAndNewlines)))
+        try? context.save()
+        toast = PilotToastItem(text: RecipeScreenText.addedToast(added: 1, name: name))
+    }
+
+    // MARK: Saving and planning
+
+    /// `saved` while it still exists, else the saved recipe with this title.
+    private var savedCopy: Recipe? {
+        if let saved, recipes.contains(where: { $0 === saved }) { return saved }
+        let wanted = draft.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return recipes.first { $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == wanted }
+    }
+
+    private var isSaved: Bool { savedCopy?.isFavorite == true }
+
+    /// Save inserts (or marks) the recipe as a favourite; remove clears it and deletes a recipe with no plan
+    /// (DECISION 8.1).
     private func toggleSaved() {
-        if let copy = savedCopy {
-            context.delete(copy)
-            toast = "Removed from saved"
-        } else if ensureSaved() != nil {
-            toast = "Saved to Plan"
+        if let copy = savedCopy, copy.isFavorite {
+            copy.isFavorite = false
+            if copy.plannedFor == nil {
+                context.delete(copy)
+            }
+            try? context.save()
+            toast = PilotToastItem(text: RecipeScreenText.removedToast)
+            return
         }
+        if let copy = savedCopy {
+            copy.isFavorite = true
+        } else {
+            let recipe = Recipe(draft: model.current)
+            recipe.isFavorite = true
+            context.insert(recipe)
+        }
+        try? context.save()
+        toast = PilotToastItem(text: RecipeScreenText.savedToast)
     }
 
-    private func plan(for day: Date) {
-        guard let recipe = ensureSaved() else { return }
-        for other in savedRecipes where other !== recipe {
-            if let date = other.plannedFor, Calendar.current.isDate(date, inSameDayAs: day) {
+    /// One dinner a day: the day's other plan comes off (deleted when it is not saved). A full week celebrates once
+    /// (spec (f6), as Plan does).
+    private func plan(_ day: Date) {
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: day)
+        let recipe: Recipe
+        if let copy = savedCopy {
+            recipe = copy
+        } else {
+            recipe = Recipe(draft: model.current)
+            context.insert(recipe)
+        }
+        var plannedDays: [Date] = [start]
+        for other in recipes where other !== recipe {
+            guard let date = other.plannedFor else { continue }
+            if calendar.isDate(date, inSameDayAs: start) {
                 other.plannedFor = nil
+                if !other.isFavorite {
+                    context.delete(other)
+                }
+            } else {
+                plannedDays.append(date)
             }
         }
-        recipe.plannedFor = day
-        toast = "Planned for \(day.formatted(.dateTime.weekday(.wide)))"
-    }
-
-    private func groceryItem(for ingredient: RecipeIngredient) -> GroceryItem {
-        let amount = AmountScaler.scale(ingredient.amount, by: scale)
-        let note = amount.isEmpty ? "For \(draft.title)" : "\(amount) · for \(draft.title)"
-        return GroceryItem(name: ingredient.name, category: ingredient.foodCategory, note: note)
-    }
-
-    private func addToList(_ ingredient: RecipeIngredient) {
-        context.insert(groceryItem(for: ingredient))
-        toast = "Added \(ingredient.name) to Groceries"
-    }
-
-    private func addMissingToList() {
-        let current = onList
-        var added = 0
-        for ingredient in draft.missingIngredients where !current.contains(ingredient.name.lowercased()) {
-            context.insert(groceryItem(for: ingredient))
-            added += 1
+        recipe.plannedFor = start
+        try? context.save()
+        if Celebration.isWeekFullyPlanned(plannedDays), Celebration.weekPlanned.shouldCelebrate() {
+            Effects.play(.success)
+            toast = PilotToastItem(text: RecipeScreenText.weekPlannedToast)
+            Celebration.weekPlanned.markCelebrated()
+        } else {
+            toast = PilotToastItem(text: RecipeScreenText.plannedToast(start, now: Date()))
         }
-        toast = added == 0 ? "Already on your list" : "Added \(added) to Groceries"
+    }
+
+    /// "Take it off the plan": a recipe that is neither saved nor planned is deleted (as Plan does, 9.1).
+    private func unplan() {
+        guard let copy = savedCopy, copy.plannedFor != nil else { return }
+        copy.plannedFor = nil
+        if !copy.isFavorite {
+            context.delete(copy)
+        }
+        try? context.save()
+        toast = PilotToastItem(text: RecipeScreenText.unplannedToast(title: draft.title))
     }
 }
 
-/// Step-by-step cooking, one big step at a time, with a timer when the step mentions minutes.
-/// Keeps the screen awake while it's open.
-struct CookingModeView: View {
-    @Environment(\.dismiss) private var dismiss
+// MARK: - Model
 
-    let title: String
-    let steps: [String]
+/// The covers the recipe presents.
+private enum RecipeCover: String, Identifiable {
+    case cooking, scan
 
-    @State private var index = 0
-    @State private var timerEnd: Date?
-    @State private var timerMinutes = 0
+    var id: String { rawValue }
+}
 
-    private var step: String {
-        steps.indices.contains(index) ? steps[index] : ""
+/// A kitchen row as the refresh reads it.
+private struct RecipePantryEntry: Equatable {
+    var item: RecipeKitchenItem
+    var useFirst: Bool
+    var daysLeft: Int?
+}
+
+/// Everything the recipe's model is made from.
+private struct RecipeRefreshKey: Equatable {
+    var pantry: [RecipePantryEntry]
+    var list: [String]
+    var household: Household
+}
+
+/// The recipe as the kitchen, the list and the household make it now.
+private struct RecipeModel {
+    /// `draft.refreshed(kitchen:expiring:household:)`.
+    var current: RecipeDraft
+    var fit: TableFit
+    var tints: [UUID: PersonTint]
+    /// Missing ingredients the list does not have yet, recipe order.
+    var toAdd: [String]
+    /// Missing ingredients the list already has.
+    var onList: Set<UUID>
+    /// The kitchen rows behind the in-kitchen ingredients, recipe order.
+    var thumbs: [RecipeKitchenItem]
+    /// The row whose crop rides on a tile hero.
+    var fridge: RecipeKitchenItem?
+    var kitchenIsEmpty: Bool
+    var art: DishArt
+
+    /// Before the first refresh: the dish as it came, nobody's fit yet.
+    static func unrefreshed(_ draft: RecipeDraft) -> RecipeModel {
+        RecipeModel(current: draft, fit: TableFit(members: []), tints: [:], toAdd: [], onList: [], thumbs: [],
+                    fridge: nil, kitchenIsEmpty: false, art: DishArt.of(draft))
     }
 
-    private var isLast: Bool { index >= steps.count - 1 }
+    static func make(draft: RecipeDraft, key: RecipeRefreshKey) -> RecipeModel {
+        let names = key.pantry.map(\.item.name)
+        let terms = names.map { PantryTerm($0) }
+        let expiring = key.pantry
+            .filter(\.useFirst)
+            .sorted { ($0.daysLeft ?? Int.max) < ($1.daysLeft ?? Int.max) }
+            .map { PantryTerm($0.item.name) }
+        let current = draft.refreshed(kitchen: terms, expiring: expiring, household: key.household)
+        let fit = FitEngine.table(key.household, dish: current.facts(for: key.household))
+        let toAdd = GroceryMerge.missing(current.ingredients, kitchen: terms, list: key.list).map(\.name)
+        var onList = Set<UUID>()
+        for ingredient in current.ingredients where !ingredient.inPantry && !ingredient.isStaple {
+            if GroceryMerge.missing([ingredient], kitchen: [], list: key.list).isEmpty {
+                onList.insert(ingredient.id)
+            }
+        }
+        let rows = RecipeScreenText.kitchenRows(for: current, kitchen: names)
+        let hasPhoto = key.pantry.map { !($0.item.photoFileName ?? "").isEmpty }
+        let fridgeRow = RecipeScreenText.fridgeRow(for: current, rows: rows, names: names, hasPhoto: hasPhoto)
+        let ids = key.household.members.map(\.id)
+        return RecipeModel(
+            current: current,
+            fit: fit,
+            tints: PersonTints.resolve(ids, cook: ids.first),
+            toAdd: toAdd,
+            onList: onList,
+            thumbs: rows.map { key.pantry[$0].item },
+            fridge: fridgeRow.map { key.pantry[$0].item },
+            kitchenIsEmpty: key.pantry.isEmpty,
+            art: DishArt.of(draft)
+        )
+    }
+}
+
+// MARK: - Parts
+
+/// `pilotRoot()` for the recipe's cover, with the status bar chosen per hero (8.1). Everything inside is drawn light,
+/// with text clamped at accessibility 3 and the ink tint, as `pilotRoot()` does; the preferred scheme only picks the
+/// status bar: light (the `.dark` scheme) over a photo, dark otherwise. Scan's cover does the same
+/// (ScanGroceriesView.swift).
+private struct RecipeRootStyle: ViewModifier {
+    let lightStatusBar: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.colorScheme, .light)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+            .tint(PilotColor.ink)
+            .preferredColorScheme(lightStatusBar ? .dark : .light)
+    }
+}
+
+/// A top-bar glyph for `ShareLink` and `Menu`, drawn as `PilotIconButton` draws its own: 44 x 44, the symbol centred.
+private struct RecipeBarGlyph: View {
+    let icon: PilotIcon
+    let color: Color
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    SmallCaps("Step \(index + 1) of \(max(steps.count, 1))", color: Theme.accentText)
-                    Text(title)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(Theme.inkSecondary)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.ink)
-                        .frame(width: 40, height: 40)
-                        .background(Theme.card, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close")
-            }
-
-            progress
-                .padding(.top, 14)
-
-            ScrollView {
-                Text(step)
-                    .font(Theme.serif(30))
-                    .foregroundStyle(Theme.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 28)
-                    .id(index)
-                    .transition(.opacity)
-            }
-
-            if let minutes = StepTimer.minutes(in: step) {
-                timerCard(minutes: minutes)
-                    .padding(.bottom, 14)
-            }
-
-            HStack(spacing: 12) {
-                OutlineCircleButton(symbol: "chevron.left", label: "Previous step") {
-                    withAnimation(.easeInOut(duration: 0.2)) { index = max(0, index - 1) }
-                }
-                .disabled(index == 0)
-                .opacity(index == 0 ? 0.4 : 1)
-                if isLast {
-                    Button("Done — Enjoy!") { dismiss() }
-                        .buttonStyle(.accentPill)
-                } else {
-                    Button("Next Step") {
-                        withAnimation(.easeInOut(duration: 0.2)) { index += 1 }
-                    }
-                    .buttonStyle(.darkPill)
-                }
-            }
-        }
-        .padding(.horizontal, 22)
-        .padding(.top, 12)
-        .padding(.bottom, 12)
-        .background(Theme.bg.ignoresSafeArea())
-        .preferredColorScheme(.light)
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
-    }
-
-    private var progress: some View {
-        GeometryReader { proxy in
-            let fraction = steps.isEmpty ? 0 : CGFloat(index + 1) / CGFloat(steps.count)
-            ZStack(alignment: .leading) {
-                Capsule().fill(Theme.line)
-                Capsule().fill(Theme.accent)
-                    .frame(width: proxy.size.width * fraction)
-            }
-        }
-        .frame(height: 5)
-        .animation(.easeInOut(duration: 0.25), value: index)
-    }
-
-    @ViewBuilder
-    private func timerCard(minutes: Int) -> some View {
-        if let end = timerEnd, timerMinutes == minutes {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let remaining = max(0, Int(end.timeIntervalSince(context.date).rounded(.up)))
-                HStack {
-                    Image(systemName: remaining == 0 ? "bell.fill" : "timer")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(Theme.accentText)
-                    Text(remaining == 0 ? "Time's up" : String(format: "%ld:%02ld", remaining / 60, remaining % 60))
-                        .font(.system(size: 22, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.ink)
-                    Spacer()
-                    Button("Stop") { timerEnd = nil }
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Theme.accentText)
-                }
-                .card(padding: 16, radius: 18)
-            }
-        } else {
-            Button {
-                timerMinutes = minutes
-                timerEnd = Date.now.addingTimeInterval(Double(minutes) * 60)
-            } label: {
-                HStack {
-                    Image(systemName: "timer")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(Theme.accentText)
-                    Text("Start a \(minutes) min timer")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(Theme.ink)
-                    Spacer()
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.accentText)
-                }
-                .card(padding: 16, radius: 18)
-            }
-            .buttonStyle(.plain)
-        }
+        PilotSymbol(icon)
+            .foregroundStyle(color)
+            .frame(width: PilotLayout.minTarget, height: PilotLayout.minTarget)
+            .contentShape(Rectangle())
     }
 }
 
-/// Finds "12 minutes" or "10-12 min" in a step.
-enum StepTimer {
-    private static let pattern = try? NSRegularExpression(
-        pattern: "(\\d+)\\s*(?:-|–|to)?\\s*(\\d+)?\\s*(?:min|minute)",
-        options: [.caseInsensitive]
-    )
+/// A method step: its number in 600 17/22 ink 2 in a 28 pt column, then the text in body ink, on one baseline.
+private struct RecipeMethodStep: View {
+    let number: Int
+    let text: String
 
-    static func minutes(in step: String) -> Int? {
-        let range = NSRange(step.startIndex..., in: step)
-        guard let pattern,
-              let match = pattern.firstMatch(in: step, range: range),
-              let numberRange = Range(match.range(at: 1), in: step),
-              let value = Int(step[numberRange]),
-              value > 0, value <= 240 else { return nil }
-        return value
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text("\(number)")
+                .monospacedDigit()
+                .pilotText(.label)
+                .foregroundStyle(PilotColor.ink2)
+                .frame(width: 28, alignment: .leading)
+            Text(text)
+                .pilotText(.body)
+                .foregroundStyle(PilotColor.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

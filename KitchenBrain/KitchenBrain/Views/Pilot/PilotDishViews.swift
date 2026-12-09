@@ -56,11 +56,14 @@ struct DishHero: View {
     let media: DishMedia
     let time: String
     var fromFridge: FromFridge? = nil
+    /// What a photo fades in over: the dish's tint ground (`DishArt.of(draft).tint.background`), so no grey shows.
+    var placeholder: Color = PilotColor.surface
 
     var body: some View {
         ZStack(alignment: .bottom) {
             // The hero placement (0.30, 0.58, 0.92) only when the fridge group needs the right side (1.6, 3.12).
-            DishMediaView(media, cornerRadius: 0, placement: fromFridge == nil ? nil : .heroWithCrop)
+            DishMediaView(media, cornerRadius: 0, placement: fromFridge == nil ? nil : .heroWithCrop,
+                          placeholder: placeholder)
             if isPhoto {
                 LinearGradient(colors: [PilotColor.photoScrim, .clear], startPoint: .top, endPoint: .bottom)
                     .frame(height: PilotLayout.photoScrimHeight)
@@ -111,11 +114,13 @@ struct DishCard: View {
     let detail: String
     let media: DishMedia
     var tag: String? = nil
+    /// What a photo fades in over: the dish's tint ground.
+    var placeholder: Color = PilotColor.surface
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            DishCardBody(title: title, detail: detail, media: media, tag: tag)
+            DishCardBody(title: title, detail: detail, media: media, tag: tag, placeholder: placeholder)
         }
         .buttonStyle(SqueezeOnPressStyle())
         .accessibilityLabel(Text(pilotSentence(title + (tag.map { ", \($0)" } ?? "")) + " " + pilotSentence(detail)))
@@ -127,6 +132,7 @@ private struct DishCardBody: View {
     let detail: String
     let media: DishMedia
     let tag: String?
+    let placeholder: Color
     @Environment(\.pilotPressed) private var pressed
     @AppStorage(Effects.settingKey) private var effectsOn = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -134,7 +140,7 @@ private struct DishCardBody: View {
     var body: some View {
         let full = PilotMotion.isFull(effectsOn: effectsOn, reduceMotion: reduceMotion)
         VStack(alignment: .leading, spacing: 0) {
-            DishMediaView(media, cornerRadius: PilotRadius.card)
+            DishMediaView(media, cornerRadius: PilotRadius.card, placeholder: placeholder)
                 .frame(width: 164, height: 124)
                 .overlay {
                     if pressed && !full {                      // Effects off: a black 6% wash on the media only
@@ -183,13 +189,15 @@ struct DishRow: View {
     var count: String? = nil
     let media: DishMedia
     var style: Style = .card
+    /// What a photo fades in over: the dish's tint ground.
+    var placeholder: Color = PilotColor.surface
     let action: () -> Void
 
     var body: some View {
         let card = style == .card
         Button(action: action) {
             HStack(spacing: 12) {
-                DishMediaView(media, cornerRadius: PilotRadius.small)
+                DishMediaView(media, cornerRadius: PilotRadius.small, placeholder: placeholder)
                     .frame(width: card ? 72 : 64, height: card ? 72 : 64)
                 VStack(alignment: .leading, spacing: card ? 0 : 2) {
                     Text(title).pilotText(.label).foregroundStyle(PilotColor.ink)
@@ -222,11 +230,14 @@ struct IngredientCard: View {
     var tag: String? = nil
     let crop: UIImage
     var dishes: [DishMedia] = []
+    /// What each dish photo fades in over, by index into `dishes`: its tint ground (surface when missing).
+    var dishPlaceholders: [Color] = []
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            IngredientCardBody(title: title, count: count, tag: tag, crop: crop, dishes: dishes)
+            IngredientCardBody(title: title, count: count, tag: tag, crop: crop, dishes: dishes,
+                               dishPlaceholders: dishPlaceholders)
         }
         .buttonStyle(PilotPressReaderStyle())
         .accessibilityLabel(Text([title, count, tag].compactMap { $0 }.map(pilotSentence).joined(separator: " ")))
@@ -239,6 +250,7 @@ private struct IngredientCardBody: View {
     let tag: String?
     let crop: UIImage
     let dishes: [DishMedia]
+    let dishPlaceholders: [Color]
     @Environment(\.pilotPressed) private var pressed
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -257,8 +269,11 @@ private struct IngredientCardBody: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 6) {
-                    ForEach(Array(dishes.prefix(3).enumerated()), id: \.offset) { _, media in
-                        DishMediaView(media, cornerRadius: PilotRadius.thumb).frame(width: 44, height: 44)
+                    ForEach(Array(dishes.prefix(3).enumerated()), id: \.offset) { index, media in
+                        DishMediaView(media, cornerRadius: PilotRadius.thumb,
+                                      placeholder: dishPlaceholders.indices.contains(index)
+                                          ? dishPlaceholders[index] : PilotColor.surface)
+                            .frame(width: 44, height: 44)
                     }
                 }
             }
