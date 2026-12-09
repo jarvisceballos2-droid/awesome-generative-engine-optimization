@@ -6,7 +6,8 @@
 //              rest, at 60% with two ticks lit, and seated
 //   gallery-2  chips off and on, quick answers, person cards and pills, a who pill, the selected and lit treatments,
 //              choice cards, and a vote card at rest and selected
-//   gallery-3  the 05c hero with its crop, a DishRow, a 164 x 124 rail card, and DishTile for every DishMotif at 72
+//   gallery-3  the 05c hero with its crop, a DishRow, a 164 x 124 rail card, and DishTile for every DishMotif (72 pt
+//              while they fit; past 14 motifs the rows under the card shrink together, 48 pt for 27)
 //   gallery-4  a nav bar with step bars, a section header, freshness meters at each level and a fridge item, poll result
 //              rows with plates, an empty state, EffectsRow, a toast and the tab bar
 //   gallery-5  every PilotTextStyle by name, OvenMark at 28 and 120 pt, OvenGlow, Wordmark, Flame, and whether PilotFont
@@ -14,7 +15,7 @@
 //
 // Nothing scrolls. Every pressed, selected and seated state comes from a flag or an initial value, never from a touch,
 // so a shot is the same on every run. Photos and fridge crops are decoded off the main thread; until they land, the
-// same frames show the photo-less tiles.
+// same frames show the photo-less tiles (dishes: their dish motif; kitchen items: their kitchen-item art).
 
 #if DEBUG
 import SwiftUI
@@ -228,8 +229,8 @@ private struct GalleryDishesPage: View {
 }
 
 /// The 164 x 124 rail card with four tiles beside it, then the other tiles in rows of four, all 16 apart, so every
-/// column lines up. If more motifs ever exist than fit at 72, the rows below shrink together (GalleryTileFit) and the
-/// caption says the size.
+/// column lines up. When more motifs exist than fit at 72 (27 do: 23 under the card), the rows below shrink together
+/// (GalleryTileFit: 48 pt in rows of six, 12 apart) and the caption says the size.
 private struct GalleryTileWall: View {
     let beef: DishMedia
 
@@ -302,7 +303,7 @@ private enum GalleryTileFit {
     static let restHeight: CGFloat = 248
 
     /// The largest size from 72 down, in 4 pt steps, at which `count` tiles fit `width` x `height` in rows: 16 apart at
-    /// 64 and over, 12 from 48, 8 below. 14 motifs (10 in the rows) fit at 72 in four columns.
+    /// 64 and over, 12 from 48, 8 below. 14 motifs (10 in the rows) fit at 72 in four columns; 27 (23) at 48 in six.
     static func fit(count: Int, width: CGFloat, height: CGFloat) -> Fit {
         var size: CGFloat = 72
         while size >= 24 {
@@ -561,7 +562,8 @@ private struct GalleryArt: @unchecked Sendable {
     var beef: UIImage? = nil
     var crops: [GalleryCrop: UIImage] = [:]
 
-    /// An empty image in the crop's frame until the crop lands.
+    /// No crop yet: until the crop lands, the item's frame shows its kitchen-item art (KitchenItemPicture:
+    /// `DishMotif.forItem(named:)`, else the `.pantry` ground with the category glyph), never a dish's motif.
     private static let blank = UIImage()
 
     func crop(_ which: GalleryCrop) -> UIImage { crops[which] ?? Self.blank }

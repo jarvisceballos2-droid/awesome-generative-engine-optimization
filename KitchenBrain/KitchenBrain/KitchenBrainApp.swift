@@ -12,6 +12,9 @@ struct KitchenBrainApp: App {
     init() {
         PilotFont.register()
         PilotEffectsDefaults.applyAtLaunch()
+        // design-system 2.12: the two clicks are preloaded at launch, so the first tick of a session is on time.
+        // prepare() only queues the work on PilotSound's background queue; with Effects off no sound can play.
+        if Effects.isOn() { PilotSound.shared.prepare() }
         PerfLog.shared.sinceLaunch("launch.appInit")
         Household.migrateStorageKey()
         if let notice = Household.protectUnreadableStorage() {

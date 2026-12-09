@@ -2,6 +2,9 @@
 // Kitchen Brain, direction "Pilot": every icon in the app (design-system.md section 4), from
 // handoff/pilot/Theme.swift.txt. All SF Symbols below exist in SF Symbols 5 (iOS 17); the newest are frying.pan,
 // refrigerator and their .fill forms (iOS 16).
+// One change from the sketch, because the mockups win: the Tonight tab draws the mockups' cooking pot (Phosphor
+// cooking-pot, regular when off and fill when on, MIT; Assets.xcassets/Brand/brand-tab-pot and brand-tab-pot-fill),
+// not the frying pan of DECISION 3.17. `assetName` names the drawing; `name` keeps the SF Symbol as the fallback.
 
 import SwiftUI
 
@@ -68,6 +71,16 @@ enum PilotIcon: String, CaseIterable {
         }
     }
 
+    /// A bundled template drawing shown instead of the SF Symbol `name`, for an icon SF Symbols does not have: the
+    /// Tonight tab's cooking pot (05, 05b, 05c, 07; screens.html `data-ph="cooking-pot"`). nil for every other icon.
+    var assetName: String? {
+        switch self {
+        case .tabTonight: return "brand-tab-pot"
+        case .tabTonightOn: return "brand-tab-pot-fill"
+        default: return nil
+        }
+    }
+
     /// The frame the symbol is drawn in: the mockup's icon box.
     var box: CGSize {
         switch self {
@@ -85,14 +98,28 @@ enum PilotIcon: String, CaseIterable {
 }
 
 /// `PilotSymbol(.camera)`: the symbol at its size and weight, in its box, taking the context's foreground colour.
+/// An icon with an `assetName` draws that template image at 24 x 24 pt in its box instead (pilot.css
+/// `.tabbar .tab .ic`: 24 x 24 with a 1 pt margin in the 26 pt box).
 struct PilotSymbol: View {
     let icon: PilotIcon
     init(_ icon: PilotIcon) { self.icon = icon }
 
     var body: some View {
-        Image(systemName: icon.name)
-            .font(.system(size: icon.size, weight: icon.weight))
+        glyph
             .frame(width: icon.box.width, height: icon.box.height)
             .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var glyph: some View {
+        if let asset = icon.assetName {
+            Image(asset)
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 24, height: 24)
+        } else {
+            Image(systemName: icon.name)
+                .font(.system(size: icon.size, weight: icon.weight))
+        }
     }
 }

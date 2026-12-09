@@ -1,20 +1,24 @@
 // PilotDishMotif.swift
 // Kitchen Brain, direction "Pilot": what a photo-less dish tile is made of (design-system.md 1.6 and 3.13).
-// Package V0a. Code: handoff/pilot/Theme.swift.txt "Dish tiles"; its names and signatures are kept exactly. All four are
-// internal value types of Sendable parts, so Swift infers Sendable for them (DishArt, which is Sendable, holds them).
+// Package V0a. Code: handoff/pilot/Theme.swift.txt "Dish tiles"; its names and signatures are kept exactly. The 13
+// motifs of handoff/pilot/motifs-extra (section 6, "the complete DishMotif") are added with exactly the tint, placement
+// and layers that section gives them. All four types are internal value types of Sendable parts, so Swift infers
+// Sendable for them (DishArt, which is Sendable, holds them).
 //   DishTint        the seven tile grounds and their deep inks
 //   MotifPlacement  where the motif sits in its tile
 //   MotifLayer      the cream, yolk and deep layer images
-//   DishMotif       the fourteen drawn foods: tint, placement, layers, asset names, layer colours, emoji
+//   DishMotif       the 27 motifs (26 drawn foods and the cocotte, a covered pot, for a dish no row matches): tint,
+//                   placement, layers, asset names, layer colours, emoji
 // The rule that picks a dish's motif and tint (DishArt, `DishMotif.forDish`, `DishMotif.forItem`) is in
 // DishMotifRules.swift. The views (DishMedia, DishMediaView, FocalImage, DishTile) are in DishTile.swift.
 //
 // Everything here except the colours is Foundation-only, so the Linux suite (eng/tests/V0a/run.sh motifs) compiles
 // this file with DishMotifRules.swift. The colours sit behind `#if canImport(SwiftUI)` (and UIKit), which the app has.
 //
-// Adding a motif (handoff/pilot/motifs-extra, when it ships): a case here, its `tint`, `placement`, `layers` and
-// `pilotEmoji`, its motif-<key>-<layer> imagesets, and its words in DishMotifRules.swift's tables. The switches below
-// have no `default` except `layers`, so the compiler lists every place that needs the new case.
+// Adding a motif: a case here, its `tint`, `placement`, `layers` and `pilotEmoji`, its motif-<key>-<layer>
+// imagesets, its guard row in DishMotifRules.swift (`DishArt.Rule.allows`), and its row in motif_keywords.json, from
+// which DishMotifRules.swift's word tables are generated. The switches have no `default` except `layers`, so the
+// compiler lists every place that needs the new case.
 
 import Foundation
 #if canImport(SwiftUI)
@@ -26,7 +30,8 @@ import UIKit
 
 // MARK: - Tints
 
-/// A tile's ground and the deep ink its motif is printed in (1.6).
+/// A tile's ground and the deep ink its motif is printed in (1.6). `.pantry` is never a dish's tint: it is the ground
+/// of a kitchen item with no motif (motif-map.md 5 and 6).
 enum DishTint: String, CaseIterable {
     case squash, salmon, bean, herb, tomato, grain, pantry
 
@@ -84,14 +89,19 @@ enum MotifLayer: String, CaseIterable {
 
 enum DishMotif: String, CaseIterable {
     case beans, chickpeas, rice, tomato, pumpkin, kaddo, shakshuka, bandeja, noodles, dumplings, garlic, mushroom, avocado, lemon
+    // motifs-extra: twelve more dishes and the fallback (the cocotte, a covered pot)
+    case chicken, steak, fish, shrimp, egg, potato, bread, pancakes, greens, cheese, pasta, corn, cocotte
 
+    /// The motif's own tint. A matched dish always has it; a dish that falls back to the cocotte takes its tint from
+    /// the dish instead (motif-map.md 3.7, `DishArt.of`), and `forDish` keeps the cocotte's own squash.
     var tint: DishTint {
         switch self {
-        case .beans, .bandeja, .garlic: return .bean
-        case .chickpeas, .rice, .noodles: return .grain
-        case .tomato, .shakshuka: return .tomato
-        case .pumpkin, .kaddo, .lemon: return .squash
-        case .dumplings, .mushroom, .avocado: return .herb
+        case .beans, .bandeja, .garlic, .bread: return .bean
+        case .chickpeas, .rice, .noodles, .egg, .potato: return .grain
+        case .tomato, .shakshuka, .steak, .pasta: return .tomato
+        case .pumpkin, .kaddo, .lemon, .pancakes, .cheese, .cocotte: return .squash
+        case .dumplings, .mushroom, .avocado, .fish, .greens, .corn: return .herb
+        case .chicken, .shrimp: return .salmon
         }
     }
 
@@ -111,14 +121,27 @@ enum DishMotif: String, CaseIterable {
         case .mushroom: return MotifPlacement(x: 0.70, y: 0.66, k: 0.95)
         case .avocado: return MotifPlacement(x: 0.70, y: 0.66, k: 1.00)
         case .lemon: return MotifPlacement(x: 0.74, y: 0.70, k: 1.00)
+        case .chicken: return MotifPlacement(x: 0.70, y: 0.62, k: 1.00)
+        case .steak: return MotifPlacement(x: 0.70, y: 0.66, k: 1.00)
+        case .fish: return MotifPlacement(x: 0.64, y: 0.64, k: 1.00)
+        case .shrimp: return MotifPlacement(x: 0.70, y: 0.66, k: 1.00)
+        case .egg: return MotifPlacement(x: 0.70, y: 0.66, k: 1.00)
+        case .potato: return MotifPlacement(x: 0.70, y: 0.66, k: 1.00)
+        case .bread: return MotifPlacement(x: 0.70, y: 0.66, k: 1.00)
+        case .pancakes: return MotifPlacement(x: 0.70, y: 0.66, k: 1.00)
+        case .greens: return MotifPlacement(x: 0.70, y: 0.66, k: 1.00)
+        case .cheese: return MotifPlacement(x: 0.70, y: 0.66, k: 1.00)
+        case .pasta: return MotifPlacement(x: 0.70, y: 0.66, k: 1.00)
+        case .corn: return MotifPlacement(x: 0.70, y: 0.66, k: 1.00)
+        case .cocotte: return MotifPlacement(x: 0.70, y: 0.66, k: 1.00)
         }
     }
 
     /// The layer images this motif has (assets package: motif-<key>-<layer>).
     var layers: [MotifLayer] {
         switch self {
-        case .tomato, .pumpkin: return [.deep]
-        case .shakshuka, .bandeja: return [.cream, .yolk, .deep]
+        case .tomato, .pumpkin, .cocotte: return [.deep]
+        case .shakshuka, .bandeja, .egg: return [.cream, .yolk, .deep]
         default: return [.cream, .deep]
         }
     }
@@ -126,7 +149,8 @@ enum DishMotif: String, CaseIterable {
     func assetName(_ layer: MotifLayer) -> String { "motif-\(rawValue)-\(layer.rawValue)" }
 
     /// One emoji per motif, for the vote burst on 06b (screens part 3: `o.dish.pilotEmoji`). Pumpkin and kaddo share
-    /// the pumpkin; chickpeas take the pea pod (there is no chickpea emoji).
+    /// the pumpkin, and steak and bandeja the cut of meat; chickpeas take the pea pod (there is no chickpea emoji),
+    /// greens the broccoli its drawing shows, and the cocotte the pot of food.
     var pilotEmoji: String {
         switch self {
         case .tomato: return "\u{1F345}"     // tomato
@@ -141,7 +165,19 @@ enum DishMotif: String, CaseIterable {
         case .pumpkin, .kaddo: return "\u{1F383}" // jack-o-lantern
         case .avocado: return "\u{1F951}"    // avocado
         case .shakshuka: return "\u{1F373}"  // cooking (egg in a pan)
-        case .bandeja: return "\u{1F969}"    // cut of meat
+        case .bandeja, .steak: return "\u{1F969}" // cut of meat
+        case .chicken: return "\u{1F357}"    // poultry leg
+        case .fish: return "\u{1F41F}"       // fish
+        case .shrimp: return "\u{1F990}"     // shrimp
+        case .egg: return "\u{1F95A}"        // egg
+        case .potato: return "\u{1F954}"     // potato
+        case .bread: return "\u{1F35E}"      // bread
+        case .pancakes: return "\u{1F95E}"   // pancakes
+        case .greens: return "\u{1F966}"     // broccoli
+        case .cheese: return "\u{1F9C0}"     // cheese wedge
+        case .pasta: return "\u{1F35D}"      // spaghetti
+        case .corn: return "\u{1F33D}"       // ear of corn
+        case .cocotte: return "\u{1F372}"    // pot of food
         }
     }
 }

@@ -23,26 +23,33 @@ enum DishMedia {
 }
 
 /// Draws DishMedia filling its frame, clipped to the given corners. `zoom` scales the picture inside the clip
-/// (the winning dish grows to 1.08 on close, 2.8).
+/// (the winning dish grows to 1.08 on close, 2.8). `placeholder` is what a photo fades in over while it is scaled down
+/// off the main thread: pass the dish's tint ground (`DishArt.of(draft).tint.background`) when the dish is known, so
+/// no grey block shows (3.13); the default is the Pilot surface grey. A tile ignores it.
 struct DishMediaView: View {
     let media: DishMedia
     var placement: MotifPlacement? = nil
     var corners: RectangleCornerRadii
     var zoom: CGFloat = 1
+    var placeholder: Color = PilotColor.surface
 
-    init(_ media: DishMedia, cornerRadius: CGFloat, placement: MotifPlacement? = nil, zoom: CGFloat = 1) {
+    init(_ media: DishMedia, cornerRadius: CGFloat, placement: MotifPlacement? = nil, zoom: CGFloat = 1,
+         placeholder: Color = PilotColor.surface) {
         self.media = media
         self.placement = placement
         self.corners = RectangleCornerRadii(topLeading: cornerRadius, bottomLeading: cornerRadius,
                                             bottomTrailing: cornerRadius, topTrailing: cornerRadius)
         self.zoom = zoom
+        self.placeholder = placeholder
     }
 
-    init(_ media: DishMedia, corners: RectangleCornerRadii, placement: MotifPlacement? = nil, zoom: CGFloat = 1) {
+    init(_ media: DishMedia, corners: RectangleCornerRadii, placement: MotifPlacement? = nil, zoom: CGFloat = 1,
+         placeholder: Color = PilotColor.surface) {
         self.media = media
         self.placement = placement
         self.corners = corners
         self.zoom = zoom
+        self.placeholder = placeholder
     }
 
     var body: some View {
@@ -50,7 +57,7 @@ struct DishMediaView: View {
         Group {
             switch media {
             case let .photo(image, focus):
-                DishPhotoFill(source: .image(image), focus: focus)
+                DishPhotoFill(source: .image(image), focus: focus, placeholder: placeholder)
             case let .tile(motif, tint):
                 DishTileArt(motif: motif, tint: tint ?? motif.tint, placement: placement ?? motif.placement)
             }

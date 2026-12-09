@@ -10,6 +10,11 @@
 // A 56 pt ink pill, a 44 pt canvas knob with the red flame, three 2 x 12 pt ticks at 30, 60 and 90% of the travel.
 // Drag it home, tap it (the knob runs home by itself), or activate it with VoiceOver, Voice Control or Switch Control
 // (it seats at once). Seated: a red knob with a white flame and the seated label; then onSeat runs.
+//
+// It sits in scrolling pages (05 is a ScrollView, 3.20), so its gesture is simultaneous with the page's scroll and the
+// knob follows only a drag whose first 6 pt go more across than down: a swipe up or down that starts on the pilot
+// scrolls the page and leaves the knob alone. Once seated, only a pilot with `onUnseat` can be dragged or tapped back
+// (3.2: it is only ever used for things the next screen or a second tap can undo).
 
 import Accessibility
 import SwiftUI
@@ -36,7 +41,8 @@ struct PilotSlider: View {
     }
 
     @State private var x: CGFloat = 0                     // knob travel from the leading end; may overshoot while springing
-    @State private var drag: PilotDragStart? = nil        // set while a finger holds the knob
+    @State private var touch: PilotTouch? = nil           // the finger on the pilot, from its first 6 pt
+    @GestureState private var dragging = false            // the drag gesture is live; resets on its end and on a cancel
     @State private var grabbed = false
     @State private var running = false                    // the knob is running home by itself (ignite, finish)
     @State private var seatBeat = 0                       // bumps once per seat: drives the seat keyframes
@@ -49,6 +55,8 @@ struct PilotSlider: View {
 
     private var full: Bool { PilotMotion.isFull(effectsOn: effectsOn, reduceMotion: reduceMotion) }
     private var travel: CGFloat { PilotLayout.pilotTravel(width: width) }
+    /// A finger holds the knob (it follows the drag).
+    private var holding: Bool { touch?.follows == true }
 
     var body: some View {
         PilotTrack(x: x, travel: travel, isSeated: isSeated, grabbed: grabbed && full, enabled: isEnabled,
@@ -56,8 +64,9 @@ struct PilotSlider: View {
                    full: full, effectsOn: effectsOn)
             .background { PilotWidthReader { resize($0) } }
             .contentShape(Capsule())
-            .gesture(dragGesture, including: isEnabled ? .all : .none)
-            .onTapGesture { if isEnabled { tap() } }
+            // Simultaneous, so the page around the pilot can still take a vertical swipe that starts on it.
+            .simultaneousGesture(pilotGesture, including: isEnabled ? .all : .none)
+            .onChange(of: dragging) { _, live in if !live { dragStopped() } }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(isSeated ? seatedLabel : restLabel))
             .accessibilityAddTraits(isSeated ? [.isButton, .isSelected] : .isButton)
@@ -81,39 +90,80 @@ struct PilotSlider: View {
 
     private func resize(_ w: CGFloat) {
         width = w
-        if isSeated && drag == nil && !running { snap(to: PilotLayout.pilotTravel(width: w)) }
+        if isSeated && !holding && !running { snap(to: PilotLayout.pilotTravel(width: w)) }
     }
 
     // MARK: Drag (2.7)
 
-    /// The origin is where the 6 pt was crossed, so the knob never jumps. Grabbing the knob while it is still
-    /// springing starts from its model position (0 or MAX).
-    private var dragGesture: some Gesture {
+    /// The drag, then the tap. ExclusiveGesture gives the tap only a touch the drag gave up on, one that lifted
+    /// before it moved 6 pt, so a short slide is never also a tap that ignites.
+    private var pilotGesture: some Gesture {
         DragGesture(minimumDistance: 6)
-            .onChanged { value in dragChanged(value.translation.width) }
-            .onEnded { value in dragEnded(velocity: value.velocity.width) }
+            .updating($dragging) { _, live, _ in live = true }
+            .onChanged { value in dragChanged(value) }
+            .onEnded { value in dragEnded(value) }
+            .exclusively(before: TapGesture().onEnded { tap() })
     }
 
-    private func dragChanged(_ translation: CGFloat) {
+    /// The first change of a touch (its 6 pt crossed) decides whether the knob follows it: more across than down, and
+    /// not a seated pilot that cannot be undone. The origin is where the 6 pt was crossed, so the knob never jumps.
+    /// Grabbing the knob while it is still springing starts from its model position (0 or MAX).
+    private func dragChanged(_ value: DragGesture.Value) {
         let t = travel
-        if drag == nil {
-            drag = PilotDragStart(knob: x, finger: translation)
-            knobOpacity = 1
-            if full { withAnimation(PilotMotion.press) { grabbed = true } } else { grabbed = true }
+        let held: PilotTouch
+        if let current = touch, current.origin == value.startLocation {
+            held = current
+        } else {
+            // A new touch (or one left over from a touch whose end never came): decide once, now.
+            let follows = PilotSliderMath.follows(across: value.translation.width, down: value.translation.height,
+                                                  isSeated: isSeated, undoable: onUnseat != nil)
+            held = PilotTouch(origin: value.startLocation, follows: follows, knob: x, finger: value.translation.width)
+            touch = held
+            if follows {
+                knobOpacity = 1
+                if full { withAnimation(PilotMotion.press) { grabbed = true } } else { grabbed = true }
+            }
         }
-        guard let start = drag else { return }
-        let nx = PilotSliderMath.dragX(knob: start.knob, finger: start.finger, translation: translation, travel: t)
-        if isSeated && PilotSliderMath.unseats(nx, travel: t) { unseat() }
+        guard held.follows else { return }                 // the page's scroll, or a pilot seated for good
+        let nx = PilotSliderMath.dragX(knob: held.knob, finger: held.finger, translation: value.translation.width, travel: t)
+        if isSeated {
+            if PilotSliderMath.dragUnseats(nx, travel: t, undoable: onUnseat != nil) {
+                unseat()
+            } else if onUnseat == nil {
+                snap(to: t)                                // seated by this drag, for good: the knob stays home
+                return
+            }
+        }
         snap(to: nx)
         if !isSeated && PilotSliderMath.seats(nx, travel: t) { seat() }
     }
 
-    private func dragEnded(velocity: CGFloat) {
-        drag = nil
-        if full { withAnimation(PilotMotion.press) { grabbed = false } } else { grabbed = false }
+    private func dragEnded(_ value: DragGesture.Value) {
+        guard let held = touch else { return }
+        touch = nil
+        guard held.follows else { return }                 // the knob never moved for this touch
+        release(velocity: value.velocity.width)
+    }
+
+    /// The drag gesture is over. After onEnded there is nothing left. A touch the system cancelled (the page took it to
+    /// scroll, an alert or a call came in) never reaches onEnded, so its knob is let go here, a turn later so that a
+    /// normal onEnded always comes first: home, or back to MAX when seated. A cancel is never a finish.
+    private func dragStopped() {
+        guard let stopped = touch else { return }
+        Task { @MainActor in
+            guard let held = touch, held.origin == stopped.origin else { return }
+            touch = nil
+            guard held.follows else { return }
+            ungrab()
+            if isSeated { settle(to: travel) } else { goHome(velocity: 0) }
+        }
+    }
+
+    /// The finger lifted from the knob: finish, spring home, or (seated, moved back less than 12 pt) settle at MAX.
+    private func release(velocity: CGFloat) {
+        ungrab()
         let t = travel
         if isSeated {
-            // Moved back less than 12 pt: it stays seated, so the knob goes home again.
             if x < t - 0.5 { settle(to: t) }
             return
         }
@@ -125,10 +175,14 @@ struct PilotSlider: View {
         }
     }
 
+    private func ungrab() {
+        if full { withAnimation(PilotMotion.press) { grabbed = false } } else { grabbed = false }
+    }
+
     // MARK: Tap and assistive activation
 
     private func tap() {
-        guard drag == nil, !running else { return }
+        guard isEnabled, !holding, !running else { return }
         if isSeated {
             guard onUnseat != nil else { return }
             unseat()                                       // follow(_:) springs it back
@@ -140,7 +194,7 @@ struct PilotSlider: View {
 
     /// VoiceOver, Voice Control and Switch Control: seats at once, no run, and says the seated label.
     private func accessibilityActivate() {
-        guard isEnabled, drag == nil, !running else { return }
+        guard isEnabled, !holding, !running else { return }
         if isSeated {
             guard onUnseat != nil else { return }
             unseat()
@@ -234,7 +288,7 @@ struct PilotSlider: View {
     /// Keeps the knob in step with `isSeated`, whoever changed it: an unseat by tap springs back here; a seat set by
     /// the owner (a restored screen) snaps to MAX. During a drag the finger owns the knob.
     private func follow(_ seated: Bool) {
-        guard drag == nil else { return }
+        guard !holding else { return }
         if seated && !running && x < travel - 0.5 { snap(to: travel) }
         if !seated && x > 0 { goHome(velocity: 0) }
     }
@@ -275,14 +329,24 @@ struct PilotSliderStill: View {
 
 // MARK: - The pilot's numbers (2.7, 3.2). Foundation only.
 
-/// Where a finger took hold of the knob.
-private struct PilotDragStart {
+/// One finger on the pilot, as its first change found it: where the touch began (a new start is a new touch), whether
+/// the knob follows it, and where the knob and the finger were when its 6 pt were crossed.
+private struct PilotTouch {
+    let origin: CGPoint
+    let follows: Bool
     let knob: CGFloat
     let finger: CGFloat
 }
 
 enum PilotSliderMath {
     enum Release: Equatable { case finish, home }
+
+    /// Whether the knob follows a touch, decided once, when its first 6 pt are crossed: only a drag that goes more
+    /// across than down (anything else is the page's scroll), and never on a seated pilot that cannot be undone.
+    static func follows(across dx: CGFloat, down dy: CGFloat, isSeated: Bool, undoable: Bool) -> Bool {
+        if isSeated && !undoable { return false }
+        return abs(dx) > abs(dy)
+    }
 
     /// Knob position under a drag: clamp(x0 + translation, 0, MAX), from where the 6 pt was crossed.
     static func dragX(knob: CGFloat, finger: CGFloat, translation: CGFloat, travel: CGFloat) -> CGFloat {
@@ -316,6 +380,9 @@ enum PilotSliderMath {
     /// A drag seats within 0.5 pt of MAX, and a seated knob dragged back more than 12 pt unseats.
     static func seats(_ x: CGFloat, travel: CGFloat) -> Bool { x >= travel - 0.5 }
     static func unseats(_ x: CGFloat, travel: CGFloat) -> Bool { x < travel - 12 }
+
+    /// A drag unseats only a pilot that can be undone (it has onUnseat, 3.2); one without stays seated.
+    static func dragUnseats(_ x: CGFloat, travel: CGFloat, undoable: Bool) -> Bool { undoable && unseats(x, travel: travel) }
 }
 
 // MARK: - Drawing

@@ -307,9 +307,12 @@ struct PilotToast: View {
 
     var body: some View {
         let hasAction = item.actionTitle != nil && item.action != nil
-        HStack(spacing: 8) {
-            if let icon = item.icon { PilotSymbol(icon).frame(width: 16, height: 16) }
-            Text(item.text).pilotText(.tag).lineLimit(2)
+        // The 8 pt gap is the symbol's only; the action's own 12 pt leading padding is its whole gap from the words.
+        HStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if let icon = item.icon { PilotSymbol(icon).frame(width: 16, height: 16) }
+                Text(item.text).pilotText(.tag).lineLimit(2)
+            }
             if let title = item.actionTitle, let action = item.action {
                 Button(action: action) {
                     Text(title).pilotText(.tag).lineLimit(1)
@@ -334,9 +337,11 @@ struct PilotToast: View {
 /// `.pilotToast($toast)`: one at a time, 12 above the bar or footer, 2.2 s (4 s with an action). A new toast replaces
 /// the old one at once. A finger on it keeps it; with an action, so does VoiceOver focus on it (3.21). Posts the text
 /// as an announcement. In from 8 pt below on `select`, out 4 pt down on `leave`; otherwise 150 ms fades (2.9).
+/// The finger is gesture state, so it lets go by itself when the touch ends or is cancelled (an alert, a call, the
+/// app going to the background), when SwiftUI never calls onEnded, and the toast still leaves.
 struct PilotToastModifier: ViewModifier {
     @Binding var item: PilotToastItem?
-    @State private var holding = false
+    @GestureState private var holding = false
     @AccessibilityFocusState private var voiceOverOnIt: Bool
     @AppStorage(Effects.settingKey) private var effectsOn = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -349,8 +354,7 @@ struct PilotToastModifier: ViewModifier {
                     .padding(.horizontal, PilotLayout.margin)
                     .padding(.bottom, 12)
                     .simultaneousGesture(DragGesture(minimumDistance: 0)
-                        .onChanged { _ in holding = true }
-                        .onEnded { _ in holding = false })
+                        .updating($holding) { _, held, _ in held = true })
                     .accessibilityFocused($voiceOverOnIt)
                     .transition(Self.transition(full: full))
                     .id(current.id)
@@ -367,14 +371,12 @@ struct PilotToastModifier: ViewModifier {
     }
 
     private func run(_ toast: PilotToastItem) async {
-        holding = false                                     // a finger on the toast this one replaced does not count
         AccessibilityNotification.Announcement(toast.text).post()
         try? await Task.sleep(for: .seconds(toast.action == nil ? 2.2 : 4))
         while !Task.isCancelled && (holding || (toast.action != nil && voiceOverOnIt)) {
             try? await Task.sleep(for: .milliseconds(200))
         }
         guard !Task.isCancelled, item?.id == toast.id else { return }
-        holding = false
         item = nil                                          // the transition carries its own animation
     }
 }

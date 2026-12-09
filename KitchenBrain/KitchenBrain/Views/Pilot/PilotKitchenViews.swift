@@ -7,7 +7,13 @@
 //     CupboardItem(name: "Chickpeas", motif: .chickpeas, count: "2 cans")
 //     PilotMeter(value: 0.62)                       // scan progress: reads "62 percent"
 //
-// No haptics or sounds here. The meter's width rides `select` with full motion and changes at once otherwise (2.9).
+// No haptics or sounds here. The meter's width rides `select` with full motion, the 150 ms fade under Reduce Motion
+// with Effects on, and changes at once with Effects off (2.9, 2.14).
+//
+// Every kitchen item's picture is a KitchenItemPicture (motif-map.md 6): its scan crop, drawn by DishMediaView, which
+// fills exactly the frame it is given and scales the crop down off the main thread (spec h6); with no crop (typed in,
+// or the crop is missing: an empty UIImage), the motif the kitchen-item rule `DishMotif.forItem(named:)` finds for the
+// item's name; with no motif, the `.pantry` ground with the item's category glyph. Never `DishMotif.forDish`.
 
 import SwiftUI
 import UIKit
@@ -49,7 +55,8 @@ extension Freshness {
 // MARK: - 3.15 Meters
 
 /// The 6 pt bar (freshness, scan progress): a surface 2 capsule track and a capsule fill from the leading edge. Its
-/// width rides `select` with full motion. Reads "62 percent".
+/// width rides `select` with full motion, the 150 ms fade under Reduce Motion with Effects on (2.14), and changes at
+/// once with Effects off. Reads "62 percent".
 struct PilotMeter: View {
     let value: CGFloat                // 0 ... 1
     var tint: Color = PilotColor.ink
@@ -58,7 +65,7 @@ struct PilotMeter: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let v = min(1, max(0, value))
+        let v = min(1, max(0, value.isFinite ? value : 0))
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule().fill(PilotColor.surface2)
@@ -66,7 +73,7 @@ struct PilotMeter: View {
             }
         }
         .frame(height: 6)
-        .animation(PilotMotion.isFull(effectsOn: effectsOn, reduceMotion: reduceMotion) ? PilotMotion.select : nil, value: v)
+        .animation(PilotMotion.gated(PilotMotion.select, effectsOn: effectsOn, reduceMotion: reduceMotion), value: v)
         .accessibilityElement(children: .ignore)
         .accessibilityValue(Text("\(Int((v * 100).rounded())) percent"))
     }
@@ -87,6 +94,8 @@ struct FreshnessMeter: View {
 
 /// 07 "Use the kale today." columns (three, gap 12): the crop full width x 96, radius 16, lit when it is the one to
 /// use first; the name at +8, the meter at +8, the status at +4. Reads "Kale. Use today. Use first."
+/// The picture takes the column's width whatever the crop's shape (ItemCropper keeps each item's own proportions), so
+/// a wide salmon crop never pushes the row past the margins.
 struct KitchenItemColumn: View {
     let name: String
     let crop: UIImage
@@ -95,11 +104,10 @@ struct KitchenItemColumn: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Image(uiImage: crop).resizable().scaledToFill()
-                .frame(maxWidth: .infinity).frame(height: 96)
-                .clipShape(PilotRadius.shape(PilotRadius.card))
+            KitchenItemPicture(name: name, crop: crop, cornerRadius: PilotRadius.card)
+                .frame(maxWidth: .infinity)
+                .frame(height: 96)
                 .pilotLit(useFirst)
-                .accessibilityIgnoresInvertColors()
             Text(name).pilotText(.label).lineLimit(2).padding(.top, 8)
             FreshnessMeter(freshness: freshness).padding(.top, 8)
             if let s = freshness.pilotStatus {
@@ -123,6 +131,7 @@ struct KitchenItemColumn: View {
 
 /// 07 "Also in the fridge": an 80 x 64 crop (radius 12), an optional small count tag at leading 4, bottom 4, and the
 /// name 6 below in 400 15/18, one line, which may run 8 pt past each side of the crop. Reads "Eggs, 12".
+/// With no crop (an empty UIImage) the same 80 x 64 frame shows the item's art (motif-map.md 6).
 struct FridgeItem: View {
     let name: String
     let crop: UIImage
@@ -130,11 +139,9 @@ struct FridgeItem: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Image(uiImage: crop).resizable().scaledToFill()
+            KitchenItemPicture(name: name, crop: crop, cornerRadius: PilotRadius.small)
                 .frame(width: 80, height: 64)
-                .clipShape(PilotRadius.shape(PilotRadius.small))
                 .overlay(alignment: .bottomLeading) { if let count { PhotoTag(count, size: .small).padding(4) } }
-                .accessibilityIgnoresInvertColors()
             Text(name).pilotText(.caption).foregroundStyle(PilotColor.ink).lineLimit(1).frame(width: 96)
         }
         .frame(width: 80)
@@ -145,9 +152,9 @@ struct FridgeItem: View {
 
 /// 07 cupboard: an 80 x 80 tile (radius 12) in the motif's own tint, the small count tag, the name as for the fridge
 /// item. Reads "Chickpeas, 2 cans".
-/// DECISION (motif-map.md section 6, which replaces design-system 3.15's `forDish(title:)` on `.pantry`): with no
-/// motif the tile is the plain `.pantry` ground with the item's category glyph (24 pt, ink 2), so "Pickles" never
-/// draws chickpeas. Callers pass the item's motif when the kitchen-item rule finds one.
+/// DECISION (motif-map.md section 6, which replaces design-system 3.15's `forDish(title:)` on `.pantry`): the tile is
+/// the caller's `motif`, else the one `DishMotif.forItem(named:)` finds for the name ("Canned tomatoes": tomato), else
+/// the plain `.pantry` ground with the item's category glyph (24 pt, ink 2), so "Pickles" never draws a food it is not.
 struct CupboardItem: View {
     let name: String
     var motif: DishMotif? = nil
@@ -155,7 +162,7 @@ struct CupboardItem: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            tile
+            KitchenItemPicture(name: name, motif: motif, cornerRadius: PilotRadius.small)
                 .frame(width: 80, height: 80)
                 .overlay(alignment: .bottomLeading) { if let count { PhotoTag(count, size: .small).padding(4) } }
             Text(name).pilotText(.caption).foregroundStyle(PilotColor.ink).lineLimit(1).frame(width: 96)
@@ -164,23 +171,62 @@ struct CupboardItem: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(count.map { "\(name), \($0)" } ?? name))
     }
+}
 
-    @ViewBuilder private var tile: some View {
-        if let motif {
-            DishTile(motif, cornerRadius: PilotRadius.small)
-        } else {
-            CupboardGlyphTile(symbol: CategoryGuesser.guess(name).symbol)
+// MARK: - Kitchen item pictures (motif-map.md 6)
+
+/// What a kitchen item's picture shows: its scan crop when it has one; else the caller's motif, else the drawn food
+/// the kitchen-item rule finds in its name (`DishMotif.forItem(named:)`: pass 1 then pass 2, no guard, no fallback);
+/// else `.glyph`, the `.pantry` ground with the item's category glyph. Never `DishMotif.forDish`: its fallback always
+/// draws something, so "Pickles" or "Olive oil" would show a food they are not. Foundation only (the Linux suite).
+enum KitchenItemArt: Equatable {
+    case crop
+    case motif(DishMotif)
+    case glyph
+
+    static func choose(cropSize: CGSize?, motif: DishMotif?, name: String) -> KitchenItemArt {
+        if let size = cropSize, hasPixels(size) { return .crop }
+        if let found = motif ?? DishMotif.forItem(named: name) { return .motif(found) }
+        return .glyph
+    }
+
+    /// A crop counts only when it has pixels: an empty `UIImage()` (a typed-in item, a crop that failed) is no crop.
+    static func hasPixels(_ size: CGSize) -> Bool {
+        size.width.isFinite && size.height.isFinite && size.width >= 1 && size.height >= 1
+    }
+}
+
+/// A kitchen item's picture (KitchenItemArt), filling exactly the frame it is offered, whatever the crop's shape. The
+/// crop goes through DishMediaView, which clips it to the corners and scales it down off the main thread (spec h6);
+/// the motif is a DishTile in the motif's own tint. Hidden from VoiceOver: the item's own label says what it is.
+struct KitchenItemPicture: View {
+    let name: String
+    var crop: UIImage? = nil
+    var motif: DishMotif? = nil
+    var cornerRadius: CGFloat = PilotRadius.small
+
+    var body: some View {
+        switch KitchenItemArt.choose(cropSize: crop?.size, motif: motif, name: name) {
+        case .crop:
+            if let crop {
+                DishMediaView(.photo(crop, focus: UnitPoint(x: 0.5, y: 0.5)), cornerRadius: cornerRadius)
+            }
+        case let .motif(found):
+            DishTile(found, cornerRadius: cornerRadius)
+        case .glyph:
+            KitchenGlyphTile(symbol: CategoryGuesser.guess(name).symbol, cornerRadius: cornerRadius)
         }
     }
 }
 
-/// The `.pantry` ground with a category glyph: the tile of a kitchen item that has no motif (motif-map.md 6).
-private struct CupboardGlyphTile: View {
+/// The `.pantry` ground (#F5F5F5) with a category glyph centred, 24 pt in ink 2: a kitchen item with no motif.
+private struct KitchenGlyphTile: View {
     let symbol: String
+    let cornerRadius: CGFloat
 
     var body: some View {
         ZStack {
-            PilotRadius.shape(PilotRadius.small).fill(DishTint.pantry.background)
+            PilotRadius.shape(cornerRadius).fill(DishTint.pantry.background)
             Image(systemName: symbol)
                 .font(.system(size: 24, weight: .regular))
                 .foregroundStyle(PilotColor.ink2)

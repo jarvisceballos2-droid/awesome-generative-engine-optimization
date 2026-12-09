@@ -47,8 +47,10 @@ struct AskPill: View {
 
 // MARK: - 3.11 Search field
 
-/// 05b and x6: the field (surface, 52 tall, radius 16), then Cancel. The field takes focus as it appears; no focus
-/// ring, the caret is ink. Empty: a camera button; with text: the #B5B5B5 clear glyph.
+/// 05b and x6: the field (surface, 52 tall, radius 16), then Cancel. No focus ring, the caret is ink. Empty: a camera
+/// button; with text: the #B5B5B5 clear glyph.
+/// DECISION (screens.md 4.1): the field is not focused when it appears, so the keyboard does not cover the cards under
+/// it. A tap anywhere on the field focuses it: on the words, and on the glyph or the padding around them.
 struct PilotSearchField: View {
     @Binding var text: String
     var prompt: String = "Try \u{201C}chicken, 30 min\u{201D}"
@@ -60,6 +62,7 @@ struct PilotSearchField: View {
         HStack(spacing: 4) {
             HStack(spacing: 8) {
                 PilotSymbol(.search).foregroundStyle(PilotColor.ink)
+                    .allowsHitTesting(false)                       // a tap on the glyph reaches the field below
                 TextField("Search recipes", text: $text, prompt: Text(prompt).foregroundStyle(PilotColor.ink2))
                     .pilotText(.body)
                     .foregroundStyle(PilotColor.ink)
@@ -70,12 +73,15 @@ struct PilotSearchField: View {
             }
             .padding(.leading, 14)
             .frame(minHeight: 52)
-            .background(PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface))
+            .background {
+                // Under the text field and the button, which keep their own taps; the glyph and the padding land here.
+                PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface)
+                    .onTapGesture { focused = true }
+            }
             Button("Cancel", action: onCancel).buttonStyle(.pilotQuiet(weight: .regular))
         }
         .padding(.leading, PilotLayout.margin)
         .padding(.trailing, 8)
-        .onAppear { focused = true }
     }
 
     @ViewBuilder private var trailingButton: some View {

@@ -113,17 +113,20 @@ struct ScreenHeader<Trailing: View>: View {
 /// A dish picture filling its frame: one of the four bundled photos (DishPhotos), scaled down to the frame off the
 /// main thread and faded in over the dish's tint (spec h6, PERF-08), or else the dish's Pilot tile (3.13: never a
 /// grey box, never words). Size and clip it at the call site.
+/// Only the title is known here, so the tile is `DishMotif.forDish(title:)` in the motif's own tint (motifs-extra,
+/// no style guard): `DishArt.of` with an empty style would rule out every animal motif, and "Chicken soup" would lose
+/// its chicken. A view that has the dish should draw `DishTile` with `DishArt.of(draft)` instead.
 struct DishPhoto: View {
     let title: String
 
     var body: some View {
-        let art = DishArt.of(title: title, style: "", ingredients: [])
+        let motif = DishMotif.forDish(title: title)
         if let name = DishPhotos.asset(for: title), DishPhotos.photoAssets.contains(name) {
-            DishPhotoFill(source: .asset(name), placeholder: art.tint.background)
+            DishPhotoFill(source: .asset(name), placeholder: motif.tint.background)
                 .accessibilityHidden(true)
                 .accessibilityIgnoresInvertColors()
         } else {
-            DishTile(art.motif, tint: art.tint, cornerRadius: 0)
+            DishTile(motif, tint: motif.tint, cornerRadius: 0)
         }
     }
 }

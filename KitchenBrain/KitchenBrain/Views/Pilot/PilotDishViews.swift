@@ -86,17 +86,15 @@ struct DishHero: View {
         return false
     }
 
-    /// Tag, then the 64 pt crop: radius 12, a 2 pt canvas ring outside it, the `.crop` shadow (3.12).
+    /// Tag, then the 64 pt crop: radius 12, a 2 pt canvas ring outside it, the `.crop` shadow (3.12). The crop is
+    /// scaled down off the main thread; with no crop (an empty UIImage) it is the ingredient's kitchen-item art.
     private func fridgeGroup(_ f: FromFridge) -> some View {
         HStack(alignment: .bottom, spacing: 8) {
             PhotoTag(f.label)
-            Image(uiImage: f.crop)
-                .resizable().scaledToFill()
+            KitchenItemPicture(name: f.ingredient, crop: f.crop, cornerRadius: PilotRadius.small)
                 .frame(width: 64, height: 64)
-                .clipShape(PilotRadius.shape(PilotRadius.small))
                 .overlay(PilotRadius.shape(PilotRadius.small + 1).stroke(PilotColor.canvas, lineWidth: PilotLine.ring).padding(-1))
                 .pilotShadow(.crop, in: PilotRadius.shape(PilotRadius.small))
-                .accessibilityIgnoresInvertColors()
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(f.label): \(f.ingredient)"))
@@ -216,6 +214,8 @@ struct DishRow: View {
 
 /// 05b "Use the kale": a 120 pt crop with a tag, then the title, the count and three 44 pt thumbnails.
 /// Pressed: surface 2 under the row and a black 6% wash on the crop. Reads "Use the kale. 6 dinners. Best today."
+/// The crop fills the card's width whatever its shape (a leek or a baguette is far wider than 353 x 120) and is scaled
+/// down off the main thread; with no crop (an empty UIImage) the band shows the kitchen-item art for the title.
 struct IngredientCard: View {
     let title: String
     let count: String
@@ -245,13 +245,11 @@ private struct IngredientCardBody: View {
     var body: some View {
         let shape = PilotRadius.shape(PilotRadius.card)
         VStack(spacing: 0) {
-            Image(uiImage: crop)
-                .resizable().scaledToFill()
-                .frame(maxWidth: .infinity).frame(height: 120)
-                .clipped()
+            KitchenItemPicture(name: title, crop: crop, cornerRadius: 0)      // the card's clip rounds its top
+                .frame(maxWidth: .infinity)
+                .frame(height: 120)
                 .overlay { if pressed { Color.black.opacity(0.06) } }
                 .overlay(alignment: .bottomLeading) { if let tag { PhotoTag(tag).padding(8) } }
-                .accessibilityIgnoresInvertColors()
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title).pilotText(.label).foregroundStyle(PilotColor.ink)
