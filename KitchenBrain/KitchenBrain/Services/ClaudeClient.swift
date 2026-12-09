@@ -1,37 +1,20 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 enum ClaudeError: LocalizedError {
     case missingAPIKey
+    /// `message` is the server's text; it is never shown (KB-22).
     case http(status: Int, message: String)
     case refused(String?)
     case truncated
     case emptyResponse
     case invalidJSON(String)
 
+    /// One plain sentence from `AIFailure` (KB-22); no server text reaches the screen.
     var errorDescription: String? {
-        switch self {
-        case .missingAPIKey:
-            return "Add your Anthropic API key in Settings to turn on Kitchen Brain."
-        case .http(let status, let message):
-            switch status {
-            case 401:
-                return "Your API key was rejected. Check it in Settings."
-            case 429:
-                return "Claude is getting too many requests right now. Try again in a minute."
-            case 500...599:
-                return "Claude is busy right now. Try again shortly."
-            default:
-                return "Request failed (\(status)): \(message)"
-            }
-        case .refused:
-            return "Claude declined this request. Try rephrasing it."
-        case .truncated:
-            return "The answer was cut off. Try asking for something shorter."
-        case .emptyResponse:
-            return "Claude returned an empty answer. Try again."
-        case .invalidJSON:
-            return "Kitchen Brain couldn't read Claude's answer. Try again."
-        }
+        AIFailure(self).message(provider: "Claude")
     }
 }
 
@@ -82,6 +65,11 @@ struct ClaudeClient {
     let apiKey: String
     var model: ClaudeModel = .haiku
     var session: URLSession = .shared
+    /// Extra attempts after the first, for busy servers (5xx, 529) and dropped connections; the scan sets 0.
+    /// A 429 is never retried (PERF-01).
+    var retries = 2
+    /// Seconds each request may take; the scan sets its own.
+    var timeout: TimeInterval = 300
 
     struct Response: Decodable {
         struct Block: Decodable {
@@ -124,40 +112,12 @@ struct ClaudeClient {
     ) async throws -> Response {
         guard !apiKey.isEmpty else { throw ClaudeError.missingAPIKey }
 
-        var outputConfig: [String: Any] = ["effort": effort]
-        if let outputSchema {
-            let format: [String: Any] = ["type": "json_schema", "schema": outputSchema]
-            outputConfig["format"] = format
-        }
-
-        // These models think adaptively by default, so there is no `thinking` field; `effort` sets the depth.
-        var body: [String: Any] = [
-            "model": model.rawValue,
-            "max_tokens": maxTokens,
-            "system": system,
-            "messages": messages,
-            "output_config": outputConfig,
-        ]
-        if model.supportsFallbacks {
-            body["fallbacks"] = "default"
-        }
-
-        var request = URLRequest(url: Self.endpoint)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 300
-        request.setValue("application/json", forHTTPHeaderField: "content-type")
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
-        request.setValue(Self.apiVersion, forHTTPHeaderField: "anthropic-version")
-        if model.supportsFallbacks {
-            request.setValue(Self.fallbackBeta, forHTTPHeaderField: "anthropic-beta")
-        }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let body = requestBody(system: system, messages: messages, effort: effort, outputSchema: outputSchema, maxTokens: maxTokens, stream: false)
+        let request = try makeRequest(body: body)
 
         let (data, status) = try await perform(request)
         guard (200..<300).contains(status) else {
-            let decoded = try? JSONDecoder().decode(ErrorEnvelope.self, from: data)
-            let message = decoded?.error.message ?? String(decoding: data, as: UTF8.self)
-            throw ClaudeError.http(status: status, message: message)
+            throw ClaudeError.http(status: status, message: Self.errorMessage(from: data))
         }
 
         let decoder = JSONDecoder()
@@ -194,7 +154,187 @@ struct ClaudeClient {
         }
     }
 
-    /// Runs the request, retrying rate limits, server errors and dropped connections up to twice.
+    // MARK: Streaming (PERF-09)
+
+    /// Streams one answer, piece by piece: the request `send` would make, with `"stream": true` and the default output
+    /// cap. `open` sends a request and hands back the HTTP status and the response body's lines as they arrive; the
+    /// app's `open` reads `URLSession.bytes(for:)` (Services/ChatStreaming.swift, the only Apple-only part), tests pass
+    /// canned lines. Nothing is resent: a chat whose stream fails before its first piece falls back to one `chat` call
+    /// (spec (h8)). Each element is the next piece of the answer, never the whole text so far. Cancelling the consumer
+    /// cancels the request.
+    func stream<Lines: AsyncSequence>(
+        system: String,
+        messages: [[String: Any]],
+        effort: String = "low",
+        open: @escaping @Sendable (URLRequest) async throws -> (Int, Lines)
+    ) -> AsyncThrowingStream<String, Error> where Lines.Element == String {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    try await streamPieces(system: system, messages: messages, effort: effort, open: open) { piece in
+                        continuation.yield(piece)
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private func streamPieces<Lines: AsyncSequence>(
+        system: String,
+        messages: [[String: Any]],
+        effort: String,
+        open: @Sendable (URLRequest) async throws -> (Int, Lines),
+        yield: (String) -> Void
+    ) async throws where Lines.Element == String {
+        guard !apiKey.isEmpty else { throw ClaudeError.missingAPIKey }
+        let body = requestBody(system: system, messages: messages, effort: effort, outputSchema: nil, maxTokens: 16000, stream: true)
+        let request = try makeRequest(body: body)
+        let (status, lines) = try await open(request)
+        guard (200..<300).contains(status) else {
+            // An error answer is ordinary JSON, not events; its lines put back together are that JSON.
+            let data = try await Self.collect(lines)
+            throw ClaudeError.http(status: status, message: Self.errorMessage(from: data))
+        }
+
+        var sawText = false
+        for try await line in lines {
+            guard let payload = SSE.payload(ofLine: line) else { continue }
+            if let text = SSE.claudeText(fromPayload: payload) {
+                sawText = true
+                yield(text)
+                continue
+            }
+            // Pings, starts and stops of blocks say nothing the cook needs; an error or a bad stop ends the answer.
+            guard let event = try? JSONDecoder().decode(StreamEvent.self, from: Data(payload.utf8)) else { continue }
+            switch event.type ?? "" {
+            case "error":
+                // Text already sent stays with the caller; the error reads like the same error answered to `send`.
+                throw ClaudeError.http(status: Self.status(forErrorType: event.error?.type), message: SSE.claudeError(fromPayload: payload) ?? "")
+            case "message_delta":
+                switch event.delta?.stopReason ?? "" {
+                case "refusal":
+                    throw ClaudeError.refused(nil)
+                case "max_tokens":
+                    throw ClaudeError.truncated
+                default:
+                    break
+                }
+            default:
+                break
+            }
+        }
+        try Task.checkCancellation()
+        guard sawText else { throw ClaudeError.emptyResponse }
+    }
+
+    /// What a stream event can say besides text: a stop reason (`message_delta`) or an error's type (`error`).
+    private struct StreamEvent: Decodable {
+        struct Delta: Decodable {
+            let stopReason: String?
+
+            private enum CodingKeys: String, CodingKey {
+                case stopReason = "stop_reason"
+            }
+        }
+
+        struct Problem: Decodable {
+            let type: String?
+        }
+
+        let type: String?
+        let delta: Delta?
+        let error: Problem?
+    }
+
+    /// The HTTP status Anthropic uses for the error type named in an `error` event, so `AIFailure` reads a streamed
+    /// error like the same error answered to `send` ("overloaded_error" → 529, busy).
+    private static func status(forErrorType type: String?) -> Int {
+        switch type ?? "" {
+        case "invalid_request_error": return 400
+        case "authentication_error": return 401
+        case "billing_error": return 402
+        case "permission_error": return 403
+        case "not_found_error": return 404
+        case "request_too_large": return 413
+        case "rate_limit_error": return 429
+        case "timeout_error": return 504
+        case "overloaded_error": return 529
+        default: return 500
+        }
+    }
+
+    /// The lines of an error answer joined back together, at most 64 KB of them.
+    private static func collect<Lines: AsyncSequence>(_ lines: Lines) async throws -> Data where Lines.Element == String {
+        var text = ""
+        for try await line in lines {
+            text += line + "\n"
+            if text.utf8.count > 65_536 { break }
+        }
+        return Data(text.utf8)
+    }
+
+    // MARK: Building requests
+
+    /// The JSON body shared by `send` and `stream`.
+    private func requestBody(
+        system: String,
+        messages: [[String: Any]],
+        effort: String,
+        outputSchema: [String: Any]?,
+        maxTokens: Int,
+        stream: Bool
+    ) -> [String: Any] {
+        var outputConfig: [String: Any] = ["effort": effort]
+        if let outputSchema {
+            let format: [String: Any] = ["type": "json_schema", "schema": outputSchema]
+            outputConfig["format"] = format
+        }
+
+        // These models think adaptively by default, so there is no `thinking` field; `effort` sets the depth.
+        var body: [String: Any] = [
+            "model": model.rawValue,
+            "max_tokens": maxTokens,
+            "system": system,
+            "messages": messages,
+            "output_config": outputConfig,
+        ]
+        if model.supportsFallbacks {
+            body["fallbacks"] = "default"
+        }
+        if stream {
+            body["stream"] = true
+        }
+        return body
+    }
+
+    /// A POST to the Messages endpoint with the key, the API version and, where the model takes it, the fallback beta.
+    private func makeRequest(body: [String: Any]) throws -> URLRequest {
+        var request = URLRequest(url: Self.endpoint)
+        request.httpMethod = "POST"
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        request.setValue(Self.apiVersion, forHTTPHeaderField: "anthropic-version")
+        if model.supportsFallbacks {
+            request.setValue(Self.fallbackBeta, forHTTPHeaderField: "anthropic-beta")
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
+
+    /// The server's message from an error answer, or the raw body; it is only searched by `AIFailure`, never shown.
+    private static func errorMessage(from data: Data) -> String {
+        let decoded = try? JSONDecoder().decode(ErrorEnvelope.self, from: data)
+        return decoded?.error.message ?? String(decoding: data, as: UTF8.self)
+    }
+
+    /// Runs the request, retrying busy servers (5xx, 529) and dropped connections up to `retries` times, after 1 s
+    /// and then 2 s. A 429 is never retried: the caller pauses AI instead (`AIPause`). Timeouts, cancels and a phone
+    /// that is offline are not retried either.
     private func perform(_ request: URLRequest) async throws -> (Data, Int) {
         var attempt = 0
         while true {
@@ -202,21 +342,34 @@ struct ClaudeClient {
                 let (data, response) = try await session.data(for: request)
                 let http = response as? HTTPURLResponse
                 let status = http?.statusCode ?? 0
-                let retryable = status == 429 || status >= 500
                 let serverSaysNo = http?.value(forHTTPHeaderField: "x-should-retry") == "false"
-                if retryable && !serverSaysNo && attempt < 2 {
+                if status >= 500 && !serverSaysNo && attempt < retries {
                     attempt += 1
-                    let retryAfter = http?.value(forHTTPHeaderField: "retry-after").flatMap { Double($0) }
-                    let delay = retryAfter ?? pow(2, Double(attempt))
-                    try await Task.sleep(for: .seconds(min(delay, 20)))
+                    try await Task.sleep(for: .seconds(ClaudeClient.retryWait(attempt)))
                     continue
                 }
                 return (data, status)
-            } catch let error as URLError where attempt < 2 && error.code != .cancelled && error.code != .timedOut {
-                // A timeout already waited 5 minutes on a request that may have been billed, so don't resend it.
+            } catch let error as URLError where attempt < retries && ClaudeClient.isWorthRetrying(error) {
+                // A timeout already waited on a request that may have been billed, so it is not resent.
                 attempt += 1
-                try await Task.sleep(for: .seconds(pow(2, Double(attempt))))
+                try await Task.sleep(for: .seconds(ClaudeClient.retryWait(attempt)))
             }
+        }
+    }
+
+    /// 1 s before the first retry, 2 s before the second, then doubling.
+    private static func retryWait(_ attempt: Int) -> Double {
+        pow(2, Double(max(attempt, 1) - 1))
+    }
+
+    /// A dropped connection can work a moment later; a timeout already waited, a cancel was asked for, and a phone
+    /// with no connection won't have one a second later.
+    private static func isWorthRetrying(_ error: URLError) -> Bool {
+        switch error.code {
+        case .cancelled, .timedOut, .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff:
+            return false
+        default:
+            return true
         }
     }
 }

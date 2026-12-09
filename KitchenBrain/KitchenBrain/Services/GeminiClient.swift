@@ -1,39 +1,20 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 enum GeminiError: LocalizedError {
     case missingAPIKey
+    /// `message` is the server's text plus, for a 429, the quota ids it named; it is never shown (KB-22).
     case http(status: Int, message: String)
     case blocked(String?)
     case truncated
     case emptyResponse
     case invalidJSON(String)
 
+    /// One plain sentence from `AIFailure` (KB-22); no server text reaches the screen.
     var errorDescription: String? {
-        switch self {
-        case .missingAPIKey:
-            return "Add a Gemini API key in Settings → AI to turn on Kitchen Brain."
-        case .http(let status, let message):
-            let lower = message.lowercased()
-            if status == 401 || status == 403 || lower.contains("api key not valid") || lower.contains("api_key_invalid") {
-                return "Your Gemini key was rejected. Check it in Settings → AI."
-            }
-            switch status {
-            case 429:
-                return "You've hit Gemini's free limit for now. Wait a minute and try again. If it keeps happening, today's free requests are used up."
-            case 500...599:
-                return "Gemini is busy right now. Try again shortly."
-            default:
-                return "Gemini request failed (\(status)): \(message)"
-            }
-        case .blocked:
-            return "Gemini declined this request. Try rephrasing it."
-        case .truncated:
-            return "The answer was cut off. Try asking for something shorter."
-        case .emptyResponse:
-            return "Gemini returned an empty answer. Try again."
-        case .invalidJSON:
-            return "Kitchen Brain couldn't read Gemini's answer. Try again."
-        }
+        AIFailure(self).message(provider: "Gemini")
     }
 }
 
@@ -81,17 +62,20 @@ enum GeminiThinking {
         case level, lowLevel, budget, off
     }
 
-    /// Remembered per model and per amount, so a model that refuses one amount still gets the other.
-    private func storageKey(_ model: GeminiModel) -> String {
-        "ai.geminiThinkingStyle.\(model.rawValue).\(self == .minimal ? "minimal" : "low")"
+    /// Remembered per model and per amount, so a model that refuses one amount still gets the other. Remembered for
+    /// this run of the app only (PERF-01, "remembered per process"): the next launch asks for the preferred style
+    /// again, so one odd 400, or a "-latest" model Google has moved on since, never keeps the app on a slower style
+    /// for good. Nothing is saved; keys an older version saved in UserDefaults are no longer read.
+    private func memoryKey(_ model: GeminiModel) -> String {
+        "\(model.rawValue).\(self == .minimal ? "minimal" : "low")"
     }
 
     func rememberedStyle(for model: GeminiModel) -> Style {
-        Style(rawValue: UserDefaults.standard.integer(forKey: storageKey(model))) ?? .level
+        ThinkingStyleMemory.shared.style(for: memoryKey(model)) ?? .level
     }
 
     func remember(_ style: Style, for model: GeminiModel) {
-        UserDefaults.standard.set(style.rawValue, forKey: storageKey(model))
+        ThinkingStyleMemory.shared.remember(style, for: memoryKey(model))
     }
 
     /// The `thinkingConfig` for this amount in the given style, or nil to leave it out.
@@ -119,6 +103,27 @@ enum GeminiThinking {
     }
 }
 
+/// The thinking styles learned in this run of the app, by model and amount. A scan and a chat can ask at the same
+/// time, so every read and write takes the lock.
+private final class ThinkingStyleMemory: @unchecked Sendable {
+    static let shared = ThinkingStyleMemory()
+
+    private let lock = NSLock()
+    private var styles: [String: GeminiThinking.Style] = [:]
+
+    func style(for key: String) -> GeminiThinking.Style? {
+        lock.lock()
+        defer { lock.unlock() }
+        return styles[key]
+    }
+
+    func remember(_ style: GeminiThinking.Style, for key: String) {
+        lock.lock()
+        styles[key] = style
+        lock.unlock()
+    }
+}
+
 /// Minimal client for the Gemini API (`generateContent`) over HTTPS.
 struct GeminiClient {
     private static let base = "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -126,6 +131,11 @@ struct GeminiClient {
     let apiKey: String
     var model: GeminiModel = .flash
     var session: URLSession = .shared
+    /// Extra attempts after the first, for busy servers (5xx) and dropped connections; the scan sets 0.
+    /// A 429 is never retried (PERF-01).
+    var retries = 2
+    /// Seconds each request may take; the scan sets its own.
+    var timeout: TimeInterval = 120
 
     struct Response: Decodable {
         struct Part: Decodable {
@@ -162,9 +172,40 @@ struct GeminiClient {
             let code: Int?
             let message: String?
             let status: String?
+            /// `error.details[].violations[].quotaId`, e.g. "GenerateRequestsPerDayPerProjectPerModel-FreeTier":
+            /// tells a used-up daily quota from a per-minute limit when the message doesn't say (KB-09).
+            let quotaIDs: [String]
+
+            private enum CodingKeys: String, CodingKey {
+                case code, message, status, details
+            }
+
+            private struct Item: Decodable {
+                let violations: [Violation]?
+            }
+
+            private struct Violation: Decodable {
+                let quotaId: String?
+            }
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                code = try? container.decodeIfPresent(Int.self, forKey: .code)
+                message = try? container.decodeIfPresent(String.self, forKey: .message)
+                status = try? container.decodeIfPresent(String.self, forKey: .status)
+                // Details come in several shapes; anything unexpected there is ignored, never fatal.
+                let items = (try? container.decodeIfPresent([Item].self, forKey: .details)) ?? []
+                quotaIDs = items.flatMap { $0.violations ?? [] }.compactMap { $0.quotaId }
+            }
         }
 
         let error: Detail
+
+        /// The text kept in `GeminiError.http`: the server's message plus the quota ids, for `AIFailure` only.
+        var keptMessage: String? {
+            guard let message = error.message else { return nil }
+            return error.quotaIDs.isEmpty ? message : message + " (quotaId: " + error.quotaIDs.joined(separator: ", ") + ")"
+        }
     }
 
     /// Sends one request. `contents` follows Gemini's shape (`role` + `parts`); pass `jsonSchema` to get JSON back.
@@ -177,51 +218,200 @@ struct GeminiClient {
         maxOutputTokens: Int = 32768
     ) async throws -> Response {
         guard !apiKey.isEmpty else { throw GeminiError.missingAPIKey }
-        guard let url = URL(string: Self.base + model.rawValue + ":generateContent") else {
-            throw GeminiError.emptyResponse
-        }
-
-        var generationConfig: [String: Any] = ["maxOutputTokens": maxOutputTokens]
-        if let jsonSchema {
-            generationConfig["responseMimeType"] = "application/json"
-            generationConfig["responseJsonSchema"] = jsonSchema
-        }
-        let systemInstruction: [String: Any] = ["parts": [["text": system]]]
 
         // Newer models take a thinking level, older ones a token budget. If the model turns one down,
-        // try the next form and remember it, so later requests don't pay for the failed attempt.
+        // try the next form and remember it, so later requests in this run don't pay for the failed attempt.
         var style = thinking?.rememberedStyle(for: model) ?? .off
         while true {
-            var config = generationConfig
-            if let thinking, let thinkingConfig = thinking.config(style) {
-                config["thinkingConfig"] = thinkingConfig
-            }
-            let body: [String: Any] = [
-                "systemInstruction": systemInstruction,
-                "contents": contents,
-                "generationConfig": config,
-            ]
-
-            var request = URLRequest(url: url)
-            request.httpMethod = "POST"
-            request.timeoutInterval = 120
-            request.setValue("application/json", forHTTPHeaderField: "content-type")
-            request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let body = requestBody(system: system, contents: contents, jsonSchema: jsonSchema, thinking: thinking, style: style, maxOutputTokens: maxOutputTokens)
+            let request = try makeRequest(method: ":generateContent", body: body)
 
             let (data, status) = try await perform(request)
             if !(200..<300).contains(status) {
-                let decoded = try? JSONDecoder().decode(ErrorEnvelope.self, from: data)
-                let message = decoded?.error.message ?? String(decoding: data, as: UTF8.self)
-                if status == 400, let thinking, let next = thinking.next(after: style), message.lowercased().contains("thinking") {
+                let message = Self.errorMessage(from: data)
+                if let next = Self.styleAfterRejection(status: status, message: message, thinking: thinking, style: style) {
                     style = next
-                    thinking.remember(next, for: model)
+                    thinking?.remember(next, for: model)
                     continue
                 }
                 throw GeminiError.http(status: status, message: message)
             }
             return try Self.check(data)
         }
+    }
+
+    // MARK: Streaming (PERF-09)
+
+    /// Streams one answer, piece by piece: the request `send` would make, sent to `:streamGenerateContent?alt=sse`.
+    /// `open` sends a request and hands back the HTTP status and the response body's lines as they arrive; the app's
+    /// `open` reads `URLSession.bytes(for:)` (Services/ChatStreaming.swift, the only Apple-only part), tests pass
+    /// canned lines. A model that turns the thinking level down gets the next style, remembered as in `send`. Nothing
+    /// else is resent: a chat whose stream fails before its first piece falls back to one `chat` call (spec (h8)).
+    /// Each element is the next piece of the answer, never the whole text so far. Cancelling the consumer cancels the
+    /// request.
+    func stream<Lines: AsyncSequence>(
+        system: String,
+        contents: [[String: Any]],
+        thinking: GeminiThinking? = nil,
+        open: @escaping @Sendable (URLRequest) async throws -> (Int, Lines)
+    ) -> AsyncThrowingStream<String, Error> where Lines.Element == String {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    try await streamPieces(system: system, contents: contents, thinking: thinking, open: open) { piece in
+                        continuation.yield(piece)
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private func streamPieces<Lines: AsyncSequence>(
+        system: String,
+        contents: [[String: Any]],
+        thinking: GeminiThinking?,
+        open: @Sendable (URLRequest) async throws -> (Int, Lines),
+        yield: (String) -> Void
+    ) async throws where Lines.Element == String {
+        guard !apiKey.isEmpty else { throw GeminiError.missingAPIKey }
+        var style = thinking?.rememberedStyle(for: model) ?? .off
+        while true {
+            let body = requestBody(system: system, contents: contents, jsonSchema: nil, thinking: thinking, style: style, maxOutputTokens: 32768)
+            let request = try makeRequest(method: ":streamGenerateContent?alt=sse", body: body)
+            let (status, lines) = try await open(request)
+            if !(200..<300).contains(status) {
+                // An error answer is ordinary JSON, not events; its lines put back together are that JSON.
+                let message = Self.errorMessage(from: try await Self.collect(lines))
+                if let next = Self.styleAfterRejection(status: status, message: message, thinking: thinking, style: style) {
+                    style = next
+                    thinking?.remember(next, for: model)
+                    continue
+                }
+                throw GeminiError.http(status: status, message: message)
+            }
+
+            var sawText = false
+            for try await line in lines {
+                guard let payload = SSE.payload(ofLine: line) else { continue }
+                if let text = SSE.geminiText(fromPayload: payload) {
+                    sawText = true
+                    yield(text)
+                }
+                // Text that came with a stop reason is kept; then the stop is reported like `send` reports it.
+                if let problem = Self.streamProblem(inPayload: payload) {
+                    throw problem
+                }
+            }
+            try Task.checkCancellation()
+            guard sawText else { throw GeminiError.emptyResponse }
+            return
+        }
+    }
+
+    /// A blocked prompt, a stop that is not a normal end, or an error sent inside the stream; nil for ordinary text.
+    private static func streamProblem(inPayload payload: String) -> GeminiError? {
+        guard let chunk = try? JSONDecoder().decode(StreamChunk.self, from: Data(payload.utf8)) else { return nil }
+        if let problem = chunk.error {
+            return .http(status: problem.code ?? 500, message: problem.message ?? "")
+        }
+        if let reason = chunk.promptFeedback?.blockReason, !reason.isEmpty {
+            return .blocked(reason)
+        }
+        switch chunk.candidates?.first?.finishReason ?? "" {
+        case "MAX_TOKENS":
+            return .truncated
+        case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY":
+            return .blocked(chunk.candidates?.first?.finishReason)
+        default:
+            return nil
+        }
+    }
+
+    /// What a stream payload can say besides text.
+    private struct StreamChunk: Decodable {
+        struct Candidate: Decodable {
+            let finishReason: String?
+        }
+
+        struct Feedback: Decodable {
+            let blockReason: String?
+        }
+
+        struct Problem: Decodable {
+            let code: Int?
+            let message: String?
+        }
+
+        let candidates: [Candidate]?
+        let promptFeedback: Feedback?
+        let error: Problem?
+    }
+
+    /// The lines of an error answer joined back together, at most 64 KB of them.
+    private static func collect<Lines: AsyncSequence>(_ lines: Lines) async throws -> Data where Lines.Element == String {
+        var text = ""
+        for try await line in lines {
+            text += line + "\n"
+            if text.utf8.count > 65_536 { break }
+        }
+        return Data(text.utf8)
+    }
+
+    // MARK: Building requests
+
+    /// The JSON body shared by `send` and `stream`.
+    private func requestBody(
+        system: String,
+        contents: [[String: Any]],
+        jsonSchema: [String: Any]?,
+        thinking: GeminiThinking?,
+        style: GeminiThinking.Style,
+        maxOutputTokens: Int
+    ) -> [String: Any] {
+        var config: [String: Any] = ["maxOutputTokens": maxOutputTokens]
+        if let jsonSchema {
+            config["responseMimeType"] = "application/json"
+            config["responseJsonSchema"] = jsonSchema
+        }
+        if let thinking, let thinkingConfig = thinking.config(style) {
+            config["thinkingConfig"] = thinkingConfig
+        }
+        let systemInstruction: [String: Any] = ["parts": [["text": system]]]
+        return [
+            "systemInstruction": systemInstruction,
+            "contents": contents,
+            "generationConfig": config,
+        ]
+    }
+
+    /// A POST to this model's `method` (":generateContent" or ":streamGenerateContent?alt=sse"), key in the header.
+    private func makeRequest(method: String, body: [String: Any]) throws -> URLRequest {
+        guard let url = URL(string: Self.base + model.rawValue + method) else {
+            throw GeminiError.emptyResponse
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
+
+    /// The text kept from an error answer: the server's message plus any quota ids, or the raw body.
+    private static func errorMessage(from data: Data) -> String {
+        let decoded = try? JSONDecoder().decode(ErrorEnvelope.self, from: data)
+        return decoded?.keptMessage ?? String(decoding: data, as: UTF8.self)
+    }
+
+    /// The thinking style to try next when a model turns the current one down (a 400 that mentions thinking).
+    private static func styleAfterRejection(status: Int, message: String, thinking: GeminiThinking?, style: GeminiThinking.Style) -> GeminiThinking.Style? {
+        guard status == 400, let thinking, message.lowercased().contains("thinking") else { return nil }
+        return thinking.next(after: style)
     }
 
     /// Reads a successful answer, turning blocked or cut-off answers into errors.
@@ -258,25 +448,41 @@ struct GeminiClient {
         }
     }
 
-    /// Runs the request, retrying busy servers and dropped connections up to twice.
-    /// A 429 is retried once: on the free tier it often means the daily limit is used up, and waiting won't help.
+    /// Runs the request, retrying busy servers (5xx) and dropped connections up to `retries` times, after 1 s and
+    /// then 2 s. A 429 is never retried: on the free tier it often means today's quota is used up, so the caller
+    /// pauses AI instead (`AIPause`). Timeouts, cancels and a phone that is offline are not retried either.
     private func perform(_ request: URLRequest) async throws -> (Data, Int) {
         var attempt = 0
         while true {
             do {
                 let (data, response) = try await session.data(for: request)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                let limit = status == 429 ? 1 : 2
-                if (status == 429 || status >= 500) && attempt < limit {
+                if status >= 500 && attempt < retries {
                     attempt += 1
-                    try await Task.sleep(for: .seconds(pow(2, Double(attempt))))
+                    try await Task.sleep(for: .seconds(GeminiClient.retryWait(attempt)))
                     continue
                 }
                 return (data, status)
-            } catch let error as URLError where attempt < 2 && error.code != .cancelled && error.code != .timedOut {
+            } catch let error as URLError where attempt < retries && GeminiClient.isWorthRetrying(error) {
                 attempt += 1
-                try await Task.sleep(for: .seconds(pow(2, Double(attempt))))
+                try await Task.sleep(for: .seconds(GeminiClient.retryWait(attempt)))
             }
+        }
+    }
+
+    /// 1 s before the first retry, 2 s before the second, then doubling.
+    private static func retryWait(_ attempt: Int) -> Double {
+        pow(2, Double(max(attempt, 1) - 1))
+    }
+
+    /// A dropped connection can work a moment later; a timeout already waited, a cancel was asked for, and a phone
+    /// with no connection won't have one a second later.
+    private static func isWorthRetrying(_ error: URLError) -> Bool {
+        switch error.code {
+        case .cancelled, .timedOut, .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff:
+            return false
+        default:
+            return true
         }
     }
 }

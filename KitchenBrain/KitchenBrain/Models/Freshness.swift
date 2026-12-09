@@ -57,17 +57,30 @@ enum Freshness: Equatable {
         }
     }
 
-    /// Phrase used in the inventory sent to the AI.
+    /// Phrase used in the inventory sent to the AI. Past-date food stays in the inventory (the date is often a
+    /// guess and the cook decides), but the AI is told not to plan around it (KB-11).
     var promptDescription: String? {
         switch self {
-        case .expired(let days):
-            return days == 1 ? "expired yesterday" : "expired \(days) days ago"
+        case .expired:
+            return "past its date: check it before using; do not plan around it"
         case .today:
             return "expires today"
         case .soon(let days), .fresh(let days):
             return days == 1 ? "expires tomorrow" : "expires in \(days) days"
         case .unknown:
             return nil
+        }
+    }
+}
+
+extension Freshness {
+    /// KB-11: true for `.today` and `.soon` only. Expired food is never "use first".
+    var isUseFirst: Bool {
+        switch self {
+        case .today, .soon:
+            return true
+        case .expired, .fresh, .unknown:
+            return false
         }
     }
 }

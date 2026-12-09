@@ -12,6 +12,9 @@ final class PantryItem {
     var expiresOn: Date?
     var addedOn: Date
     var notes: String
+    /// A file in `ItemPhotoStore.shared` (the item's crop from a scan); nil = no photo. Optional with a default, so
+    /// SwiftData adds it to an existing store by lightweight migration (spec (c1)).
+    var photoFileName: String? = nil
 
     init(
         name: String,
@@ -21,7 +24,8 @@ final class PantryItem {
         location: StorageLocation? = nil,
         expiresOn: Date? = nil,
         notes: String = "",
-        addedOn: Date = .now
+        addedOn: Date = .now,
+        photoFileName: String? = nil
     ) {
         self.name = name
         self.quantity = quantity
@@ -31,6 +35,7 @@ final class PantryItem {
         self.expiresOn = expiresOn
         self.addedOn = addedOn
         self.notes = notes
+        self.photoFileName = photoFileName
     }
 
     var category: FoodCategory {

@@ -1,7 +1,10 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// An item found in a receipt or fridge photo.
-struct ScannedItem: Decodable, Identifiable, Hashable {
+struct ScannedItem: Decodable, Identifiable, Hashable, Sendable {
     var id = UUID()
     var name: String
     var quantity: Double
@@ -12,10 +15,13 @@ struct ScannedItem: Decodable, Identifiable, Hashable {
     /// Rough position of the item in the photo (0–1), for the pins; nil or negative when unknown.
     var x: Double? = nil
     var y: Double? = nil
+    /// The item's box in the photo as [ymin, xmin, ymax, xmax] on a 0–1000 scale (the AI's own format);
+    /// nil or empty for receipts and when unknown.
+    var box: [Double]? = nil
     var include = true
 
     enum CodingKeys: String, CodingKey {
-        case name, quantity, unit, category, location, shelfLifeDays, x, y
+        case name, quantity, unit, category, location, shelfLifeDays, x, y, box
     }
 
     var pinPosition: CGPoint? {
@@ -43,49 +49,131 @@ struct ScannedItem: Decodable, Identifiable, Hashable {
     var storage: StorageLocation {
         StorageLocation(rawValue: location) ?? foodCategory.defaultLocation
     }
+
+    /// `box` as a unit rectangle (0–1, origin top-left, y down) for cropping; nil when `box` is missing, has not
+    /// exactly 4 numbers, is inverted, or is smaller than 1% of the photo on either side. Values are clamped to 0...1000.
+    var cropRect: CGRect? {
+        guard let box, box.count == 4 else { return nil }
+        let edges = box.map { min(max($0, 0), 1000) }
+        let (ymin, xmin, ymax, xmax) = (edges[0], edges[1], edges[2], edges[3])
+        // At least 10 of 1000 on both sides; this also rules out inverted boxes (and NaN, which compares false).
+        guard xmax - xmin >= 10, ymax - ymin >= 10 else { return nil }
+        return CGRect(x: xmin / 1000, y: ymin / 1000, width: (xmax - xmin) / 1000, height: (ymax - ymin) / 1000)
+    }
 }
 
-struct ScanResult: Decodable {
+struct ScanResult: Decodable, Sendable {
     let items: [ScannedItem]
     let summary: String
+    /// New: "receipt", "haul" or "fridge" as the AI saw it; nil from older answers.
+    var kind: String? = nil
+    /// New: true only for the labelled sample fridge (never from a real photo).
+    var isSample = false
+
+    enum CodingKeys: String, CodingKey {
+        case items, summary, kind
+    }
+
+    init(items: [ScannedItem], summary: String, kind: String? = nil, isSample: Bool = false) {
+        self.items = items
+        self.summary = summary
+        self.kind = kind
+        self.isSample = isSample
+    }
+
+    /// A fridge or pantry photo shows what is there now (stock with `.replace`); receipts and hauls are new
+    /// purchases (stock with `.add`).
+    var isFridgePhoto: Bool { kind == "fridge" }
 }
 
-struct RecipeRequest {
-    var mealType: MealType
-    var preferences: String
-    var prioritizeExpiring: Bool
-    var count = 3
-    /// Names of everything in the kitchen and of what expires soon (used by demo answers).
-    var pantryNames: [String] = []
-    var expiringNames: [String] = []
-    /// Titles already shown, so "more ideas" never repeats one.
-    var avoidTitles: [String] = []
-    /// Family favorites, something new, gourmet, or a mix.
-    var mood: CookingMood = .mix
-}
-
-/// What the app asks of its AI. Real answers come from Gemini or Claude; demo answers need no key.
+/// What the app asks of its AI. Unchanged requirements plus `chatStream`.
+/// `chat` and `chatStream` send every user message through `household.maskingNames(in:)` first (names never reach
+/// the AI); the caller restores names in the answer with `household.restoringNames(in:)`.
 protocol KitchenAIService {
     var isDemo: Bool { get }
     func suggestRecipes(inventory: String, household: Household, request: RecipeRequest) async throws -> [RecipeDraft]
     func scanGroceries(jpeg: Data?) async throws -> ScanResult
     func chat(history: [ChatMessage], inventory: String, household: Household) async throws -> String
+    /// New: the answer in pieces as they arrive. Each element is the next piece (not the whole text so far).
+    func chatStream(history: [ChatMessage], inventory: String, household: Household) -> AsyncThrowingStream<String, Error>
+}
+
+extension KitchenAIService {
+    /// Default: one piece, from `chat`.
+    func chatStream(history: [ChatMessage], inventory: String, household: Household) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    continuation.yield(try await chat(history: history, inventory: inventory, household: household))
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
 }
 
 enum KitchenAI {
-    /// The AI picked in Settings when it has a key; otherwise free demo answers.
+    /// KB-06: the selected provider when it has a key; otherwise the first provider in `AIProvider.allCases` order
+    /// that has a key; nil when none has one. Pure, for tests.
+    static func activeProvider(selected: AIProvider, hasKey: (AIProvider) -> Bool) -> AIProvider? {
+        if hasKey(selected) {
+            return selected
+        }
+        return AIProvider.allCases.first { hasKey($0) }
+    }
+
+    /// `activeProvider(selected: AIProvider.selected, hasKey: { APIKeyStore.key(for: $0) != nil })`.
+    static var activeProvider: AIProvider? {
+        activeProvider(selected: AIProvider.selected, hasKey: { APIKeyStore.key(for: $0) != nil })
+    }
+
+    /// A client for `activeProvider` (Gemini with `GeminiModel.selected`, Claude with `ClaudeModel.selected`), or
+    /// free demo answers when no provider has a key. Tapping the other provider in Settings never turns a working
+    /// key off (KB-06).
     static func make() -> KitchenAIService {
-        let provider = AIProvider.selected
-        guard let key = APIKeyStore.key(for: provider) else { return DemoKitchenAI() }
+        // The same choice as `activeProvider`, reading each key once (Keychain, then bundle) and reusing it.
+        var read: [AIProvider: String?] = [:]
+        func key(_ provider: AIProvider) -> String? {
+            if let known = read[provider] {
+                return known
+            }
+            let found = APIKeyStore.key(for: provider)
+            read[provider] = .some(found)
+            return found
+        }
+        guard let provider = activeProvider(selected: AIProvider.selected, hasKey: { key($0) != nil }),
+              let apiKey = key(provider) else {
+            return DemoKitchenAI()
+        }
         switch provider {
         case .gemini:
-            return GeminiKitchenAI(client: GeminiClient(apiKey: key, model: GeminiModel.selected))
+            return GeminiKitchenAI(client: GeminiClient(apiKey: apiKey, model: GeminiModel.selected))
         case .claude:
-            return ClaudeKitchenAI(client: ClaudeClient(apiKey: key, model: ClaudeModel.selected))
+            return ClaudeKitchenAI(client: ClaudeClient(apiKey: apiKey, model: ClaudeModel.selected))
         }
     }
 
-    static var isUsingDemo: Bool { APIKeyStore.key(for: AIProvider.selected) == nil }
+    /// Unchanged name: `activeProvider == nil`.
+    static var isUsingDemo: Bool { activeProvider == nil }
+}
+
+/// Thrown by `DemoKitchenAI.scanGroceries` for a real photo when there is no key (KB-01).
+enum DemoAIError: LocalizedError, Equatable, Sendable {
+    case needsKey
+
+    var errorDescription: String? { "Photo scanning needs an AI key. Add one in Settings → AI." }
+}
+
+/// Numbers with their unit for lists and rows: 2 → "2", 1.5 lb → "1.5 lb". Moved here from Models/Helpers.swift
+/// unchanged, so the Foundation-only build of this file (spec (d1)) finds it.
+enum Quantity {
+    static func format(_ value: Double, unit: String) -> String {
+        let number = value.formatted(.number.precision(.fractionLength(0...2)))
+        return unit.isEmpty ? number : "\(number) \(unit)"
+    }
 }
 
 /// The prompts and answer shapes shared by every AI provider.
@@ -105,23 +193,29 @@ enum KitchenPrompts {
 
     // MARK: Dinner ideas
 
+    /// The dinner-ideas prompt (spec (f4) step 5). It asks for at most 3 dishes (PERF-01), sized for the household's
+    /// plates, describes the table by role labels only (names never reach the AI), and never waits for the cookbook.
     static func recipes(inventory: String, household: Household, request: RecipeRequest) -> String {
-        var asks = ["Suggest \(request.count) different \(request.mealType.rawValue) ideas, each one dish for the whole table, servings = \(household.headcount)."]
+        let count = min(max(request.count, 1), 3)
+        var asks = ["Suggest \(count) different \(request.mealType.rawValue) ideas, each one dish for the whole table, servings = \(household.plates)."]
         if !request.preferences.isEmpty {
-            asks.append("What we're in the mood for: \(request.preferences)")
+            // The planner masks names before it builds the request; masking again here costs nothing and keeps the
+            // promise for every caller.
+            asks.append("What we're in the mood for: \(household.maskingNames(in: request.preferences))")
         }
         if request.prioritizeExpiring {
             asks.append("Build them around what expires soonest.")
         }
+        asks.append("Never plan around food that is past its date.")
         asks.append(request.mood.promptText)
         if !request.avoidTitles.isEmpty {
             // The most recent 60 keep the prompt short; older ones are unlikely to come back anyway.
             let shown = request.avoidTitles.suffix(60).joined(separator: "; ")
             asks.append("Already suggested, so don't repeat these or close variations, and vary the cuisine, protein and cooking method: \(shown)")
         }
-        // Proven dishes from the app's cookbook that fit this kitchen and table, as a starting point.
-        let cookbook = RecipeLibrary.suggest(for: request, household: household, count: 12)
-        if !cookbook.isEmpty {
+        // Proven dishes from the app's cookbook that fit this kitchen and table, as a starting point. Only when the
+        // cookbook has already loaded: writing the prompt never waits for it.
+        if let cookbook = RecipeLibrary.loadedIndex?.suggest(request, household: household, count: 8), !cookbook.isEmpty {
             let list = cookbook.map { "\($0.title) (\($0.cuisine))" }.joined(separator: "; ")
             asks.append("Good fits from the Kitchen Brain cookbook: \(list). Cook from these or other real dishes like them, adapted to what I have.")
         }
@@ -130,6 +224,8 @@ enum KitchenPrompts {
         What's in my kitchen:
         \(inventory)
 
+        Every dish must suit the household rules below. When a person needs a change, add one adaptation line that \
+        starts with their role label, like "Adult 2: use beans instead of chorizo".
         \(household.promptText)
 
         \(asks.joined(separator: "\n"))
@@ -137,8 +233,7 @@ enum KitchenPrompts {
         Lean on what I have. Treat salt, black pepper, cooking oil and water as always available. \
         Set in_pantry true only for ingredients in my kitchen above (or those staples). \
         In uses_expiring, list the kitchen items close to expiring that the dish uses. \
-        If someone at the table can't eat the main dish as written, add one line per person to adaptations, \
-        like "Maya (vegan): roast a tray of chickpeas with the same spices". Leave adaptations empty if everyone can eat it. \
+        Leave adaptations empty if everyone can eat it as written. \
         Set style to the dish's main kind: meat, fish, dairy, vegetarian, vegan or pareve. \
         Set cuisine to the dish's cuisine, like "Korean" or "Southern". \
         For a dish most American families wouldn't know, set bridge to one short line linking it to one they do, \
@@ -185,6 +280,10 @@ enum KitchenPrompts {
     list ("Greek yogurt", not "CHOBANI 0% PLN 32OZ"). Use the quantity and unit when you can read them, \
     otherwise 1 and an empty unit. Choose where it should be stored, and estimate how many days it stays good \
     from today (0 for shelf-stable items that keep for months). Skip taxes, totals, discounts and bag fees. \
+    For each item you can see in the photo, set box to [ymin, xmin, ymax, xmax] around it, each from 0 to 1000 \
+    with 0, 0 at the top left; for a receipt, set box to an empty array. \
+    Set kind to "receipt" for a store receipt, "haul" for groceries just brought home and laid out, or "fridge" \
+    for the inside of a fridge, freezer or pantry. \
     In summary, write one short sentence about what you found.
     """
 
@@ -198,10 +297,12 @@ enum KitchenPrompts {
             "shelf_life_days": JSONSchema.integer("Days it stays good from today; 0 if shelf-stable."),
             "x": JSONSchema.number("Horizontal center of the item in the photo, 0 (left) to 1 (right); -1 for a receipt."),
             "y": JSONSchema.number("Vertical center of the item in the photo, 0 (top) to 1 (bottom); -1 for a receipt."),
+            "box": JSONSchema.array(JSONSchema.number(), "[ymin, xmin, ymax, xmax] of the item in the photo, each 0-1000; empty array for receipts"),
         ])
         return JSONSchema.object([
             "items": JSONSchema.array(item),
             "summary": JSONSchema.string(),
+            "kind": JSONSchema.enumeration(["receipt", "haul", "fridge"], "What the photo shows: a store receipt, a grocery haul, or the inside of a fridge or pantry."),
         ])
     }
 
@@ -241,6 +342,10 @@ enum KitchenPrompts {
 /// Kitchen requests sent to Claude.
 struct ClaudeKitchenAI: KitchenAIService {
     let client: ClaudeClient
+    /// Records each scan attempt as `PerfLog` "scan.attempt" (spec (h5), PERF-16). Tests pass their own.
+    var logAttempt: @Sendable (_ start: Date, _ note: String) -> Void = { start, note in
+        PerfLog.shared.log("scan.attempt", since: start, note: note)
+    }
 
     var isDemo: Bool { false }
 
@@ -251,36 +356,74 @@ struct ClaudeKitchenAI: KitchenAIService {
             system: KitchenPrompts.system,
             messages: [ClaudeContent.message(role: "user", text: prompt)],
             schema: KitchenPrompts.recipeSchema,
-            effort: "medium"
+            effort: "low"
         )
         return envelope.recipes
     }
 
+    /// One attempt (spec (h5) step 5): no retries and 40 s, so a slow or failed scan ends inside the scan's 45 s and
+    /// the cook can try again with the same photo.
     func scanGroceries(jpeg: Data?) async throws -> ScanResult {
         guard let jpeg else { throw ClaudeError.emptyResponse }
+        var scanner = client
+        scanner.retries = 0
+        scanner.timeout = 40
         let blocks = [ClaudeContent.jpeg(jpeg), ClaudeContent.text(KitchenPrompts.scan)]
-        return try await client.sendJSON(
-            ScanResult.self,
-            system: KitchenPrompts.system,
-            messages: [ClaudeContent.message(role: "user", blocks: blocks)],
-            schema: KitchenPrompts.scanSchema,
-            effort: "low"
-        )
+        let start = Date()
+        do {
+            let result = try await scanner.sendJSON(
+                ScanResult.self,
+                system: KitchenPrompts.system,
+                messages: [ClaudeContent.message(role: "user", blocks: blocks)],
+                schema: KitchenPrompts.scanSchema,
+                effort: "low"
+            )
+            logAttempt(start, ScanLog.note(model: scanner.model.rawValue, attempt: 1, bytes: jpeg.count, error: nil))
+            return result
+        } catch {
+            logAttempt(start, ScanLog.note(model: scanner.model.rawValue, attempt: 1, bytes: jpeg.count, error: error))
+            throw error
+        }
     }
 
     func chat(history: [ChatMessage], inventory: String, household: Household) async throws -> String {
         let system = KitchenPrompts.chatSystem(inventory: inventory, household: household)
-        let messages = history.map { ClaudeContent.message(role: $0.role.rawValue, text: $0.text) }
+        let messages = Self.chatMessages(history: history) { household.maskingNames(in: $0) }
         let response = try await client.send(system: system, messages: messages, effort: "low")
         let text = response.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw ClaudeError.emptyResponse }
         return text
+    }
+
+    /// The chat answer as it arrives (spec (h8)): the same conversation as `chat`, effort "low", the client's output
+    /// cap. `open` reads the response lines; in the app that is `URLSession.bytes(for:)` (Services/ChatStreaming.swift).
+    func streamChat<Lines: AsyncSequence>(
+        history: [ChatMessage],
+        inventory: String,
+        household: Household,
+        open: @escaping @Sendable (URLRequest) async throws -> (Int, Lines)
+    ) -> AsyncThrowingStream<String, Error> where Lines.Element == String {
+        let system = KitchenPrompts.chatSystem(inventory: inventory, household: household)
+        let messages = Self.chatMessages(history: history) { household.maskingNames(in: $0) }
+        return client.stream(system: system, messages: messages, effort: "low", open: open)
+    }
+
+    /// The conversation in the Messages API shape, each message's text passed through `mask` first. The answers shown
+    /// earlier are masked too: they may carry names the app put back in, and names never reach the AI.
+    static func chatMessages(history: [ChatMessage], mask: (String) -> String) -> [[String: Any]] {
+        history.map { ClaudeContent.message(role: $0.role.rawValue, text: mask($0.text)) }
     }
 }
 
 /// Kitchen requests sent to Gemini. Same prompts and answer shapes as Claude.
 struct GeminiKitchenAI: KitchenAIService {
     let client: GeminiClient
+    /// Records each scan attempt as `PerfLog` "scan.attempt" (spec (h5), PERF-16). Tests pass their own.
+    var logAttempt: @Sendable (_ start: Date, _ note: String) -> Void = { start, note in
+        PerfLog.shared.log("scan.attempt", since: start, note: note)
+    }
+    /// Where the scan remembers to skip Flash-Lite for a while. Tests pass their own suite.
+    var defaults: UserDefaults = .standard
 
     var isDemo: Bool { false }
 
@@ -296,52 +439,122 @@ struct GeminiKitchenAI: KitchenAIService {
         return envelope.recipes
     }
 
+    /// Spec (h5) step 5. Reading groceries in a photo doesn't need the bigger model, and Flash-Lite answers about twice
+    /// as fast, so it goes first with 20 s. If it fails for any reason another model could get past, the chosen model
+    /// reads the same bytes with 25 s; a missing or refused key, no connection or a cancel ends the scan at once. If
+    /// Flash-Lite isn't available (404) or its free quota is used up (429), later scans skip it for a while (7 days,
+    /// 30 minutes). When Flash-Lite is skipped or is the chosen model, the one attempt gets 40 s. No attempt retries.
     func scanGroceries(jpeg: Data?) async throws -> ScanResult {
         guard let jpeg else { throw GeminiError.emptyResponse }
         let parts = [GeminiContent.jpeg(jpeg), GeminiContent.text(KitchenPrompts.scan)]
         let contents = [GeminiContent.message(role: "user", parts: parts)]
-        // Reading groceries in a photo doesn't need the bigger model, and Flash-Lite answers about twice
-        // as fast. If Flash-Lite isn't available (404) or its free quota is used up (429), the chosen model
-        // reads it, and later scans skip Flash-Lite for a while instead of paying for the failed try.
-        let skipUntil = UserDefaults.standard.double(forKey: Self.skipLiteKey)
-        if client.model != .flashLite && Date.now.timeIntervalSince1970 >= skipUntil {
-            var quick = client
-            quick.model = .flashLite
-            do {
-                return try await quick.sendJSON(
-                    ScanResult.self,
-                    system: KitchenPrompts.system,
-                    contents: contents,
-                    schema: KitchenPrompts.scanSchema,
-                    thinking: .minimal
-                )
-            } catch let GeminiError.http(status, _) where status == 404 || status == 429 {
+
+        let skipUntil = defaults.double(forKey: Self.skipLiteKey)
+        guard client.model != .flashLite, Date().timeIntervalSince1970 >= skipUntil else {
+            return try await read(contents, model: client.model, timeout: 40, attempt: 1, bytes: jpeg.count)
+        }
+        do {
+            return try await read(contents, model: .flashLite, timeout: 20, attempt: 1, bytes: jpeg.count)
+        } catch {
+            if let gemini = error as? GeminiError, case .http(let status, _) = gemini, status == 404 || status == 429 {
                 let wait: TimeInterval = status == 404 ? 7 * 24 * 3600 : 30 * 60
-                UserDefaults.standard.set(Date.now.timeIntervalSince1970 + wait, forKey: Self.skipLiteKey)
+                defaults.set(Date().timeIntervalSince1970 + wait, forKey: Self.skipLiteKey)
+            }
+            switch AIFailure(error) {
+            case .noKey, .keyRejected, .offline, .cancelled:
+                throw error
+            default:
+                try Task.checkCancellation()
             }
         }
-        return try await client.sendJSON(
-            ScanResult.self,
-            system: KitchenPrompts.system,
-            contents: contents,
-            schema: KitchenPrompts.scanSchema,
-            thinking: .minimal
-        )
+        return try await read(contents, model: client.model, timeout: 25, attempt: 2, bytes: jpeg.count)
     }
 
     private static let skipLiteKey = "ai.geminiScanSkipLiteUntil"
 
+    /// One scan attempt with `model`: no retries, `timeout` seconds, thinking `.minimal`, the client's output cap.
+    private func read(_ contents: [[String: Any]], model: GeminiModel, timeout: TimeInterval, attempt: Int, bytes: Int) async throws -> ScanResult {
+        var scanner = client
+        scanner.model = model
+        scanner.retries = 0
+        scanner.timeout = timeout
+        let start = Date()
+        do {
+            let result = try await scanner.sendJSON(
+                ScanResult.self,
+                system: KitchenPrompts.system,
+                contents: contents,
+                schema: KitchenPrompts.scanSchema,
+                thinking: .minimal
+            )
+            logAttempt(start, ScanLog.note(model: model.rawValue, attempt: attempt, bytes: bytes, error: nil))
+            return result
+        } catch {
+            logAttempt(start, ScanLog.note(model: model.rawValue, attempt: attempt, bytes: bytes, error: error))
+            throw error
+        }
+    }
+
     func chat(history: [ChatMessage], inventory: String, household: Household) async throws -> String {
         let system = KitchenPrompts.chatSystem(inventory: inventory, household: household)
-        // Gemini calls the assistant "model", and a conversation has to start with the user.
-        let turns = history.drop { $0.role != .user }
-        let contents = turns.map { message in
-            GeminiContent.message(role: message.role == .user ? "user" : "model", text: message.text)
-        }
+        let contents = Self.chatContents(history: history) { household.maskingNames(in: $0) }
         guard !contents.isEmpty else { throw GeminiError.emptyResponse }
-        let response = try await client.send(system: system, contents: Array(contents), thinking: .low)
+        let response = try await client.send(system: system, contents: contents, thinking: .low)
         let text = response.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw GeminiError.emptyResponse }
         return text
+    }
+
+    /// The chat answer as it arrives (spec (h8)): the same conversation as `chat`, thinking `.low` with the remembered
+    /// fallback style, the client's output cap. `open` reads the response lines; in the app that is
+    /// `URLSession.bytes(for:)` (Services/ChatStreaming.swift).
+    func streamChat<Lines: AsyncSequence>(
+        history: [ChatMessage],
+        inventory: String,
+        household: Household,
+        open: @escaping @Sendable (URLRequest) async throws -> (Int, Lines)
+    ) -> AsyncThrowingStream<String, Error> where Lines.Element == String {
+        let system = KitchenPrompts.chatSystem(inventory: inventory, household: household)
+        let contents = Self.chatContents(history: history) { household.maskingNames(in: $0) }
+        guard !contents.isEmpty else {
+            return AsyncThrowingStream { $0.finish(throwing: GeminiError.emptyResponse) }
+        }
+        return client.stream(system: system, contents: contents, thinking: .low, open: open)
+    }
+
+    /// The conversation as Gemini contents, each message's text passed through `mask` first. Gemini calls the
+    /// assistant "model", and a conversation has to start with the user. The answers shown earlier are masked too:
+    /// they may carry names the app put back in, and names never reach the AI.
+    static func chatContents(history: [ChatMessage], mask: (String) -> String) -> [[String: Any]] {
+        history.drop { $0.role != .user }.map { message in
+            GeminiContent.message(role: message.role == .user ? "user" : "model", text: mask(message.text))
+        }
+    }
+}
+
+/// The note of a "scan.attempt" entry (spec (h1)): model, try number, upload size and status.
+fileprivate enum ScanLog {
+    static func note(model: String, attempt: Int, bytes: Int, error: Error?) -> String {
+        "\(model), try \(attempt), \(max(1, (bytes + 512) / 1024)) KB, \(status(error))"
+    }
+
+    /// "ok", the HTTP status the provider answered with, or what went wrong.
+    private static func status(_ error: Error?) -> String {
+        guard let error else { return "ok" }
+        if let gemini = error as? GeminiError, case .http(let code, _) = gemini {
+            return "\(code)"
+        }
+        if let claude = error as? ClaudeError, case .http(let code, _) = claude {
+            return "\(code)"
+        }
+        switch AIFailure(error) {
+        case .noKey: return "no key"
+        case .offline: return "offline"
+        case .timedOut: return "timed out"
+        case .cancelled: return "cancelled"
+        case .unreadable: return "unreadable"
+        case .declined: return "declined"
+        default: return "failed"
+        }
     }
 }

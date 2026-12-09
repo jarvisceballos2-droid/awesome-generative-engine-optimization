@@ -1,11 +1,6 @@
 import Foundation
 
-enum Quantity {
-    static func format(_ value: Double, unit: String) -> String {
-        let number = value.formatted(.number.precision(.fractionLength(0...2)))
-        return unit.isEmpty ? number : "\(number) \(unit)"
-    }
-}
+// `Quantity` moved to Services/KitchenAI.swift (Foundation-only, built on Linux with the engine; spec (d1)).
 
 /// Turns "2 lb chicken thighs" into quantity 2, unit "lb", name "chicken thighs".
 enum ItemTextParser {
@@ -45,59 +40,6 @@ extension Array {
         Dictionary(grouping: self, by: category)
             .map { CategoryGroup(category: $0.key, items: $0.value) }
             .sorted { $0.category.aisleOrder < $1.category.aisleOrder }
-    }
-}
-
-/// Scales the number at the start of an amount: "2 lb" × 1.5 → "3 lb", "½ cup" × 2 → "1 cup".
-enum AmountScaler {
-    private static let fractionGlyphs: [Character: Double] = ["½": 0.5, "¼": 0.25, "¾": 0.75, "⅓": 1.0 / 3, "⅔": 2.0 / 3]
-
-    static func scale(_ amount: String, by factor: Double) -> String {
-        guard abs(factor - 1) > 0.001, !amount.isEmpty else { return amount }
-        let characters = Array(amount)
-        var index = 0
-        var digits = ""
-        while index < characters.count, characters[index].isASCII, characters[index].isNumber || characters[index] == "." {
-            digits.append(characters[index])
-            index += 1
-        }
-        var value = Double(digits) ?? 0
-        var found = !digits.isEmpty
-
-        if index < characters.count, let fraction = fractionGlyphs[characters[index]] {
-            value += fraction
-            found = true
-            index += 1
-        } else if found, index < characters.count, characters[index] == "/" {
-            var denominator = ""
-            var cursor = index + 1
-            while cursor < characters.count, characters[cursor].isASCII, characters[cursor].isNumber {
-                denominator.append(characters[cursor])
-                cursor += 1
-            }
-            if let bottom = Double(denominator), bottom > 0 {
-                value /= bottom
-                index = cursor
-            }
-        }
-
-        guard found, value > 0, value * factor < 1_000_000 else { return amount }
-        let rest = String(characters[index...])
-        return format(value * factor) + rest
-    }
-
-    private static func format(_ value: Double) -> String {
-        let whole = Int(value)
-        let remainder = value - Double(whole)
-        let glyphs: [(Double, String)] = [(0, ""), (0.25, "¼"), (1.0 / 3, "⅓"), (0.5, "½"), (2.0 / 3, "⅔"), (0.75, "¾"), (1, "")]
-        let nearest = glyphs.min { abs($0.0 - remainder) < abs($1.0 - remainder) } ?? (0, "")
-        if nearest.0 == 1 {
-            return "\(whole + 1)"
-        }
-        if whole == 0 {
-            return nearest.1.isEmpty ? value.formatted(.number.precision(.fractionLength(0...1))) : nearest.1
-        }
-        return "\(whole)\(nearest.1)"
     }
 }
 

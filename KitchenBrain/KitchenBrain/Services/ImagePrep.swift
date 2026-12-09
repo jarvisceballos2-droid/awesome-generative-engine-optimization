@@ -1,5 +1,9 @@
+import ImageIO
 import UIKit
+import UniformTypeIdentifiers
 
+/// Photos for the scan and for thumbnails (PERF-02, spec (h5), (h6)). Every member is nonisolated and safe off the
+/// main thread; the `Data` members never decode a photo at full size.
 enum ImagePrep {
     /// Shrinks a photo so its long edge is at most `maxDimension` pixels and returns JPEG data for upload.
     /// 1600 px keeps receipt print readable while uploading about half as much as 2048 px.
@@ -15,5 +19,45 @@ enum ImagePrep {
             image.draw(in: CGRect(origin: .zero, size: target))
         }
         return resized.jpegData(compressionQuality: 0.8)
+    }
+
+    /// Decodes `data` (JPEG, HEIC or PNG) straight to an image whose long edge is at most `maxPixel` pixels, upright
+    /// (EXIF orientation applied), with ImageIO only: the full-size photo is never decoded. Nil when `data` is not an
+    /// image.
+    static func downsample(_ data: Data, maxPixel: CGFloat) -> CGImage? {
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else { return nil }
+        let thumbnailOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary)
+    }
+
+    /// `downsample(data, maxPixel:)` encoded as JPEG quality 0.8. This is the exact upload, and the same bytes go to
+    /// `ItemCropper`, so the boxes the AI returns line up with them.
+    static func jpegForUpload(data: Data, maxPixel: CGFloat = 1600) -> Data? {
+        guard let image = downsample(data, maxPixel: maxPixel) else { return nil }
+        return jpeg(image, quality: 0.8)
+    }
+
+    /// For display: `downsample` as a UIImage at scale 1, already upright.
+    static func thumbnail(_ data: Data, maxPixel: CGFloat) -> UIImage? {
+        guard let image = downsample(data, maxPixel: maxPixel) else { return nil }
+        return UIImage(cgImage: image, scale: 1, orientation: .up)
+    }
+
+    /// `image` as JPEG data, written by CGImageDestination (no UIKit drawing).
+    private static func jpeg(_ image: CGImage, quality: CGFloat) -> Data? {
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        let properties: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality]
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
     }
 }

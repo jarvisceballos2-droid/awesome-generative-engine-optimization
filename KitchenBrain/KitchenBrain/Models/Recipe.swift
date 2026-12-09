@@ -57,83 +57,30 @@ final class Recipe {
             tip: tip,
             adaptations: adaptations ?? [],
             estimatedCost: estimatedCost,
-            cuisine: cuisine.isEmpty ? nil : cuisine
+            cuisine: cuisine.isEmpty ? nil : cuisine,
+            origin: .saved
         )
     }
 }
 
-/// A recipe as the AI returns it, before (or without) being saved.
-struct RecipeDraft: Codable, Hashable, Identifiable {
-    var id = UUID()
-    var title: String
-    var summary: String
-    var minutes: Int
-    var servings: Int
-    var difficulty: String
-    /// "meat", "fish", "dairy", "vegetarian", "vegan" or "pareve".
-    var style: String
-    var usesExpiring: [String]
-    var ingredients: [RecipeIngredient]
-    var steps: [String]
-    var tip: String
-    /// One line per person who needs a change, e.g. "Maya (vegan): roast chickpeas with the same spices".
-    var adaptations: [String]
-    /// Rough grocery cost in dollars for the whole recipe.
-    var estimatedCost: Double = 0
-    /// "Korean", "Southern", "Peruvian"...
-    var cuisine: String? = nil
-    /// Links a less familiar dish to one the family knows, e.g. "If you like teriyaki, start here".
-    var bridge: String? = nil
+// `RecipeDraft` and `RecipeIngredient` moved to Models/RecipeDraft.swift.
 
-    enum CodingKeys: String, CodingKey {
-        case title, summary, minutes, servings, difficulty, style, usesExpiring, ingredients, steps, tip, adaptations, estimatedCost, cuisine, bridge
-    }
-
-    var costPerPlate: Double? {
-        guard estimatedCost > 0, servings > 0 else { return nil }
-        return estimatedCost / Double(servings)
-    }
-
-    /// The first step, shortened for the "Ready in 45 min · Oven to 425°F first" bar.
-    var firstStepHint: String? {
-        guard let first = steps.first else { return nil }
-        let sentence = first.split(separator: ".").first.map(String.init) ?? first
-        return sentence.count > 40 ? String(sentence.prefix(38)) + "…" : sentence
-    }
-
-    var missingIngredients: [RecipeIngredient] {
-        ingredients.filter { !$0.inPantry }
-    }
-
-    var onHandCount: Int {
-        ingredients.count - missingIngredients.count
-    }
-
-    var styleLabel: String {
-        style.isEmpty ? "Dinner" : style.capitalized
-    }
-
-    /// The cuisine when known ("Korean"), otherwise the style ("Vegetarian").
-    var kindLabel: String {
-        if let cuisine, !cuisine.isEmpty {
-            return cuisine
+extension Recipe {
+    /// KB-17: clears `plannedFor` on every recipe planned for a day before today. Returns how many changed. Does not save.
+    /// Fetches with `#Predicate<Recipe> { $0.plannedFor != nil }` and compares `plannedFor < Calendar.current.startOfDay(for: now)`
+    /// in memory (a predicate comparing an optional Date is a known iOS 17.x crash).
+    @discardableResult
+    static func clearPastPlans(in context: ModelContext, now: Date = .now) -> Int {
+        let planned = FetchDescriptor<Recipe>(predicate: #Predicate<Recipe> { $0.plannedFor != nil })
+        guard let recipes = try? context.fetch(planned) else { return 0 }
+        let today = Calendar.current.startOfDay(for: now)
+        var cleared = 0
+        for recipe in recipes {
+            if let day = recipe.plannedFor, day < today {
+                recipe.plannedFor = nil
+                cleared += 1
+            }
         }
-        return styleLabel
-    }
-}
-
-struct RecipeIngredient: Codable, Hashable, Identifiable {
-    var id = UUID()
-    var name: String
-    var amount: String
-    var inPantry: Bool
-    var category: String
-
-    enum CodingKeys: String, CodingKey {
-        case name, amount, inPantry, category
-    }
-
-    var foodCategory: FoodCategory {
-        FoodCategory(rawValue: category) ?? CategoryGuesser.guess(name)
+        return cleared
     }
 }

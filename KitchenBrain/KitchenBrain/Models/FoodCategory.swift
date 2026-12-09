@@ -99,41 +99,89 @@ enum MealType: String, CaseIterable, Identifiable {
 
 /// Offline keyword guesser so typed items land in a sensible aisle without calling the AI.
 enum CategoryGuesser {
-    private static let exactMatches: [String: FoodCategory] = [
-        "peanut butter": .pantry,
-        "coconut milk": .pantry,
-        "ice cream": .frozen,
-        "black pepper": .spices,
-        "eggplant": .produce,
-        "butternut squash": .produce,
-    ]
+    /// Spec (g8) step 1: whole-word phrases that decide before the other word rules ("ice cream" first, so
+    /// "Peanut butter ice cream" is frozen).
+    private static let exactMatches: [(phrase: [String], category: FoodCategory)] = {
+        let phrases: [(String, FoodCategory)] = [
+            ("ice cream", .frozen),
+            ("peanut butter", .pantry),
+            ("coconut milk", .pantry),
+            ("black pepper", .spices),
+            ("eggplant", .produce),
+            ("butternut squash", .produce),
+            ("green bean", .produce),
+        ]
+        return phrases.map { (phrase: FoodText.words($0.0), category: $0.1) }
+    }()
 
-    /// Checked in order: earlier rules win when a name matches several.
-    private static let rules: [(FoodCategory, [String])] = [
-        (.frozen, ["frozen"]),
-        (.dairy, ["milk", "cheese", "yogurt", "yoghurt", "butter", "cream", "egg", "kefir"]),
-        (.seafood, ["salmon", "tuna", "shrimp", "fish", "cod", "tilapia", "crab", "scallop", "prawn"]),
-        (.meat, ["chicken", "beef", "pork", "bacon", "sausage", "turkey", "ham", "steak", "lamb", "chorizo"]),
-        (.spices, ["salt", "cumin", "paprika", "oregano", "cinnamon", "spice", "seasoning", "ketchup", "mustard", "mayo", "hot sauce", "soy sauce"]),
-        (.produce, ["apple", "banana", "lettuce", "spinach", "tomato", "onion", "garlic", "potato", "carrot", "pepper",
-                    "avocado", "lemon", "lime", "berr", "cilantro", "parsley", "basil", "broccoli", "cucumber", "mushroom",
-                    "orange", "grape", "kale", "celery", "zucchini", "melon", "ginger", "scallion", "cabbage", "corn on"]),
-        (.bakery, ["bread", "bagel", "tortilla", "bun", "muffin", "croissant", "pita", "baguette"]),
-        (.beverages, ["juice", "soda", "coffee", "tea", "water", "wine", "beer", "kombucha"]),
-        (.snacks, ["chips", "cracker", "cookie", "popcorn", "nuts", "granola", "pretzel", "chocolate"]),
-        (.household, ["paper towel", "toilet", "soap", "detergent", "foil", "trash bag", "sponge", "napkin", "wrap"]),
-        (.pantry, ["rice", "pasta", "flour", "sugar", "oil", "beans", "sauce", "cereal", "oats", "vinegar", "broth",
-                   "honey", "lentil", "quinoa", "noodle", "stock", "canned"]),
-    ]
+    /// Step 4: one of these words followed by "milk" is a drink.
+    private static let plantMilkWords: Set<String> = ["almond", "oat", "soy", "rice", "cashew", "hemp"]
 
-    static func guess(_ name: String) -> FoodCategory {
-        let lowered = name.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !lowered.isEmpty else { return .other }
-        for (phrase, category) in exactMatches where lowered.contains(phrase) {
-            return category
+    /// Step 5: the last of these words in the name decides.
+    private static let productWords: [String: FoodCategory] = {
+        let lists: [(FoodCategory, [String])] = [
+            (.beverages, ["juice", "soda", "coffee", "tea", "water", "wine", "beer", "kombucha", "lemonade", "ale"]),
+            (.pantry, ["broth", "stock", "bouillon", "sauce", "paste", "vinegar", "oil", "flour", "sugar", "rice", "pasta",
+                       "noodle", "bean", "lentil", "chickpea", "quinoa", "oat", "cereal", "jam", "jelly"]),
+            (.spices, ["powder", "flake", "seasoning", "spice", "salt", "ketchup", "mustard", "mayo", "mayonnaise"]),
+            (.snacks, ["chip", "cracker", "cookie", "popcorn", "pretzel", "granola", "candy", "chocolate"]),
+            (.bakery, ["bread", "bun", "bagel", "tortilla", "muffin", "croissant", "pita", "baguette", "roll"]),
+        ]
+        var words: [String: FoodCategory] = [:]
+        for (category, list) in lists {
+            for word in list {
+                for stemmed in FoodText.words(word) { words[stemmed] = category }
+            }
         }
-        for (category, keywords) in rules where keywords.contains(where: { lowered.contains($0) }) {
-            return category
+        return words
+    }()
+
+    /// Step 6: checked in order, earlier rules win when a name matches several. Whole stemmed words, never substrings,
+    /// with the words the old substring test caught inside longer words added as words of their own.
+    private static let rules: [(category: FoodCategory, phrases: [[String]])] = {
+        let lists: [(FoodCategory, [String])] = [
+            (.frozen, ["frozen"]),
+            (.dairy, ["milk", "cheese", "yogurt", "yoghurt", "butter", "cream", "egg", "kefir",
+                      "buttermilk", "cheddar", "mozzarella", "parmesan"]),
+            (.seafood, ["salmon", "tuna", "shrimp", "fish", "cod", "tilapia", "crab", "scallop", "prawn"]),
+            (.meat, ["chicken", "beef", "pork", "bacon", "sausage", "turkey", "ham", "steak", "lamb", "chorizo"]),
+            (.spices, ["salt", "cumin", "paprika", "oregano", "cinnamon", "spice", "seasoning", "ketchup", "mustard", "mayo", "hot sauce", "soy sauce"]),
+            (.produce, ["apple", "banana", "lettuce", "spinach", "tomato", "onion", "garlic", "potato", "carrot", "pepper",
+                        "avocado", "lemon", "lime", "berry", "strawberry", "blueberry", "raspberry", "blackberry", "cranberry",
+                        "cilantro", "parsley", "basil", "broccoli", "cucumber", "mushroom", "orange", "grape", "kale", "celery",
+                        "zucchini", "melon", "ginger", "scallion", "cabbage", "corn on the cob",
+                        "pineapple", "watermelon", "grapefruit", "cantaloupe", "honeydew", "mango", "pear", "peach",
+                        "cauliflower", "asparagus", "leek", "shallot", "romaine"]),
+            (.bakery, ["bread", "bagel", "tortilla", "bun", "muffin", "croissant", "pita", "baguette"]),
+            (.beverages, ["juice", "soda", "coffee", "tea", "water", "wine", "beer", "kombucha"]),
+            (.snacks, ["chips", "cracker", "cookie", "popcorn", "nuts", "granola", "pretzel", "chocolate",
+                       "walnut", "peanut", "hazelnut", "almond", "cashew", "pecan", "pistachio"]),
+            (.household, ["paper towel", "toilet", "soap", "detergent", "foil", "trash bag", "sponge", "napkin", "wrap"]),
+            (.pantry, ["rice", "pasta", "flour", "sugar", "oil", "beans", "sauce", "cereal", "oats", "vinegar", "broth",
+                       "honey", "lentil", "quinoa", "noodle", "stock", "canned"]),
+        ]
+        return lists.map { list in (category: list.0, phrases: list.1.map { FoodText.words($0) }) }
+    }()
+
+    /// Spec (g8), on whole stemmed words: "frozen", then "canned"/"tinned", then the exact phrases, plant milks, the
+    /// last product word, the rule lists, and `.other`.
+    static func guess(_ name: String) -> FoodCategory {
+        let words = FoodText.words(name)
+        guard !words.isEmpty else { return .other }
+        // Steps 2 and 3, checked before step 1 so "Frozen green beans" and "Canned butternut squash" keep their aisle.
+        if words.contains("frozen") { return .frozen }
+        if words.contains("canned") || words.contains("tinned") { return .pantry }
+        for match in exactMatches where FoodText.contains(match.phrase, in: words) {
+            return match.category
+        }
+        for index in words.indices.dropLast() where words[index + 1] == "milk" && plantMilkWords.contains(words[index]) {
+            return .beverages
+        }
+        for word in words.reversed() {
+            if let category = productWords[word] { return category }
+        }
+        for rule in rules where rule.phrases.contains(where: { FoodText.contains($0, in: words) }) {
+            return rule.category
         }
         return .other
     }

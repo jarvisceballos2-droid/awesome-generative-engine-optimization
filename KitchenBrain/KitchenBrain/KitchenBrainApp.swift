@@ -4,43 +4,47 @@ import SwiftData
 @main
 struct KitchenBrainApp: App {
     private let container: ModelContainer
+    /// How the saved kitchen opened; ContentView sweeps orphan photos only after a normal open.
+    private let storeOutcome: StoreOpenOutcome
 
+    /// Launch path, main thread (spec (h2) step 1): each step is a UserDefaults read, a queued background load,
+    /// a delegate, or the same store open as before.
     init() {
+        PerfLog.shared.sinceLaunch("launch.appInit")
         Household.migrateStorageKey()
+        if let notice = Household.protectUnreadableStorage() {
+            StoreNotice.record(notice)
+        }
         RecipeLibrary.preload()
-        container = Self.makeContainer()
+        TimerNotifications.install()
+
+        let store = StoreOpener.open()
+        container = store.container
+        storeOutcome = store.outcome
+        if store.outcome != .notReadableYet {
+            Self.dropLockedStoreNotice()
+        }
+        if let notice = StoreOpener.notice(for: store.outcome) {
+            StoreNotice.record(notice)
+        }
     }
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            ContentView(storeOutcome: storeOutcome)
         }
         .modelContainer(container)
     }
 
-    /// Opens the saved kitchen. If it can't be opened (say, after a model change), the old files are
-    /// renamed, not deleted, and the app starts fresh rather than crashing.
-    private static func makeContainer() -> ModelContainer {
-        let schema = Schema([PantryItem.self, GroceryItem.self, Recipe.self])
-        let configuration = ModelConfiguration(schema: schema)
-        if let container = try? ModelContainer(for: schema, configurations: configuration) {
-            return container
-        }
-        let storeURL = configuration.url
-        let stamp = Int(Date.now.timeIntervalSince1970)
-        for suffix in ["", "-wal", "-shm"] {
-            let file = URL(fileURLWithPath: storeURL.path + suffix)
-            let backup = URL(fileURLWithPath: storeURL.path + suffix + ".unreadable-\(stamp)")
-            try? FileManager.default.moveItem(at: file, to: backup)
-        }
-        if let container = try? ModelContainer(for: schema, configurations: configuration) {
-            return container
-        }
-        let inMemory = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-        do {
-            return try ModelContainer(for: schema, configurations: inMemory)
-        } catch {
-            fatalError("Could not create the data store: \(error)")
+    /// "Your kitchen couldn't be opened yet…" asks the cook to reopen the app. In a launch that is not locked out, that
+    /// sentence from an earlier launch no longer applies, so it is not shown late; every other pending sentence stays.
+    private static func dropLockedStoreNotice() {
+        guard let locked = StoreOpener.notice(for: .notReadableYet) else { return }
+        let pending = StoreNotice.pending()
+        guard pending.contains(locked) else { return }
+        StoreNotice.clear()
+        for message in pending where message != locked {
+            StoreNotice.record(message)
         }
     }
 }
