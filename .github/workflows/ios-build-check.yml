@@ -184,7 +184,6 @@ jobs:
           # The runner takes about 0.1 s per log line and can drop the lines still queued when a step ends,
           # so the images go out in long lines and the step waits at the end for the log to drain.
           mkdir -p small
-          FIRST=yes
           for f in shots/*.png; do
             [ -f "$f" ] || continue
             n=$(basename "$f" .png)
@@ -193,20 +192,12 @@ jobs:
             base64 -i "small/$n.jpg" | tr -d '\n' | fold -w 16000
             echo
             echo "KBSHOT-END $n"
-            if [ "$FIRST" = yes ]; then
-              # Control copy in short lines, to check that long lines arrive whole.
-              FIRST=no
-              echo "KBSHOT-BEGIN $n-w1000"
-              base64 -i "small/$n.jpg" | tr -d '\n' | fold -w 1000
-              echo
-              echo "KBSHOT-END $n-w1000"
-            fi
           done
           for f in shots/sample-*.txt; do
             [ -f "$f" ] || continue
             echo "KBSAMPLE-BEGIN $(basename "$f" .txt)"
-            awk '/^Call graph:/{f=1} /^Total number in stack/{f=0} f' "$f" | head -n 160 | cut -c1-260
-            awk '/^Sort by top of stack/{f=1} f' "$f" | head -n 30 | cut -c1-200
+            awk '/^Call graph:/{f=1} /^Total number in stack/{f=0} f' "$f" 2>/dev/null | head -n 160 | cut -c1-260
+            awk '/^Sort by top of stack/{f=1} f' "$f" 2>/dev/null | head -n 30 | cut -c1-200
             echo
             echo "KBSAMPLE-END"
           done
