@@ -80,13 +80,15 @@ enum TonightKitchen {
     }
 
     private static func rowIndex(for ingredient: RecipeIngredient, in terms: [PantryTerm]) -> Int? {
-        if let use = ingredient.standIn, !key(use).isEmpty {
-            if let exact = terms.firstIndex(where: { key($0.name) == key(use) }) { return exact }
+        // The local below is not named `key`: inside this function that name would hide the static key(_:) helper.
+        if let use = ingredient.standIn, !Self.key(use).isEmpty {
+            let wanted = Self.key(use)
+            if let exact = terms.firstIndex(where: { Self.key($0.name) == wanted }) { return exact }
             let standIn = IngredientKey(keyword: nil, name: use)
             if let matched = terms.firstIndex(where: { PantryMatch.matches(standIn, $0) }) { return matched }
         }
-        let key = IngredientKey(keyword: ingredient.keyword, name: ingredient.name)
-        return terms.firstIndex(where: { PantryMatch.matches(key, $0) })
+        let ingredientKey = IngredientKey(keyword: ingredient.keyword, name: ingredient.name)
+        return terms.firstIndex(where: { PantryMatch.matches(ingredientKey, $0) })
     }
 
     private static func key(_ name: String) -> String {
