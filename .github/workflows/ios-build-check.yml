@@ -94,11 +94,12 @@ jobs:
           RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json, sys; rs = [r for r in json.load(sys.stdin)['runtimes'] if r.get('platform') == 'iOS' and r.get('isAvailable')]; rs.sort(key=lambda r: [int(x) for x in r['version'].split('.')]); print(rs[-1]['identifier'] if rs else '')")
           echo "Runtime: $RUNTIME"
           UDID=""
-          for TYPE in iPhone-16-Pro iPhone-15-Pro iPhone-17-Pro iPhone-16; do
+          # The mockups are 393 x 852 pt, the iPhone 16 / 15 Pro size; larger phones only as a fallback.
+          for TYPE in iPhone-16 iPhone-15-Pro iPhone-15 iPhone-17 iPhone-16-Pro; do
             UDID=$(xcrun simctl create Shots "com.apple.CoreSimulator.SimDeviceType.$TYPE" "$RUNTIME" 2>/dev/null) && { echo "Device: $TYPE"; break; }
           done
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
-          xcrun simctl boot "$UDID" || true
+          # Booted only after the build (the first boot competes with the compiler for the CPU).
 
       - name: Build for the simulator
         id: build
@@ -133,6 +134,26 @@ jobs:
           done
           xcrun simctl spawn "$UDID" log show --last 5m --style compact --predicate "process == \"KitchenBrain\"" > shots/app-log.txt 2>/dev/null || true
           ls -la shots
+
+      - name: Print the screenshots into the log
+        # The log is readable where the artifact store is not: each screenshot is printed as a 786 x 1704 JPEG in base64.
+        if: always()
+        run: |
+          mkdir -p small
+          for f in shots/*.png; do
+            [ -f "$f" ] || continue
+            n=$(basename "$f" .png)
+            sips -Z 1704 -s format jpeg -s formatOptions 85 "$f" --out "small/$n.jpg" >/dev/null 2>&1 || { echo "sips failed: $n"; continue; }
+            echo "KBSHOT-BEGIN $n"
+            base64 -i "small/$n.jpg" | tr -d '\n' | fold -w 1000
+            echo
+            echo "KBSHOT-END $n"
+          done
+          if [ -f shots/app-log.txt ]; then
+            echo "KBSHOT-LOG-BEGIN"
+            grep -v -E 'Wi-?Fi|wifi|CoreTelephony' shots/app-log.txt | tail -n 400
+            echo "KBSHOT-LOG-END"
+          fi
 
       - name: Keep the screenshots
         if: always()
