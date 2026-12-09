@@ -399,16 +399,23 @@ private struct ChatComposer: View {
     }
 }
 
+/// The placeholder is "Ask about recipes, storage, swaps…" where it fits on its line, else "Ask about recipes,
+/// storage…" (never cut off with an ellipsis of its own); `ChatPromptFit` measures it in the field's text width.
 private struct ChatField: View {
     @Binding var text: String
+
+    @State private var fitsFullPrompt = true
 
     static let minHeight: CGFloat = 52
 
     var body: some View {
         TextField(ChatText.placeholder, text: $text,
-                  prompt: Text(ChatText.placeholder).foregroundStyle(PilotColor.ink2), axis: .vertical)
+                  prompt: Text(fitsFullPrompt ? ChatText.placeholder : ChatText.shortPlaceholder)
+                      .foregroundStyle(PilotColor.ink2),
+                  axis: .vertical)
             .lineLimit(1...5)
             .pilotText(.body)
+            .background(alignment: .leading) { ChatPromptFit(fits: $fitsFullPrompt) }
             .foregroundStyle(PilotColor.ink)
             .tint(PilotColor.ink)
             .textInputAutocapitalization(.sentences)
@@ -416,5 +423,27 @@ private struct ChatField: View {
             .padding(.horizontal, PilotSpace.l)
             .frame(maxWidth: .infinity, minHeight: Self.minHeight, alignment: .leading)
             .background(PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface))
+    }
+}
+
+/// Unseen: whether the full placeholder fits on one line in the width it is given (the field's text width) at the
+/// field's type size. The child that fits appears and says so through `fits`; a new width or type size picks again.
+private struct ChatPromptFit: View {
+    @Binding var fits: Bool
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Text(ChatText.placeholder)
+                .lineLimit(1)
+                .fixedSize()
+                .onAppear { fits = true }
+            Color.clear
+                .frame(width: 0, height: 0)
+                .onAppear { fits = false }
+        }
+        .pilotText(.body)
+        .opacity(0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

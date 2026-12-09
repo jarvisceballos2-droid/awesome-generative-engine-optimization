@@ -226,6 +226,7 @@ private struct CookedUsedRowButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: PilotSpace.m) {
+                // 24 wide, as the check draws: its ink circle starts on the 20 pt margin (the canvas ring hangs out).
                 Group {
                     if isTicked {
                         SelectionCheck()
@@ -233,7 +234,7 @@ private struct CookedUsedRowButton: View {
                         CookedOpenCircle()
                     }
                 }
-                .frame(width: 28, height: 28)
+                .frame(width: 24, height: 24)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(name)
                         .pilotText(.body)

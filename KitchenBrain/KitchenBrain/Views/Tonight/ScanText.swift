@@ -194,6 +194,14 @@ enum ScanText {
             }
             .joined(separator: " ")
     }
+
+    /// The row's detail line as shown: it may only wrap after a dot, so a part ("Dairy & Eggs", "Keeps 7 days") is
+    /// never split across lines. The spaces inside each part and before each dot become no-break spaces.
+    static func lineBreakingBetweenParts(_ detail: String) -> String {
+        detail.components(separatedBy: " \u{00B7} ")
+            .map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }
+            .joined(separator: "\u{00A0}\u{00B7} ")
+    }
 }
 
 // MARK: - The small editor's steps (KB-13)
@@ -284,6 +292,197 @@ enum ScanGeometry {
     static func tagLeading(box: CGRect, tagWidth: CGFloat, width: CGFloat, inset: CGFloat = 8) -> CGFloat {
         let maxX = max(inset, width - inset - tagWidth)
         return min(max(box.minX, inset), maxX)
+    }
+
+    // MARK: Tags over the boxes
+
+    /// Where each box's tag goes when every box shows at once (7.4). The boxes are drawn first and every tag over
+    /// all of them, so each tag takes the first of these spots that covers no other box, no tag placed before it
+    /// and nothing in `keepClear` (the close button): `gap` below its box (the spec's place), just inside its top
+    /// edge, `gap` above it, beside its top corner (only where nothing is near), just inside its bottom edge. Below
+    /// and above, a tag may slide sideways while its middle stays over its box. When every spot covers something,
+    /// the tag takes the one that covers least. The box with the fewest free spots chooses first, then top to
+    /// bottom. `area` is where tags may go (inside the sides, under the status bar, above the panel); a tag wider
+    /// than it is narrowed to it. The frames come back in the order of `boxes`, in their coordinates.
+    static func tagFrames(boxes: [CGRect], sizes: [CGSize], area: CGRect, keepClear: [CGRect] = [],
+                          gap: CGFloat = 8) -> [CGRect] {
+        let count = min(boxes.count, sizes.count)
+        let widest = max(0, area.width)
+        let fitted = (0..<count).map { index in
+            CGSize(width: min(max(0, sizes[index].width), widest), height: max(0, sizes[index].height))
+        }
+        let zones = keepClear.map { TagObstacle(rect: $0, clearX: 0, clearY: 0, strictClear: 0, weight: 4) }
+        // Another box keeps 4 clear at its sides and 10 above and below, so a tag is never taken for that box's
+        // label (12 all round for a spot beside a box); a tag keeps 4 clear of other tags and costs most to cover.
+        func obstacles(around index: Int, tags: [CGRect]) -> [TagObstacle] {
+            let others = boxes.indices.filter { $0 != index }.map { other in
+                TagObstacle(rect: boxes[other], clearX: gap / 2, clearY: gap + 2, strictClear: gap + 4, weight: 1)
+            }
+            let tagged = tags.map { TagObstacle(rect: $0, clearX: gap / 2, clearY: gap / 2, strictClear: gap / 2,
+                                                weight: 8) }
+            return others + tagged + zones
+        }
+        let freeSpots = (0..<count).map { index -> Int in
+            let around = obstacles(around: index, tags: [])
+            return tagSpots(box: boxes[index], size: fitted[index], area: area, gap: gap, obstacles: around)
+                .filter { tagCost($0, obstacles: around) <= 0 }.count
+        }
+        let order = (0..<count).sorted { first, second in
+            (freeSpots[first], boxes[first].minY, boxes[first].minX, first)
+                < (freeSpots[second], boxes[second].minY, boxes[second].minX, second)
+        }
+        var frames = Array(repeating: CGRect.zero, count: count)
+        var placed: [CGRect] = []
+        for index in order {
+            let around = obstacles(around: index, tags: placed)
+            let spots = tagSpots(box: boxes[index], size: fitted[index], area: area, gap: gap, obstacles: around)
+            let frame = cheapestSpot(spots, obstacles: around)
+                ?? fallbackTagFrame(box: boxes[index], size: fitted[index], area: area, gap: gap)
+            frames[index] = frame
+            placed.append(frame)
+        }
+        return frames
+    }
+
+    /// Something a tag keeps off: the room it keeps around it (`strictClear` for a spot beside a box) and what
+    /// covering a square point of it costs.
+    private struct TagObstacle {
+        let rect: CGRect
+        let clearX: CGFloat
+        let clearY: CGFloat
+        let strictClear: CGFloat
+        let weight: CGFloat
+    }
+
+    /// A place a tag could go. A strict one (beside its box) only counts when it covers nothing at all.
+    private struct TagSpot {
+        let frame: CGRect
+        let strict: Bool
+    }
+
+    /// A line a tag could sit on: its top, the range its leading edge may slide in, and where it would start.
+    private struct TagRow {
+        let top: CGFloat
+        let lowest: CGFloat
+        let highest: CGFloat
+        let preferred: CGFloat
+        let alternate: CGFloat
+        let strict: Bool
+    }
+
+    /// Every spot inside `area` for a tag of `size` around `box`, best first: below, inside the top, above, beside
+    /// (trailing, then leading), inside the bottom.
+    private static func tagSpots(box: CGRect, size: CGSize, area: CGRect, gap: CGFloat,
+                                 obstacles: [TagObstacle]) -> [TagSpot] {
+        let width = size.width
+        let height = size.height
+        let lowest = area.minX
+        let highest = max(lowest, area.maxX - width)
+        // Below and above: the tag's middle stays over the box, and it starts at the box's leading edge if it can.
+        let leading = min(max(box.minX, lowest), highest)
+        let slideFrom = max(box.minX - width / 2, lowest)
+        let slideTo = min(box.maxX - width / 2, highest)
+        func outside(_ top: CGFloat) -> TagRow {
+            guard slideFrom <= slideTo else {
+                return TagRow(top: top, lowest: leading, highest: leading, preferred: leading, alternate: leading,
+                              strict: false)
+            }
+            return TagRow(top: top, lowest: slideFrom, highest: slideTo, preferred: min(max(leading, slideFrom), slideTo),
+                          alternate: min(max(box.maxX - width, slideFrom), slideTo), strict: false)
+        }
+        // Inside: `gap` in from the box's edges, under the area's top and above its bottom.
+        let innerTop = max(box.minY + gap, area.minY)
+        let innerBottom = min(box.maxY - gap, area.maxY)
+        let innerFrom = max(box.minX + gap, lowest)
+        let innerTo = min(box.maxX - gap, area.maxX) - width
+        let fitsInside = innerBottom - innerTop >= height && innerFrom <= innerTo
+        func inside(_ top: CGFloat) -> TagRow? {
+            guard fitsInside else { return nil }
+            return TagRow(top: top, lowest: innerFrom, highest: innerTo, preferred: innerFrom, alternate: innerTo,
+                          strict: false)
+        }
+        // Beside: level with the box's top, `gap` off its side.
+        let besideTop = max(box.minY, area.minY)
+        func beside(_ start: CGFloat) -> TagRow {
+            TagRow(top: besideTop, lowest: start, highest: start, preferred: start, alternate: start, strict: true)
+        }
+        let rows: [TagRow?] = [outside(box.maxY + gap), inside(innerTop), outside(box.minY - gap - height),
+                               beside(box.maxX + gap), beside(box.minX - gap - width), inside(innerBottom - height)]
+        var spots: [TagSpot] = []
+        for row in rows.compactMap({ $0 }) {
+            for start in tagStarts(on: row, width: width, height: height, obstacles: obstacles) {
+                let frame = CGRect(x: start, y: row.top, width: width, height: height)
+                if isWithin(frame, area) {
+                    spots.append(TagSpot(frame: frame, strict: row.strict))
+                }
+            }
+        }
+        return spots
+    }
+
+    /// Where a tag on `row` may start, nearest its preferred start first: the preferred and alternate starts, and
+    /// just clear of each obstacle level with the row.
+    private static func tagStarts(on row: TagRow, width: CGFloat, height: CGFloat,
+                                  obstacles: [TagObstacle]) -> [CGFloat] {
+        var starts = [row.preferred, row.alternate]
+        for obstacle in obstacles
+        where obstacle.rect.maxY + obstacle.clearY > row.top && obstacle.rect.minY - obstacle.clearY < row.top + height {
+            starts.append(obstacle.rect.maxX + obstacle.clearX)
+            starts.append(obstacle.rect.minX - obstacle.clearX - width)
+        }
+        let inRange = starts
+            .filter { $0 >= row.lowest - 0.5 && $0 <= row.highest + 0.5 }
+            .map { min(max($0, row.lowest), row.highest) }
+        let nearestFirst = inRange.sorted { first, second in
+            (abs(first - row.preferred), first) < (abs(second - row.preferred), second)
+        }
+        var distinct: [CGFloat] = []
+        for start in nearestFirst where !distinct.contains(where: { abs($0 - start) < 0.01 }) {
+            distinct.append(start)
+        }
+        return distinct
+    }
+
+    /// What a tag at `spot` covers: each obstacle's area under it, grown by the room the obstacle keeps, times its
+    /// weight. Zero means the spot is free.
+    private static func tagCost(_ spot: TagSpot, obstacles: [TagObstacle]) -> CGFloat {
+        var cost: CGFloat = 0
+        for obstacle in obstacles {
+            let clearX = spot.strict ? obstacle.strictClear : obstacle.clearX
+            let clearY = spot.strict ? obstacle.strictClear : obstacle.clearY
+            let common = spot.frame.insetBy(dx: -clearX, dy: -clearY).intersection(obstacle.rect)
+            if !common.isNull && !common.isEmpty {
+                cost += common.width * common.height * obstacle.weight
+            }
+        }
+        return cost
+    }
+
+    /// The first free spot; else the one that covers least, leaving out strict spots, which must be free.
+    private static func cheapestSpot(_ spots: [TagSpot], obstacles: [TagObstacle]) -> CGRect? {
+        var best: (cost: CGFloat, frame: CGRect)?
+        for spot in spots {
+            let cost = tagCost(spot, obstacles: obstacles)
+            if cost <= 0 { return spot.frame }
+            if spot.strict { continue }
+            if let current = best, current.cost <= cost { continue }
+            best = (cost: cost, frame: spot.frame)
+        }
+        return best?.frame
+    }
+
+    /// No spot inside `area` at all: below the box, or above it when below crosses the area's bottom, kept to the
+    /// area's sides.
+    private static func fallbackTagFrame(box: CGRect, size: CGSize, area: CGRect, gap: CGFloat) -> CGRect {
+        let start = min(max(box.minX, area.minX), max(area.minX, area.maxX - size.width))
+        let top = tagTop(box: box, tagHeight: size.height, gap: gap, bottom: area.maxY)
+        return CGRect(x: start, y: top, width: size.width, height: size.height)
+    }
+
+    /// Whether `inner` lies inside `outer`, give or take half a point.
+    private static func isWithin(_ inner: CGRect, _ outer: CGRect) -> Bool {
+        inner.minX >= outer.minX - 0.5 && inner.maxX <= outer.maxX + 0.5
+            && inner.minY >= outer.minY - 0.5 && inner.maxY <= outer.maxY + 0.5
     }
 }
 

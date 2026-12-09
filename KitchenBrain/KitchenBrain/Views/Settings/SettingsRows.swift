@@ -1,13 +1,38 @@
 // SettingsRows.swift
 // Kitchen Brain, direction "Pilot": the small pieces Settings and "Check my kitchen brain" share (package V6).
 // Views/Pilot has no equivalent of these, so they are built from the Pilot tokens only: a switch row in the frame of
-// EffectsRow (screens spec 11.1), a value row whose value may wrap (11.1 and 11.4 "value rows wrap"), the 52 pt text
-// field (the search field's look) and a meta line.
+// EffectsRow (screens spec 11.1), a value row whose value may wrap (11.1 and 11.4 "value rows wrap"), a row whose
+// control is a text field under its title, the 52 pt text field (the search field's look) and a meta line.
+//
+// Every row of a Settings list carries the 1 pt hair line along its top (design-system 1.1: "top of a list row"), the
+// switch rows too, so a section reads as one list: switches, value rows and field rows alike. Headers, chips, the
+// people row and notes have none.
 
 import SwiftUI
 
+/// The 1 pt `hair` line along the top of a list row (design-system 1.1, 1.11). It fills the width it is given.
+struct SettingsHairline: View {
+    var body: some View {
+        Rectangle()
+            .fill(PilotColor.hair)
+            .frame(height: PilotLine.hairline)
+            .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// The hair line along the top of a full-width row that draws its own 20 pt margins (the switch rows and
+    /// `EffectsRow`), from margin to margin like the value rows' lines.
+    func settingsRowLine() -> some View {
+        overlay(alignment: .top) {
+            SettingsHairline().padding(.horizontal, PilotLayout.margin)
+        }
+    }
+}
+
 /// A switch row in the frame of `EffectsRow` (design-system 3.24): the title, an optional meta line (also the
-/// VoiceOver hint) and an ink Toggle; the margin at the sides, 12 above and below, 64 tall at least.
+/// VoiceOver hint) and an ink Toggle; the margin at the sides, 12 above and below, 64 tall at least, and the hair line
+/// along its top.
 struct SettingsToggleRow: View {
     let title: String
     var detail: String? = nil
@@ -17,6 +42,7 @@ struct SettingsToggleRow: View {
         Toggle(isOn: $isOn) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).pilotText(.label).foregroundStyle(PilotColor.ink)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let detail {
                     Text(detail).pilotText(.meta).foregroundStyle(PilotColor.ink2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -28,7 +54,32 @@ struct SettingsToggleRow: View {
         .padding(.horizontal, PilotLayout.margin)
         .padding(.vertical, 12)
         .frame(minHeight: 64)
+        .settingsRowLine()
         .accessibilityHint(Text(detail ?? ""))
+    }
+}
+
+/// A list row whose control is a text field under its title ("Never cook with", "Family tradition"): the hair line,
+/// the title (600 17/22) 12 below it, then `content` 12 below the title (the field, then any notes), and 12 under the
+/// last line. The title is hidden from VoiceOver because the field carries it as its label. It adds the margins.
+struct SettingsFieldRow<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).pilotText(.label).foregroundStyle(PilotColor.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                content()
+            }
+            .padding(.top, PilotSpace.m)
+        }
+        .padding(.vertical, PilotSpace.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { SettingsHairline() }
+        .padding(.horizontal, PilotLayout.margin)
     }
 }
 
@@ -65,7 +116,7 @@ struct SettingsRowContent: View {
         }
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, minHeight: PilotLayout.minTarget, alignment: .leading)
-        .overlay(alignment: .top) { Rectangle().fill(PilotColor.hair).frame(height: PilotLine.hairline) }
+        .overlay(alignment: .top) { SettingsHairline() }
         .contentShape(Rectangle())
     }
 

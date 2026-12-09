@@ -1,7 +1,7 @@
 // SettingsSheets.swift
-// Kitchen Brain, direction "Pilot": the three small sheets Settings → House rules opens (screens spec 11.1), package V6.
-// The time chips and the cuisine chips of 09 (2.4) and the Groceries budget sheet (10) belong to other packages and are
-// private there, so these rebuild them from Pilot components with the same words.
+// Kitchen Brain, direction "Pilot": two of the three small sheets Settings → House rules opens (screens spec 11.1),
+// package V6. The time chips and the cuisine chips of 09 (2.4) are private to setup, so these rebuild them from Pilot
+// components with the same words. Weekly budget opens the Groceries budget sheet itself (`GroceryBudgetSheet`, 10).
 //
 // Each sheet edits its own copy and hands it back once, when it closes ("Done", a swipe down or "Save"), so the
 // household is written once, not on every tap (PERF-07: Tonight replans when the household changes).
@@ -90,55 +90,5 @@ struct SettingsCuisineSheet: View {
         let known = HouseRules.cuisineChoices.filter { chosen.contains($0) }
         let older = picked.filter { chosen.contains($0) && !HouseRules.cuisineChoices.contains($0) }
         picked = known + older
-    }
-}
-
-/// "Weekly budget": the Groceries budget sheet's words (10). "Save" is enabled for a whole-dollar amount in
-/// `SettingsText.budgetRange`; a swipe down keeps the old budget. `.medium`, so large text still fits.
-struct SettingsBudgetSheet: View {
-    private let onSave: (Double) -> Void
-    @State private var text: String
-    @FocusState private var focused: Bool
-    @Environment(\.dismiss) private var dismiss
-
-    init(budget: Double, onSave: @escaping (Double) -> Void) {
-        self.onSave = onSave
-        _text = State(initialValue: SettingsText.budgetDraft(budget))
-    }
-
-    private var value: Double? { SettingsText.budgetValue(from: text) }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                SectionHeader(SettingsText.weeklyBudget, kind: .head, detail: SettingsText.budgetSheetDetail)
-                SettingsFieldBox {
-                    TextField(SettingsText.budgetField, text: $text,
-                              prompt: Text(SettingsText.budgetField).foregroundStyle(PilotColor.ink2))
-                        .keyboardType(.numberPad)
-                        .focused($focused)
-                }
-                .padding(.horizontal, PilotLayout.margin)
-                .padding(.top, 20)
-                Button(SettingsText.save) { save() }
-                    .buttonStyle(.pilotKey)
-                    .disabled(value == nil)
-                    .padding(.horizontal, PilotLayout.margin)
-                    .padding(.top, 16)
-            }
-            .padding(.top, 24)
-            .padding(.bottom, 24)
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .background(PilotColor.canvas.ignoresSafeArea())
-        .onAppear { focused = true }
-        .presentationDetents([.medium])
-        .pilotSheet()
-    }
-
-    private func save() {
-        guard let value else { return }
-        onSave(value)
-        dismiss()
     }
 }

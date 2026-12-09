@@ -372,8 +372,10 @@ struct KitchenCupboardGrid: View {
 // MARK: - The empty kitchen (x4, 6.2)
 
 /// The x4 outline (a 4 x 2 slot grid; 2 x 2 from xxxLarge type), "Nothing here yet.", the key "Scan the fridge" and
-/// "Type it in"; then at +24 the meta "Or add the sample kitchen in Settings to look around." with a quiet small
-/// "Open Settings" under it, its words at the margin.
+/// "Type it in", and nothing under them, as the x4 still. The 6.2 DECISION line "Or add the sample kitchen in
+/// Settings to look around." is left out to match the still (`KitchenText.sampleNote` stays for it); the sample
+/// kitchen is in Settings behind the title row's gear, and the scan offers the sample fridge. `onSettings` is kept for
+/// the callers and is not used here.
 struct KitchenEmptyState: View {
     let onScan: () -> Void
     let onType: () -> Void
@@ -383,33 +385,16 @@ struct KitchenEmptyState: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                PilotEmptyState(
-                    title: KitchenText.emptyTitle,
-                    message: KitchenText.emptyMessage,
-                    primary: .init(KitchenText.scanTheFridge, icon: .camera, action: onScan),
-                    secondary: .init(KitchenText.typeItIn, icon: .pencil, action: onType)
-                ) {
-                    SlotGrid(columns: typeSize >= .xxxLarge ? 2 : 4, rows: 2)
-                }
-                sampleNote
-                    .padding(.top, PilotSpace.xl)
-                    .padding(.horizontal, PilotLayout.margin)
+            PilotEmptyState(
+                title: KitchenText.emptyTitle,
+                message: KitchenText.emptyMessage,
+                primary: .init(KitchenText.scanTheFridge, icon: .camera, action: onScan),
+                secondary: .init(KitchenText.typeItIn, icon: .pencil, action: onType)
+            ) {
+                SlotGrid(columns: typeSize >= .xxxLarge ? 2 : 4, rows: 2)
             }
             .padding(.bottom, PilotSpace.xl)
         }
         .scrollBounceBehavior(.basedOnSize)
-    }
-
-    private var sampleNote: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(KitchenText.sampleNote)
-                .pilotText(.meta)
-                .foregroundStyle(PilotColor.ink2)
-                .fixedSize(horizontal: false, vertical: true)
-            Button(KitchenText.openSettings, action: onSettings)
-                .buttonStyle(.pilotQuiet(.small))
-                .padding(.leading, -PilotSpace.m)
-        }
     }
 }

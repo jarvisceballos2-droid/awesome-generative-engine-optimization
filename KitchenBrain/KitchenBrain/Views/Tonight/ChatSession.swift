@@ -400,6 +400,9 @@ enum ChatText {
         "What can I use instead of buttermilk?",
     ]
     static let placeholder = "Ask about recipes, storage, swaps\u{2026}"
+    /// The placeholder where the full one would be cut off (a field narrower than about 270 pt: every iPhone but the
+    /// largest at the default size). The field's VoiceOver label stays `placeholder`.
+    static let shortPlaceholder = "Ask about recipes, storage\u{2026}"
     static let send = "Send"
     static let stop = "Stop"
     static let thinking = "Thinking\u{2026}"

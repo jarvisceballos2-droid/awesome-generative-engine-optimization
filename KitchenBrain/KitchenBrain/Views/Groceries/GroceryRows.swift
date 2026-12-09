@@ -10,13 +10,17 @@ import UIKit
 
 /// The budget line in meta ink ("About $42 of your $90 week"), the quiet small "Change" on the same line (pulled 12
 /// toward the edge, so its words end at the margin), and the meter 8 under it: ink, or amber over budget. The meter
-/// is never red, and red is never text (DECISION 10).
+/// is never red, and red is never text (DECISION 10). "Change" keeps its 44 pt target but hangs over the line, so the
+/// line sits at 119 and the meter 8 under its text (10), not under the button.
 struct GroceryBudgetBlock: View {
     let total: Double
     let budget: Double
     let onChange: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
+        let metaLine = PilotTextStyle.meta.lineHeight * PilotTextStyle.meta.scale(at: typeSize)
         VStack(alignment: .leading, spacing: PilotSpace.s) {
             HStack(alignment: .center, spacing: PilotSpace.s) {
                 Text(GroceriesText.budgetLine(total: total, budget: budget))
@@ -28,6 +32,7 @@ struct GroceryBudgetBlock: View {
                     .buttonStyle(.pilotQuiet(.small))
                     .accessibilityLabel(Text(GroceriesText.changeBudgetLabel))
                     .padding(.trailing, -PilotSpace.m)
+                    .padding(.vertical, -max(0, (PilotLayout.minTarget - metaLine) / 2))
             }
             PilotMeter(value: CGFloat(GroceriesText.meterValue(total: total, budget: budget)),
                        tint: GroceriesText.isOver(total: total, budget: budget) ? PilotColor.soon : PilotColor.ink)

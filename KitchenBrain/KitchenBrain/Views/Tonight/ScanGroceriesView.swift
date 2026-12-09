@@ -234,7 +234,8 @@ private struct ScanPhotoLayer: View {
                 .overlay(alignment: .topLeading) {
                     if session.stage == .found {
                         ScanPhotoBoxes(items: session.items, imageSize: photo.image.size, frame: frame,
-                                       visibleBottom: metrics.fullHeight - metrics.compact)
+                                       visibleBottom: metrics.fullHeight - metrics.compact,
+                                       visibleTop: metrics.safeTop, keepClear: [closeButtonZone])
                             .transition(.opacity)
                     }
                 }
@@ -242,6 +243,12 @@ private struct ScanPhotoLayer: View {
         }
         .ignoresSafeArea()
         .accessibilityHidden(true)
+    }
+
+    /// The close button (44 at x 8 under the status bar, `ScanCloseButton`) and 4 around it, which tags keep off.
+    private var closeButtonZone: CGRect {
+        CGRect(x: PilotSpace.s, y: metrics.safeTop, width: PilotLayout.minTarget, height: PilotLayout.minTarget)
+            .insetBy(dx: -PilotSpace.xs, dy: -PilotSpace.xs)
     }
 }
 

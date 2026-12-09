@@ -2,8 +2,12 @@
 // Kitchen Brain, direction "Pilot": package V6's screenshot shots (wave-2 plan, "Screenshot shots"). DEBUG only.
 // The integrator makes ShotHarness.view(for:) try `shotV6` first.
 //
-//     "settings"  11-settings: the top of Settings with the sample household and no key saved
-//     "check"     11c-check: "Check my kitchen brain" before any key test
+//     "settings"      11-settings: the top of Settings with the sample household and no key saved
+//     "settings-ai"   the same sheet opened at the AI block (its head 32 under the top)
+//     "settings-end"  the same sheet opened at the end: Reminders and effects, Your data, About
+//     "check"         11c-check: "Check my kitchen brain" before any key test
+//
+// The two scrolled shots are new in the screenshot round; CI takes them once they are listed in .github-shots.txt.
 //
 // No network, AI, permission prompt, sound or Keychain access: the AI block starts from `SettingsKeyState.noKeys`
 // (SettingsView(shotKeys:)), and the check screen gets its BrainLines and cookbook value through its DEBUG init, worked
@@ -20,6 +24,18 @@ extension ShotHarness {
             ShotData.useSampleHousehold()
             return AnyView(
                 SettingsView(shotKeys: .noKeys)
+                    .modelContainer(ShotData.container())
+            )
+        case "settings-ai":
+            ShotData.useSampleHousehold()
+            return AnyView(
+                SettingsView(shotKeys: .noKeys, startAt: .ai)
+                    .modelContainer(ShotData.container())
+            )
+        case "settings-end":
+            ShotData.useSampleHousehold()
+            return AnyView(
+                SettingsView(shotKeys: .noKeys, startAt: .end)
                     .modelContainer(ShotData.container())
             )
         case "check":

@@ -8,7 +8,7 @@ import UIKit
 import UserNotifications
 
 /// "Reminders and effects": the use-it-up reminder (`@AppStorage(UseItText.settingKey)`, off by default), then
-/// `EffectsRow()` (11.3).
+/// `EffectsRow()` (11.3), both with the hair line along their top like every Settings row.
 struct SettingsRemindersSection: View {
     @AppStorage(UseItText.settingKey) private var reminderOn = false
     @State private var denied = false
@@ -17,17 +17,17 @@ struct SettingsRemindersSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(SettingsText.remindersHead, kind: .label)
+            SectionHeader(SettingsText.remindersHead, kind: .head)
             SettingsToggleRow(title: SettingsText.reminderTitle,
                               detail: denied ? SettingsText.reminderDenied : SettingsText.reminderDetail(hour: UseItText.hour),
                               isOn: $reminderOn)
-                .padding(.top, 4)
+                .padding(.top, PilotSpace.m)    // rows start 12 under a head (design-system 3.19, 3.25)
             if denied, let appSettings = URL(string: UIApplication.openSettingsURLString) {
                 Link(destination: appSettings) { Text(SettingsText.openSettings) }
                     .buttonStyle(.pilotQuiet(.small))
                     .padding(.leading, PilotLayout.margin - 12)
             }
-            EffectsRow()
+            EffectsRow().settingsRowLine()
         }
         .onChange(of: reminderOn) { _, on in
             if on {
@@ -113,7 +113,7 @@ struct SettingsDataSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(SettingsText.dataHead, kind: .label)
+            SectionHeader(SettingsText.dataHead, kind: .head)
             VStack(spacing: 0) {
                 PilotValueRow(title: SettingsText.addSample, value: "") { askingSample = true }
                     .confirmationDialog(SettingsText.sampleDialogTitle, isPresented: $askingSample,
@@ -134,7 +134,7 @@ struct SettingsDataSection: View {
                     }
             }
             .padding(.horizontal, PilotLayout.margin)
-            .padding(.top, PilotSpace.m)        // value rows sit 12 under a label header (design-system 3.19, 3.25)
+            .padding(.top, PilotSpace.m)        // value rows sit 12 under a head (design-system 3.19, 3.25)
         }
     }
 
@@ -210,13 +210,13 @@ struct SettingsAboutSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(SettingsText.aboutHead, kind: .label)
+            SectionHeader(SettingsText.aboutHead, kind: .head)
             VStack(spacing: 0) {
                 PilotValueRow(title: SettingsText.checkTitle, value: "", action: openCheck)
                 SettingsInfoRow(title: SettingsText.version, value: Bundle.main.appVersion)
             }
             .padding(.horizontal, PilotLayout.margin)
-            .padding(.top, PilotSpace.m)        // value rows sit 12 under a label header (design-system 3.19, 3.25)
+            .padding(.top, PilotSpace.m)        // value rows sit 12 under a head (design-system 3.19, 3.25)
         }
     }
 }

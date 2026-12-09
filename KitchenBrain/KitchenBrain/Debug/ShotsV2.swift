@@ -164,9 +164,10 @@ private enum V2ShotScan {
     static let editorItem = "Kale"
 
     /// The sample kitchen's fridge items and their boxes in the sample photo, [ymin, xmin, ymax, xmax] of 1000:
-    /// ScanSession's "scan-found" boxes, under the sample kitchen's names.
+    /// ScanSession's "scan-found" boxes, under the sample kitchen's names. The kale's is the box around its head that
+    /// 07's "Use the kale today" tile shows; its "scan-found" box, [771, 77, 929, 392], takes in the drawer's rim.
     private static let cuts: [(name: String, file: String, box: [Double])] = [
-        ("Kale", "shot-v2-kale.jpg", [771, 77, 929, 392]),
+        ("Kale", "shot-v2-kale.jpg", [809, 170, 909, 323]),
         ("Strawberries", "shot-v2-strawberries.jpg", [246, 231, 346, 557]),
         ("Salmon fillets", "shot-v2-salmon-fillets.jpg", [388, 160, 480, 470]),
         ("Eggs", "shot-v2-eggs.jpg", [642, 226, 729, 552]),

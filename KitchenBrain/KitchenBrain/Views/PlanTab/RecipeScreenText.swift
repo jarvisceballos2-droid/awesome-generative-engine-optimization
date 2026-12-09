@@ -185,6 +185,46 @@ enum RecipeScreenText {
         "Use your " + use.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
+    /// A row's amount as the row draws it (8.1, DECISION of the screenshot round): `trailing` on the name's first
+    /// line, one line of meta ink 2, and `note` under the name in meta ink 2. The cookbook's note after the first
+    /// comma goes under the name ("2 (15-oz) cans, drained" → "2 (15-oz) cans" and "Drained"). A quantity still longer
+    /// than `limit` gives its tail to the note: a closing "(…)", else from " plus " or " for " ("1 tsp plus more for the
+    /// water" → "1 tsp" and "Plus more for the water"). One that stays too long goes under the name whole, with nothing
+    /// trailing. Commas inside parentheses ("1 cup (¾ cup boiling, ¼ cup cold)") and in numbers ("1,000 g") never cut.
+    /// VoiceOver and the share text keep the amount whole.
+    struct AmountParts: Equatable, Sendable {
+        var trailing: String
+        var note: String?
+    }
+
+    /// The longest quantity that trails the name at the default text size: 18 characters of meta, about 126 pt, so the
+    /// name keeps more than half of the row.
+    static let trailingAmountLimit = 18
+
+    static func amountParts(_ amount: String, limit: Int = trailingAmountLimit) -> AmountParts {
+        let whole = amount.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !whole.isEmpty else { return AmountParts(trailing: "", note: nil) }
+        var quantity = whole
+        var notes: [String] = []
+        if let comma = topLevelRange(of: ", ", in: whole) {
+            let head = whole[..<comma.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+            let tail = whole[comma.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !head.isEmpty && !tail.isEmpty {
+                quantity = head
+                notes.append(tail)
+            }
+        }
+        if quantity.count > limit, let cut = quantityTail(quantity, limit: limit) {
+            quantity = cut.head
+            notes.insert(cut.tail, at: 0)
+        }
+        guard quantity.count <= limit else {
+            return AmountParts(trailing: "", note: firstUppercased(whole))
+        }
+        let note = notes.joined(separator: ", ")
+        return AmountParts(trailing: quantity, note: note.isEmpty ? nil : firstUppercased(note))
+    }
+
     /// VoiceOver for one ingredient row (screens spec 8.1): "Lemon, 1. Not in your kitchen. On your list." or
     /// "Spinach, 2 cups. In your kitchen. Use your kale."
     static func ingredientSpoken(name: String, amount: String, inKitchen: Bool, standIn: String?, onList: Bool) -> String {
@@ -464,6 +504,70 @@ enum RecipeScreenText {
             trimmed = trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return trimmed
+    }
+
+    /// Where `separator` first stands outside parentheses in `text`.
+    private static func topLevelRange(of separator: String, in text: String) -> Range<String.Index>? {
+        var depth = 0
+        var position = text.startIndex
+        while position < text.endIndex {
+            switch text[position] {
+            case "(":
+                depth += 1
+            case ")":
+                depth = max(0, depth - 1)
+            default:
+                if depth == 0, text[position...].hasPrefix(separator),
+                   let end = text.index(position, offsetBy: separator.count, limitedBy: text.endIndex) {
+                    return position..<end
+                }
+            }
+            position = text.index(after: position)
+        }
+        return nil
+    }
+
+    /// A long quantity cut for the note, the first cut whose head is at most `limit` long: before a closing "(…)" and
+    /// what it holds ("2 (about 1½ lb each)" → "2", "about 1½ lb each"), else before " plus " or " for " and the rest
+    /// ("1 tsp plus more for the water" → "1 tsp", "plus more for the water"). Both sides keep words.
+    private static func quantityTail(_ quantity: String, limit: Int) -> (head: String, tail: String)? {
+        var cuts: [(head: String, tail: String)] = []
+        if let group = closingGroup(in: quantity) {
+            cuts.append((quantity[..<group.open].trimmingCharacters(in: .whitespacesAndNewlines),
+                         group.inner.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        for word in [" plus ", " for "] {
+            guard let range = topLevelRange(of: word, in: quantity) else { continue }
+            cuts.append((quantity[..<range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines),
+                         quantity[range.lowerBound...].trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        return cuts.first { !$0.head.isEmpty && !$0.tail.isEmpty && $0.head.count <= limit }
+    }
+
+    /// The parenthesis group that ends `text`: where it opens and what it holds. nil when `text` does not end in ")"
+    /// or its parentheses do not pair.
+    private static func closingGroup(in text: String) -> (open: String.Index, inner: Substring)? {
+        guard text.hasSuffix(")") else { return nil }
+        let close = text.index(before: text.endIndex)
+        var depth = 0
+        for position in text.indices.reversed() {
+            switch text[position] {
+            case ")":
+                depth += 1
+            case "(":
+                depth -= 1
+                if depth == 0 { return (position, text[text.index(after: position)..<close]) }
+            default:
+                break
+            }
+        }
+        return nil
+    }
+
+    /// `text` with its first letter upper-cased ("drained" → "Drained"); a number or fraction first stays as it is.
+    private static func firstUppercased(_ text: String) -> String {
+        guard let first = text.first, first.isLowercase else { return text }
+        return first.uppercased() + text.dropFirst()
     }
 
     private static func formatted(_ date: Date, template: String, calendar: Calendar, locale: Locale) -> String {

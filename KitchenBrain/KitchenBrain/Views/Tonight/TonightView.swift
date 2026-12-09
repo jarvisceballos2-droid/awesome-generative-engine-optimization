@@ -216,7 +216,8 @@ struct TonightView: View {
             let rows = TonightKitchen.rows(for: hero, in: pantry, terms: fits.terms(for: pantry))
             model.rows = rows
             model.fit = fits.fit(for: hero, household: household)
-            crops = rows.prefix(3)
+            // The thumbs the facts block shows (TonightFacts.mediaRow), in its order.
+            crops = TonightKitchen.thumbRows(rows).prefix(3)
                 .compactMap { $0.photoFileName }
                 .filter { !$0.isEmpty }
                 .map { TonightCropRequest.thumb($0) }

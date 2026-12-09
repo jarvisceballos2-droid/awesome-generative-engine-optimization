@@ -3,7 +3,8 @@
 // DEBUG only. ShotHarness.view(for:) asks `shotV3` for each name; it draws these five and returns nil for others.
 //
 //     "recipe"     08-recipe: Spinach & chickpea stew, a cookbook dish with its photo, marked against the sample
-//                  kitchen (the recipe refreshes its marks from ShotData's in-memory kitchen)
+//                  kitchen plus the stew's bread, spices and vinegar, so only the garlic is missing (the recipe
+//                  refreshes its marks from ShotData's in-memory kitchen); "cooking" and "cooked" use the same kitchen
 //     "cooking"    08b-cooking: cooking mode on its Ingredients page (page 0), no timer running
 //     "cooked"     08c-cooked: the "We cooked this" sheet over cooking mode
 //     "plan"       12-plan: this week with four dinners planned (the stew today and beef & broccoli tomorrow, both
@@ -29,6 +30,7 @@ extension ShotHarness {
         switch name {
         case "recipe":
             ShotData.useSampleHousehold()
+            v3StockedKitchen()
             guard let dish = ShotData.dishes(1).first else { return nil }
             return AnyView(
                 RecipeDetailView(draft: dish, saved: nil)
@@ -36,6 +38,7 @@ extension ShotHarness {
             )
         case "cooking":
             ShotData.useSampleHousehold()
+            v3StockedKitchen()
             guard let dish = ShotData.dishes(1).first else { return nil }
             return AnyView(
                 CookingModeView(dish: dish)
@@ -43,6 +46,7 @@ extension ShotHarness {
             )
         case "cooked":
             ShotData.useSampleHousehold()
+            v3StockedKitchen()
             guard let dish = ShotData.dishes(1).first else { return nil }
             return AnyView(
                 V3CookedShot(dish: dish)
@@ -65,6 +69,27 @@ extension ShotHarness {
         default:
             return nil
         }
+    }
+
+    /// The stew's bread, spices and vinegar in the kitchen next to the sample kitchen's chickpeas and kale, so its
+    /// facts read as 05's do: three thumbs, "+4", the garlic in the dashed slot, "7 of 8 in your kitchen" and "Add
+    /// garlic to list". Written once per launch, before the dish is drafted, so cooking mode's marks agree. None of
+    /// them is fresh food, so "Used up" (08c) still lists only the kale.
+    @MainActor private static func v3StockedKitchen() {
+        guard !V3ShotCache.stocked else { return }
+        V3ShotCache.stocked = true
+        let context = ShotData.container().mainContext
+        let shelf: [(name: String, category: FoodCategory)] = [
+            (name: "Crusty bread", category: .bakery),
+            (name: "Smoked paprika", category: .spices),
+            (name: "Ground cumin", category: .spices),
+            (name: "Red pepper flakes", category: .spices),
+            (name: "Sherry vinegar", category: .pantry),
+        ]
+        for item in shelf {
+            context.insert(PantryItem(name: item.name, category: item.category))
+        }
+        try? context.save()
     }
 
     /// The stew today, beef & broccoli tomorrow (also saved, so it stays out of the rail), shakshuka in 3 days and
@@ -157,5 +182,6 @@ private struct V3TabShot<Screen: View>: View {
 @MainActor private enum V3ShotCache {
     static var planned = false
     static var listed = false
+    static var stocked = false
 }
 #endif

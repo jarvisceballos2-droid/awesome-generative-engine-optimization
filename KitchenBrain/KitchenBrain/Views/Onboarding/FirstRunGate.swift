@@ -62,13 +62,16 @@ enum FirstRunLaunch {
         #else
         let force = false
         #endif
-        let inputs = FirstRunRules.Inputs(setupCompleted: Household.isSetupCompleted(defaults),
+        let setupCompleted = Household.isSetupCompleted(defaults)
+        let inputs = FirstRunRules.Inputs(setupCompleted: setupCompleted,
                                           introSeen: defaults.bool(forKey: FirstRunRules.introSeenKey),
                                           forceFirstRun: force,
                                           sampleKitchen: defaults.bool(forKey: FirstRunRules.sampleKitchenKey),
                                           effectsOn: Effects.isOn(defaults),
                                           reduceMotion: UIAccessibility.isReduceMotionEnabled,
-                                          voiceOver: UIAccessibility.isVoiceOverRunning)
+                                          voiceOver: UIAccessibility.isVoiceOverRunning,
+                                          updatingFromOldVersion: setupCompleted
+                                              && !defaults.bool(forKey: Household.setupCompletedKey))
         if FirstRunRules.marksSetupCompleted(inputs) {
             Household.markSetupCompleted(defaults)
         }

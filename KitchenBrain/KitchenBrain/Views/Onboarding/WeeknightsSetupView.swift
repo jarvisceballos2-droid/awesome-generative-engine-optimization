@@ -42,16 +42,18 @@ struct WeeknightsSetupView: View {
         .padding(.horizontal, PilotLayout.margin)
     }
 
-    /// `HouseRules.cuisineChoices` in order, then "Surprise us", which clears the list.
+    /// "Surprise us" (on while nothing is picked; tapping it clears the list), then `HouseRules.cuisineChoices` in
+    /// order. "Surprise us" leads (screens spec 2.4 puts it last): it is the default answer, so it must be in view when
+    /// the step opens; last, it sat in the row that runs under the footer on a 393 x 852 phone, a sliver of ink there.
     private var cuisineChips: some View {
         PilotFlowLayout(spacing: PilotSpace.s, lineSpacing: PilotSpace.s) {
+            PilotChip(SetupText.surpriseUs, isOn: rules.cuisines.isEmpty) {
+                rules.cuisines = []
+            }
             ForEach(HouseRules.cuisineChoices, id: \.self) { cuisine in
                 PilotChip(cuisine, isOn: rules.cuisines.contains(cuisine)) {
                     rules.cuisines = SetupRules.toggling(cuisine, in: rules.cuisines)
                 }
-            }
-            PilotChip(SetupText.surpriseUs, isOn: rules.cuisines.isEmpty) {
-                rules.cuisines = []
             }
         }
         .padding(.horizontal, PilotLayout.margin)

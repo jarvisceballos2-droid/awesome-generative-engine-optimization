@@ -14,6 +14,8 @@ import UIKit
 /// when it is not), the name in body ink, "Use your <stand-in>" under it, and the amount trailing in meta ink 2, never
 /// hidden (KB-05). A missing row adds a quiet small "Add", or "On list" when the list has it. Min height 44, padding
 /// 10 0. At accessibility sizes the amount moves under the name. One VoiceOver element; "Add" is its action.
+/// The trailing amount is one line (DECISION, screenshot round): the cookbook's note after its comma ("drained") goes
+/// under the name in meta ink 2, and a quantity too long to trail goes there whole (`RecipeScreenText.amountParts`).
 struct RecipeIngredientRow: View {
     let ingredient: RecipeIngredient
     /// The grocery list already has this missing ingredient.
@@ -26,6 +28,7 @@ struct RecipeIngredientRow: View {
     var body: some View {
         let line = PilotTextStyle.body.lineHeight * PilotTextStyle.body.scale(at: typeSize)
         let stacked = typeSize.isAccessibilitySize
+        let parts = RecipeScreenText.amountParts(amount, limit: amountLimit)
         HStack(alignment: .top, spacing: 0) {
             RecipeIngredientMark(inKitchen: ingredient.inPantry)
                 .frame(width: 24, height: line, alignment: .leading)
@@ -35,26 +38,23 @@ struct RecipeIngredientRow: View {
                     .foregroundStyle(PilotColor.ink)
                     .fixedSize(horizontal: false, vertical: true)
                 if let standIn {
-                    Text(RecipeScreenText.standInLine(standIn))
-                        .pilotText(.meta)
-                        .foregroundStyle(PilotColor.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    underLine(RecipeScreenText.standInLine(standIn))
                 }
-                if stacked && !amount.isEmpty {
-                    Text(amount)
-                        .pilotText(.meta)
-                        .foregroundStyle(PilotColor.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
+                if stacked {
+                    if !amount.isEmpty { underLine(amount) }
+                } else if let note = parts.note {
+                    underLine(note)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if !stacked && !amount.isEmpty {
-                Text(amount)
+            if !stacked && !parts.trailing.isEmpty {
+                Text(parts.trailing)
                     .pilotText(.meta)
                     .foregroundStyle(PilotColor.ink2)
                     .multilineTextAlignment(.trailing)
                     .frame(minHeight: line)
                     .padding(.leading, PilotSpace.s)
+                    .layoutPriority(1)
             }
             trailing(line: line)
         }
@@ -74,6 +74,20 @@ struct RecipeIngredientRow: View {
     private var name: String { ingredient.name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var amount: String { ingredient.amount.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// The longest quantity that trails the name: 18 characters at the default size, fewer as the text grows.
+    private var amountLimit: Int {
+        let scale = max(PilotTextStyle.meta.scale(at: typeSize), 1)
+        return max(8, Int((CGFloat(RecipeScreenText.trailingAmountLimit) / scale).rounded(.down)))
+    }
+
+    /// A meta ink 2 line under the name: the stand-in, the amount's note, or the amount itself.
+    private func underLine(_ text: String) -> some View {
+        Text(text)
+            .pilotText(.meta)
+            .foregroundStyle(PilotColor.ink2)
+            .fixedSize(horizontal: false, vertical: true)
+    }
 
     /// The kitchen item standing in, shown only while the ingredient counts as in the kitchen.
     private var standIn: String? {

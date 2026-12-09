@@ -178,6 +178,19 @@ enum PollFlowRules {
     /// xxxLarge (353 pt fit).
     static let maxHeldCharacters = 22
 
+    /// The question as the poll screens show it (x5, 06, x2 and 06b), before `titleText`. The engine's question
+    /// (`DinnerPoll.defaultQuestion`, spaces aside) shows as the stills set it, `stillQuestion`: the stills win on
+    /// screen (screenshot round 1). The poll keeps the engine's words, and `PollMessages.invite` still texts them with
+    /// "tonight?". Any other question shows as it is.
+    static func screenQuestion(_ question: String) -> String {
+        let words: [Substring] = question.split(whereSeparator: \.isWhitespace)
+        let engine: [Substring] = DinnerPoll.defaultQuestion.split(whereSeparator: \.isWhitespace)
+        return words == engine ? stillQuestion : question
+    }
+
+    /// "What do you guys want to eat?", as 06, 06b, x2 and x5 set the question.
+    static let stillQuestion = "What do you guys want to eat?"
+
     /// "You asked just now." under a minute after `createdAt`, then "You asked at 5:28 PM." (5.2).
     static func askedLine(createdAt: Date, now: Date) -> String {
         if now.timeIntervalSince(createdAt) < 60 { return "You asked just now." }
@@ -276,10 +289,15 @@ enum PollVoteRules {
     }
 
     /// The footer's words. `pinnedLine` is `PollAnswer.Kind.pilotPinnedLine(asker:)` (PilotChips.swift).
-    static func footerText(_ footer: Footer, cookName: String, household: Household,
+    /// With `voterName`, nothing chosen yet reads "Your turn, Mateo. Elena sees your answer.": the still has no turn
+    /// line under the title, so the name is here, on the line the person reads when the phone reaches them (open
+    /// question 15, "place the name another way"). Without it, "Elena sees your answer right away.".
+    static func footerText(_ footer: Footer, cookName: String, household: Household, voterName: String? = nil,
                            pinnedLine: (PollAnswer.Kind, String) -> String) -> String {
         switch footer {
         case .nothingChosen:
+            let voter: String = voterName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !voter.isEmpty { return "\(turnLine(voter)) \(cookName) sees your answer." }
             return "\(cookName) sees your answer right away."
         case let .voteIn(waitingOn):
             return "Your vote is in. Waiting on \(TableText.names(waitingOn, in: household))."
@@ -313,9 +331,12 @@ enum PollVoteRules {
     /// 1. their fit is `.fitsWithSwap`: the swap, as a sentence;
     /// 2. `.doesNotFit`: "Not for you: <reason>.";
     /// 3. it fits, the dish has no meat and they eat meat: "No meat in this one.";
-    /// 4. otherwise the first three non-staple ingredients, as one sentence.
+    /// 4. otherwise up to three ingredients as one sentence (`noteNames`: meat and fish first, short names), the most
+    ///    of three, two or one that `fits`, else one. 06b passes "sits on one line", as the still sets every note
+    ///    ("Steak, chorizo and pork belly."); two-line notes pushed the quick answers under the footer.
     /// A member without a fit line (a baby) gets rule 4.
-    static func note(fit: MemberFit?, eating: EatingStyle?, meatless: Bool, ingredients: [RecipeIngredient]) -> String {
+    static func note(fit: MemberFit?, eating: EatingStyle?, meatless: Bool, ingredients: [RecipeIngredient],
+                     fits: (String) -> Bool = { _ in true }) -> String {
         if let fit {
             switch fit.verdict {
             case .fitsWithSwap:
@@ -328,9 +349,74 @@ enum PollVoteRules {
                 if meatless, let eating, eatsMeat(eating) { return "No meat in this one." }
             }
         }
-        let names = ingredients.filter { !$0.isStaple }.map { sentenceName($0.name) }.filter { !$0.isEmpty }
+        let names: [String] = noteNames(ingredients)
         guard !names.isEmpty else { return "" }
-        return capitalisedFirst(joined(Array(names.prefix(3)))) + "."
+        var listed: Int = min(3, names.count)
+        var text: String = capitalisedFirst(joined(Array(names.prefix(listed)))) + "."
+        while listed > 1 && !fits(text) {
+            listed -= 1
+            text = capitalisedFirst(joined(Array(names.prefix(listed)))) + "."
+        }
+        return text
+    }
+
+    /// The names a note lists, in order: the non-staple ingredients, meat and fish first (each group in recipe
+    /// order), each by `shortName`, with no empty names and no repeats (any case).
+    static func noteNames(_ ingredients: [RecipeIngredient]) -> [String] {
+        let named: [RecipeIngredient] = ingredients.filter { !$0.isStaple }
+        let ordered: [RecipeIngredient] = named.filter { isProtein($0) } + named.filter { !isProtein($0) }
+        var seen = Set<String>()
+        return ordered.map { shortName($0) }.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    }
+
+    /// Meat or fish, by the ingredient's food category.
+    static func isProtein(_ ingredient: RecipeIngredient) -> Bool {
+        let food: FoodCategory = ingredient.foodCategory
+        return food == .meat || food == .seafood
+    }
+
+    /// An ingredient's name in a short note: the name without its parentheses, from the word where its cookbook
+    /// keyword starts, cut at the next comma and lower-cased as `sentenceName` ("Skin-on pork belly", keyword "pork
+    /// belly": "pork belly"; "Bone-in, skin-on chicken thighs", "chicken": "chicken thighs"; "Flank steak", "steak":
+    /// "steak"). `sentenceName` when there is no keyword or no word starts with the keyword's first word.
+    static func shortName(_ ingredient: RecipeIngredient) -> String {
+        let keyword: String = ingredient.keyword?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        guard let lead = keyword.split(whereSeparator: \.isWhitespace).first.map(String.init) else {
+            return sentenceName(ingredient.name)
+        }
+        let words: [Substring] = withoutParentheses(ingredient.name).split(whereSeparator: \.isWhitespace)
+        guard let start = words.firstIndex(where: { $0.lowercased().hasPrefix(lead) }) else {
+            return sentenceName(ingredient.name)
+        }
+        let rest: String = words[start...].joined(separator: " ")
+        let cut: String = String(rest.prefix { $0 != "," }).trimmingCharacters(in: .whitespacesAndNewlines)
+        return cut.isEmpty ? sentenceName(ingredient.name) : lowercasedFirst(cut)
+    }
+
+    /// The text with each "(…)" taken out; an opening parenthesis with no closing one drops the rest.
+    static func withoutParentheses(_ text: String) -> String {
+        var kept = ""
+        var depth = 0
+        for character in text {
+            if character == "(" {
+                depth += 1
+            } else if character == ")" {
+                depth = max(0, depth - 1)
+            } else if depth == 0 {
+                kept.append(character)
+            }
+        }
+        return kept
+    }
+
+    /// The room for a 06b note on one line, in points, at `pageWidth`: the chosen card's text column (20 margins,
+    /// 128 from the card's leading edge, 16 from its trailing edge, design-system 3.9 and `VoteCardGeometry`) less
+    /// the note row's gap of 8, and with other voters on the card, a second gap of 8 and their pills, 6 apart. The
+    /// chosen column is the narrower, so a note that fits there stays the same when the card is chosen.
+    static func noteRoom(pageWidth: Double, pillWidths: [Double]) -> Double {
+        let column: Double = pageWidth - 2 * 20 - 128 - 16
+        guard !pillWidths.isEmpty else { return column - 8 }
+        return column - 16 - pillWidths.reduce(0, +) - 6 * Double(pillWidths.count - 1)
     }
 
     /// True when the dish has no meat: its style is not "meat" and no ingredient carries a meat tag (stock counts).

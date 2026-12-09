@@ -60,23 +60,26 @@ struct ScanPanelBackground: View {
     }
 }
 
-/// A message or reading panel: padding 24 20, at least the compact height, growing with its content up to
-/// `maxHeight` and scrolling beyond (large type).
+/// A message or reading panel: padding 24 20, at least the compact height (300 from the screen's bottom edge, 7.2,
+/// 7.3), growing with its content up to `maxHeight` and scrolling beyond (large type). Its content is laid out from
+/// the top. It takes the height its content needs, never the height it is offered: `ScanPanelCap` caps what the
+/// panel is offered, where a `.frame(maxHeight:)` would grow to all of it (that made it fill the screen).
 struct ScanPanel<Content: View>: View {
     let minHeight: CGFloat
     let maxHeight: CGFloat
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            padded.frame(minHeight: minHeight, alignment: .top)
-            ScrollView { padded }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(height: maxHeight)
+        ScanPanelCap(maxHeight: maxHeight) {
+            ViewThatFits(in: .vertical) {
+                padded.frame(minHeight: minHeight, alignment: .top)
+                ScrollView { padded }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(height: maxHeight)
+            }
+            .frame(maxWidth: .infinity)
+            .background(alignment: .top) { ScanPanelBackground() }
         }
-        .frame(maxWidth: .infinity)
-        .frame(maxHeight: maxHeight)
-        .background(alignment: .top) { ScanPanelBackground() }
     }
 
     private var padded: some View {
@@ -85,6 +88,28 @@ struct ScanPanel<Content: View>: View {
             .padding(.top, PilotSpace.xl)
             .padding(.horizontal, PilotLayout.margin)
             .padding(.bottom, PilotSpace.l)
+    }
+}
+
+/// Offers its one subview at most `maxHeight` and takes the size the subview asks for, sitting on the bottom of what
+/// it is given. The panel's content picks its height from that (ViewThatFits: the content, or the scrolling content at
+/// `maxHeight`); nothing here grows it.
+private struct ScanPanelCap: Layout {
+    let maxHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let panel = subviews.first else { return .zero }
+        return panel.sizeThatFits(capped(proposal))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let panel = subviews.first else { return }
+        panel.place(at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .bottomLeading, proposal: capped(proposal))
+    }
+
+    private func capped(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        let height = min(proposal.height ?? maxHeight, maxHeight)
+        return ProposedViewSize(width: proposal.width, height: max(0, height))
     }
 }
 

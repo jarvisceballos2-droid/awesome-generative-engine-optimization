@@ -132,7 +132,7 @@ struct SettingsAISection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(SettingsText.aiHead, kind: .label)
+            SectionHeader(SettingsText.aiHead, kind: .head)     // a section head, like the others (design-system 1.8)
             providerChips.padding(.top, 12)
             if let keys {
                 statusRow(keys).padding(.top, 16)

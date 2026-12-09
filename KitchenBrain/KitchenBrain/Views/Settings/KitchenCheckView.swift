@@ -47,20 +47,22 @@ struct KitchenCheckView: View {
                         .padding(.horizontal, PilotLayout.margin)
                         .padding(.top, PilotLayout.contentTopUnderBar)
                     knows.padding(.top, 16)
+                    // Cookbook and the key test are one list: row on row, each with its hair line (no gap between).
                     VStack(spacing: 0) {
                         SettingsInfoRow(title: SettingsText.cookbook, value: cookbook ?? SettingsText.cookbookLoading)
-                        SettingsKeyTestRow().padding(.top, 8)
+                        SettingsKeyTestRow()
                     }
                     .padding(.horizontal, PilotLayout.margin)
                     .padding(.top, 32)
-                    SectionHeader(SettingsText.speedHead, kind: .label).padding(.top, 32)
+                    // A section head (600 22/28), so "Speed" reads above its rows, not as one more row.
+                    SectionHeader(SettingsText.speedHead, kind: .head).padding(.top, 32)
                     VStack(spacing: 0) {
                         ForEach(timings, id: \.title) { row in
                             SettingsInfoRow(title: row.title, value: row.value)
                         }
                     }
                     .padding(.horizontal, PilotLayout.margin)
-                    .padding(.top, PilotSpace.m)        // value rows sit 12 under a label header (3.19, 3.25)
+                    .padding(.top, PilotSpace.m)        // value rows sit 12 under a head (3.19, 3.25)
                     SettingsInfoRow(title: SettingsText.build, value: build)
                         .padding(.horizontal, PilotLayout.margin)
                         .padding(.top, 32)

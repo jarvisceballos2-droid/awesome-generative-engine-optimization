@@ -266,7 +266,8 @@ private struct ScanItemRow: View {
                             .pilotText(.label)
                             .foregroundStyle(item.include ? PilotColor.ink : PilotColor.ink2)
                             .lineLimit(2)
-                        Text(item.detailLine)
+                        // Wraps only after a dot, so "Dairy & Eggs" never splits.
+                        Text(ScanText.lineBreakingBetweenParts(item.detailLine))
                             .pilotText(.meta)
                             .foregroundStyle(PilotColor.ink2)
                             .lineLimit(2)
@@ -334,20 +335,24 @@ struct ScanItemMedia: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ZStack {
-            ScanItemTile(name: name, category: category)
-            if let crop {
-                Image(uiImage: crop)
-                    .resizable()
-                    .scaledToFill()
-                    .transition(arrival)
-                    .accessibilityIgnoresInvertColors()
+        // The tile and the crop both take exactly the frame the caller gives (40, 44 or 52): the crop fills that square
+        // and is clipped to it. (In a ZStack the filled crop set the stack's size, so wide crops spilled over their
+        // neighbours in the rail.)
+        Color.clear
+            .overlay { ScanItemTile(name: name, category: category) }
+            .overlay {
+                if let crop {
+                    Image(uiImage: crop)
+                        .resizable()
+                        .scaledToFill()
+                        .transition(arrival)
+                        .accessibilityIgnoresInvertColors()
+                }
             }
-        }
-        .clipShape(PilotRadius.shape(PilotRadius.thumb))
-        .animation(PilotMotion.gated(PilotMotion.photoGrow, effectsOn: effectsOn, reduceMotion: reduceMotion),
-                   value: crop != nil)
-        .accessibilityHidden(true)
+            .clipShape(PilotRadius.shape(PilotRadius.thumb))
+            .animation(PilotMotion.gated(PilotMotion.photoGrow, effectsOn: effectsOn, reduceMotion: reduceMotion),
+                       value: crop != nil)
+            .accessibilityHidden(true)
     }
 }
 
@@ -376,22 +381,31 @@ struct ScanItemTile: View {
 // MARK: - Boxes on the photo
 
 /// 7.4: a 2 pt white rounded rectangle (radius 16) around each included item that has a `cropRect`, up to 8, with
-/// `PhotoTag(name)` 8 below it (above it when the panel is in the way). Hidden from VoiceOver: the list says the
-/// same. `frame` is the photo's frame; `visibleBottom` is where the panel starts, in the same coordinates.
+/// its `PhotoTag(name)`. Every box is drawn first and every tag over all of them, so no box line crosses a tag; each
+/// tag sits 8 below its box where that covers no other box, else just inside its box's top edge, above it, beside
+/// it or inside its bottom edge (`ScanGeometry.tagFrames`). Hidden from VoiceOver: the list says the same. `frame`
+/// is the photo's frame; `visibleBottom` is where the panel starts and `visibleTop` where the status bar ends, in the
+/// same coordinates; tags keep off `keepClear` (the close button).
 struct ScanPhotoBoxes: View {
     let items: [ScannedItem]
     let imageSize: CGSize
     let frame: CGSize
     let visibleBottom: CGFloat
+    var visibleTop: CGFloat = 0
+    var keepClear: [CGRect] = []
 
     var body: some View {
+        let drawn = boxes
         ZStack(alignment: .topLeading) {
-            ForEach(boxes) { box in
+            ForEach(drawn) { box in
                 PilotRadius.shape(PilotRadius.card)
                     .strokeBorder(PilotColor.onInk, lineWidth: PilotLine.ring)
                     .frame(width: box.rect.width, height: box.rect.height)
                     .position(x: box.rect.midX, y: box.rect.midY)
-                ScanTagPlacement(box: box.rect, bottom: visibleBottom) {
+            }
+            ScanTagLayout(boxes: drawn.map(\.rect), visibleTop: visibleTop, visibleBottom: visibleBottom,
+                          keepClear: keepClear) {
+                ForEach(drawn) { box in
                     PhotoTag(box.name)
                 }
             }
@@ -419,22 +433,29 @@ struct ScanPhotoBoxes: View {
     }
 }
 
-/// Puts a box's tag 8 below the box, or above it when it would run under the panel, kept 8 inside the sides.
-private struct ScanTagPlacement: Layout {
-    let box: CGRect
-    let bottom: CGFloat
+/// Places one tag per box (the subviews, in the order of `boxes`) at its own size where `ScanGeometry.tagFrames`
+/// puts it: 8 inside the sides, between `visibleTop` and 8 above `visibleBottom`, off `keepClear`.
+private struct ScanTagLayout: Layout {
+    let boxes: [CGRect]
+    let visibleTop: CGFloat
+    let visibleBottom: CGFloat
+    let keepClear: [CGRect]
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         proposal.replacingUnspecifiedDimensions()
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard let tag = subviews.first else { return }
-        let ideal = tag.sizeThatFits(.unspecified)
-        let width = min(ideal.width, max(0, bounds.width - 2 * PilotSpace.s))
-        let x = ScanGeometry.tagLeading(box: box, tagWidth: width, width: bounds.width, inset: PilotSpace.s)
-        let y = ScanGeometry.tagTop(box: box, tagHeight: ideal.height, gap: PilotSpace.s, bottom: min(bottom, bounds.height))
-        tag.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), anchor: .topLeading,
-                  proposal: ProposedViewSize(width: width, height: ideal.height))
+        let inset = PilotSpace.s
+        let bottom = min(visibleBottom, bounds.height) - inset
+        let area = CGRect(x: inset, y: visibleTop, width: max(0, bounds.width - 2 * inset),
+                          height: max(0, bottom - visibleTop))
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let frames = ScanGeometry.tagFrames(boxes: boxes, sizes: sizes, area: area, keepClear: keepClear, gap: inset)
+        for (index, tag) in subviews.enumerated() where index < frames.count {
+            let spot = frames[index]
+            tag.place(at: CGPoint(x: bounds.minX + spot.minX, y: bounds.minY + spot.minY), anchor: .topLeading,
+                      proposal: ProposedViewSize(width: spot.width, height: spot.height))
+        }
     }
 }

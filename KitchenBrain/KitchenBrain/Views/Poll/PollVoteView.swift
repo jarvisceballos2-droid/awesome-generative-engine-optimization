@@ -22,9 +22,13 @@
 // The close button reads "Done voting" to VoiceOver (5.3): the bar is V0's `PilotNavBar(.asking)`, whose button says
 // "Close", so its accessibility is replaced (`accessibilityRepresentation`) by the same header and a "Done voting"
 // button laid out where the bar draws its own.
+//
+// Screenshot round 1 (the still wins): no turn line under the title (the name is in the footer until a choice, and
+// VoiceOver hears it on the title), the question as the still sets it, and each card's note on one line.
 
 import Accessibility
 import SwiftUI
+import UIKit
 
 /// Who holds the phone first, for the 06b cover. Its id stays the same for the whole round, so passing the phone on
 /// changes the person inside the cover instead of presenting a new one.
@@ -42,10 +46,13 @@ struct PollVoteView: View {
 
     @State private var voter: UUID
     @State private var held: PollAnswer? = nil
+    /// The page's width, read once it is laid out (the notes' one-line room); 393 until then.
+    @State private var pageWidth: CGFloat = 393
     @AccessibilityFocusState private var turnLineFocused: Bool
     @AppStorage(Effects.settingKey) private var effectsOn = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.legibilityWeight) private var legibilityWeight
     @Environment(\.scenePhase) private var scenePhase
     @Environment(PollStore.self) private var injected: PollStore?
 
@@ -81,6 +88,7 @@ struct PollVoteView: View {
                 footer(poll)
             }
         }
+        .background { PollVoteWidthReader { pageWidth = $0 } }
         .background(PilotColor.canvas)
         .pilotSheet(showsIndicator: false)
         .onChange(of: scenePhase) { _, phase in
@@ -91,7 +99,8 @@ struct PollVoteView: View {
 
     // MARK: The page
 
-    /// The question, the turn line, the cards 10 apart, "Or just say" and the four quick answers (5.3 layout).
+    /// The question, the cards 20 below it and 10 apart, "Or just say" and the four quick answers (5.3 layout, without
+    /// the turn line: the still has none).
     private func page(_ poll: DinnerPoll) -> some View {
         let shown: PollAnswer? = PollVoteRules.shownAnswer(held: held, poll: poll, voter: voter)
         return ScrollView {
@@ -116,40 +125,53 @@ struct PollVoteView: View {
         }
     }
 
-    /// The question (title 28/32, a header, its last words held together below the accessibility sizes, as on 06),
-    /// then "Your turn, <voter>." 8 below: the still has no name on screen, but the person holding the phone, and
-    /// VoiceOver, need to know whose turn it is (DECISION 5.3). Focus moves to it at the start of each turn.
+    /// The question as the still sets it (title 28/32, a header, its last words held together below the accessibility
+    /// sizes, as on 06). The still has no turn line under it, so the person holding the phone reads their name in the
+    /// footer until they choose ("Your turn, Mateo. Elena sees your answer."), and VoiceOver hears "Your turn,
+    /// Mateo." first on this title, where focus moves at the start of each turn (DECISION 5.3, open question 15).
     private func header(_ poll: DinnerPoll) -> some View {
-        VStack(alignment: .leading, spacing: PilotSpace.s) {
-            Text(PollFlowRules.titleText(poll.question, wrapsFreely: typeSize.isAccessibilitySize))
-                .pilotText(.title)
-                .foregroundStyle(PilotColor.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
-            Text(PollVoteRules.turnLine(look.name(voter)))
-                .pilotText(.meta)
-                .foregroundStyle(PilotColor.ink2)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityFocused($turnLineFocused)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        let question: String = PollFlowRules.screenQuestion(poll.question)
+        let spoken: String = PollVoteRules.turnLine(look.name(voter)) + " " + question
+        return Text(PollFlowRules.titleText(question, wrapsFreely: typeSize.isAccessibilitySize))
+            .pilotText(.title)
+            .foregroundStyle(PilotColor.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel(Text(spoken))
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityFocused($turnLineFocused)
     }
 
     /// One option's vote card: the short title, this voter's note, the other voters (the cook left out), and, when it
     /// is the chosen answer, the morph into the one selected card with the burst (design-system 2.5). The hint is
     /// "Double-tap to vote." on every card (5.3: the engine has no take-back, so the card's own hint is replaced).
+    /// The note lists as many ingredients as sit on one line in the chosen card's note row (`PollVoteRules.noteRoom`,
+    /// 1 pt spare), as the still sets every note, so it stays the same when the card is chosen.
     private func card(_ option: PollOption, poll: DinnerPoll, shown: PollAnswer?) -> some View {
         let mine: Bool = shown == PollAnswer.dish(option.id)
         let others: [PersonRef] = PollFlowRules.dishVoters(poll, optionID: option.id, excluding: [voter])
             .map { look.person($0) }
-        let note: String = PollVoteRules.note(fit: option.fit.fit(for: voter), eating: look.member(voter)?.eating,
-                                              meatless: look.isMeatless(option), ingredients: option.dish.ingredients)
-        return VoteCard(title: DishText.split(option.dish.title).short, note: note, media: look.media(option),
+        let pills: [Double] = others.map { Double(textWidth($0.name, style: .tag)) + 20 }     // WhoPill: 10 a side
+        let room: Double = PollVoteRules.noteRoom(pageWidth: Double(pageWidth), pillWidths: pills)
+        let noteText: String = PollVoteRules.note(
+            fit: option.fit.fit(for: voter), eating: look.member(voter)?.eating, meatless: look.isMeatless(option),
+            ingredients: option.dish.ingredients, fits: { Double(textWidth($0, style: .meta)) <= room - 1 })
+        return VoteCard(title: DishText.split(option.dish.title).short, note: noteText, media: look.media(option),
                         voters: others, me: look.person(voter), isMine: mine, burst: burst(option, poll: poll),
                         placeholder: look.placeholder(option)) {
             choose(PollAnswer.dish(option.id))
         }
         .accessibilityHint(Text("Double-tap to vote."))
+    }
+
+    /// How wide `text` sets on one line in `style` at this text size, in the face Bold Text picks (design-system 1.8).
+    /// The system font of the same weight stands in when Figtree is not registered, as `Font.pilot` does.
+    private func textWidth(_ text: String, style: PilotTextStyle) -> CGFloat {
+        let points: CGFloat = style.size * style.scale(at: typeSize)
+        let face: PilotFont.Face = style.face.resolved(for: legibilityWeight)
+        let uiFont: UIFont = UIFont(name: face.postScriptName, size: points)
+            ?? UIFont.systemFont(ofSize: points, weight: face == .regular ? .regular : .semibold)
+        return ceil((text as NSString).size(withAttributes: [.font: uiFont]).width)
     }
 
     /// 🤤, the dish's own emoji, then the reaction on this voter's vote for it, or 😋 (design-system 2.5).
@@ -194,9 +216,11 @@ struct PollVoteView: View {
         }
     }
 
+    /// The pinned line; until this person chooses it carries their name ("Your turn, Mateo. Elena sees your answer.").
     private func footerLine(_ poll: DinnerPoll, shown: PollAnswer?) -> String {
-        let footer: PollVoteRules.Footer = PollVoteRules.footer(shown: shown, poll: poll, voter: voter)
-        return PollVoteRules.footerText(footer, cookName: look.cookName, household: look.household) { kind, asker in
+        let pinned: PollVoteRules.Footer = PollVoteRules.footer(shown: shown, poll: poll, voter: voter)
+        return PollVoteRules.footerText(pinned, cookName: look.cookName, household: look.household,
+                                        voterName: look.name(voter)) { kind, asker in
             kind.pilotPinnedLine(asker: asker)
         }
     }
@@ -283,10 +307,24 @@ struct PollVoteView: View {
         .frame(maxWidth: .infinity, minHeight: PilotLayout.navHeight)
     }
 
-    /// VoiceOver focus moves to "Your turn, <name>." once the page is in (after the cover's slide or the cross-fade).
+    /// VoiceOver focus moves to the title, read "Your turn, <name>. <question>", once the page is in (after the cover's
+    /// slide or the cross-fade).
     private func focusTurnLine() async {
         try? await Task.sleep(for: .milliseconds(500))
         guard !Task.isCancelled else { return }
         turnLineFocused = true
+    }
+}
+
+/// Reports the 06b page's width as it is laid out (the notes' one-line room, `PollVoteRules.noteRoom`).
+private struct PollVoteWidthReader: View {
+    let changed: (CGFloat) -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            Color.clear
+                .onAppear { changed(geo.size.width) }
+                .onChange(of: geo.size.width) { _, width in changed(width) }
+        }
     }
 }

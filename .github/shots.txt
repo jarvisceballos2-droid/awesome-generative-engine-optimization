@@ -29,6 +29,8 @@ poll-closed
 poll-waiting
 answer
 settings
+settings-ai
+settings-end
 household
 check
 gallery-1

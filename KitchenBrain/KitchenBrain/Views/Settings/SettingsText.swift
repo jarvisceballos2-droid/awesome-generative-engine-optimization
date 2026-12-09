@@ -67,6 +67,8 @@ enum SettingsText {
     static let kosher = "Kosher kitchen"
     static let kosherDetail = "Keep meat and dairy apart"
     static let halal = "Halal kitchen"
+    /// The halal switch's meta line, so the three switches read alike (the AI's house rule says the same words).
+    static let halalDetail = "No pork or alcohol"
     static let budget = "Budget-friendly"
     static let budgetDetail = "Cheaper cuts and pantry staples"
 

@@ -182,9 +182,10 @@ extension View {
     }
 }
 
-/// The poll's title (title 28/32, a header, as the stills set the question) and its meta line 8 below in ink 2 (5.2,
-/// 5.5). The question's last words are held together (`PollFlowRules.titleText`: "want to eat tonight?" is 252 pt at
-/// the default size, 306 pt at xxxLarge, inside the 353 pt column); at the accessibility sizes it wraps freely.
+/// The poll's title (title 28/32, a header) and its meta line 8 below in ink 2 (5.2, 5.5). The engine's question shows
+/// as the stills set it, "What do you guys want to eat?" (`PollFlowRules.screenQuestion`). Its last words are held
+/// together (`PollFlowRules.titleText`: "want to eat?"; a run as long as "want to eat tonight?" is 252 pt at the
+/// default size and 306 pt at xxxLarge, inside the 353 pt column); at the accessibility sizes it wraps freely.
 struct PollQuestionHeader: View {
     let question: String
     let line: String
@@ -192,8 +193,9 @@ struct PollQuestionHeader: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        let asked: String = PollFlowRules.screenQuestion(question)
         VStack(alignment: .leading, spacing: PilotSpace.s) {
-            Text(PollFlowRules.titleText(question, wrapsFreely: typeSize.isAccessibilitySize))
+            Text(PollFlowRules.titleText(asked, wrapsFreely: typeSize.isAccessibilitySize))
                 .pilotText(.title)
                 .foregroundStyle(PilotColor.ink)
                 .fixedSize(horizontal: false, vertical: true)

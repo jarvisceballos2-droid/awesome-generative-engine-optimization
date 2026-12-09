@@ -2,15 +2,18 @@
 // Kitchen Brain, direction "Pilot": every icon in the app (design-system.md section 4), from
 // handoff/pilot/Theme.swift.txt. All SF Symbols below exist in SF Symbols 5 (iOS 17); the newest are frying.pan,
 // refrigerator and their .fill forms (iOS 16).
-// One change from the sketch, because the mockups win: the Tonight tab draws the mockups' cooking pot (Phosphor
-// cooking-pot, regular when off and fill when on, MIT; Assets.xcassets/Brand/brand-tab-pot and brand-tab-pot-fill),
-// not the frying pan of DECISION 3.17. `assetName` names the drawing; `name` keeps the SF Symbol as the fallback.
+// The mockups win over the sketch: they draw every icon with Phosphor (MIT, @phosphor-icons/core 2.1.1) at the size of
+// its box, and the Kitchen tab with their own fridge, where the SF Symbols drew larger and heavier. So every icon
+// shows its mockup drawing (`assetName`: template vector imagesets in Assets.xcassets/Icons, the tab pot in Brand),
+// at its mockup size (`drawn`). `name` keeps the SF Symbol for menus and swipe actions
+// (`Label(_:systemImage:)`, which take only a symbol) and as the fallback; `size` and `weight` go with it.
 
 import SwiftUI
 
 // MARK: - Icons (4)
 
-/// Every icon in the app. All exist in SF Symbols 5 (iOS 17). A unit test checks each with UIImage(systemName:).
+/// Every icon in the app: its mockup drawing, and its SF Symbol (all in SF Symbols 5, iOS 17). A unit test checks each
+/// symbol with UIImage(systemName:).
 enum PilotIcon: String, CaseIterable {
     case chevronForward, chevronForwardSmall, back, check, plusLarge, plus, plusSmall, remove, close, copy, search
     case camera, cameraSmall, people, clear, pencil
@@ -27,7 +30,10 @@ enum PilotIcon: String, CaseIterable {
         case .copy: return "square.on.square"
         case .search: return "magnifyingglass"
         case .camera, .cameraSmall: return "camera"
-        case .people: return "person.3"
+        // person.2, not the sketch's person.3: at 18 pt person.3 draws about 33 pt wide and spills about 3.5 pt out of
+        // each side of its 26 pt box, off the 20 pt margin of the facts rows. person.2 draws about 26 x 17, the
+        // footprint of the mockups' Phosphor users-three (about 25 x 18).
+        case .people: return "person.2"
         case .clear: return "xmark.circle.fill"
         case .pencil: return "pencil"
         case .tabTonight: return "frying.pan"
@@ -46,22 +52,27 @@ enum PilotIcon: String, CaseIterable {
         }
     }
 
+    /// The SF Symbol's weight, for the symbol fallback.
     var weight: Font.Weight {
         switch self {
-        case .chevronForward, .chevronForwardSmall, .plusLarge, .minus, .tabPlanOn: return .semibold
-        case .check, .plusSmall, .remove: return .bold
-        case .back, .plus, .close, .copy, .search, .cameraSmall, .pencil: return .medium
+        case .chevronForwardSmall, .plusLarge, .minus, .tabPlanOn: return .semibold
+        case .check, .remove: return .bold
+        case .back, .plus, .plusSmall, .close, .search, .cameraSmall, .pencil: return .medium
+        // .chevronForward and .copy are regular: the screenshot round measured the mockups' Phosphor caret-right
+        // (03's person cards) and copy (04's "Same as Elena") with a thinner line than semibold and medium draw.
+        // .plusSmall is medium 12, not bold 11: 05's plus in "+ Add lemon to list" is about 11 pt with a 1.25 pt line.
         default: return .regular
         }
     }
 
-    /// Symbol point size (about 0.83 x the mockup's Phosphor box).
+    /// The SF Symbol's point size (about 0.83 x the mockup's Phosphor box), for the symbol fallback.
     var size: CGFloat {
         switch self {
-        case .chevronForwardSmall, .check: return 12
-        case .plusSmall, .remove: return 11
-        case .plus: return 13
-        case .chevronForward, .plusLarge, .copy, .minus: return 15
+        case .chevronForwardSmall, .check, .plusSmall: return 12
+        case .remove: return 11
+        case .plus, .copy: return 13
+        case .plusLarge, .minus: return 15
+        case .chevronForward: return 16
         case .search, .cameraSmall, .clear: return 17
         case .pencil, .people: return 18
         case .close: return 19
@@ -71,13 +82,51 @@ enum PilotIcon: String, CaseIterable {
         }
     }
 
-    /// A bundled template drawing shown instead of the SF Symbol `name`, for an icon SF Symbols does not have: the
-    /// Tonight tab's cooking pot (05, 05b, 05c, 07; screens.html `data-ph="cooking-pot"`). nil for every other icon.
+    /// The bundled template drawing PilotSymbol shows instead of the SF Symbol `name`: the mockups' own drawing
+    /// (screens.html `data-ph` and its weight `data-w`; KitchenBrain/tools/make_icons.py makes them).
+    /// Icons the mockups do not show take the Phosphor drawing nearest their SF Symbol, in the regular weight.
     var assetName: String? {
         switch self {
+        case .chevronForward, .chevronForwardSmall: return "ph-caret-right"
+        case .back: return "ph-caret-left"
+        case .check: return "ph-check-bold"
+        case .plusLarge, .plusSmall: return "ph-plus-bold"
+        case .plus: return "ph-plus"
+        case .minus: return "ph-minus-bold"
+        case .remove: return "ph-x-bold"
+        case .close: return "ph-x"
+        case .clear: return "ph-x-circle-fill"
+        case .copy: return "ph-copy"
+        case .search: return "ph-magnifying-glass"
+        case .camera, .cameraSmall: return "ph-camera"
+        case .people: return "ph-users-three"
+        case .pencil: return "ph-pencil-simple"
+        case .settings: return "ph-gear"
+        case .share: return "ph-export"
+        case .more: return "ph-dots-three"
+        case .timer: return "ph-timer"
+        case .delete: return "ph-trash"
         case .tabTonight: return "brand-tab-pot"
         case .tabTonightOn: return "brand-tab-pot-fill"
-        default: return nil
+        case .tabKitchen: return "brand-tab-fridge"
+        case .tabKitchenOn: return "brand-tab-fridge-fill"
+        case .tabPlan: return "ph-calendar-blank"
+        case .tabPlanOn: return "ph-calendar-blank-fill"
+        case .tabGroceries: return "ph-basket"
+        case .tabGroceriesOn: return "ph-basket-fill"
+        }
+    }
+
+    /// The size the drawing is drawn at, centred in `box`: the mockup's icon size, which is the box itself except on
+    /// the tabs (24 in the 26 pt box, pilot.css `.tabbar .tab .ic`), the people (26 in the facts row's 28 pt height)
+    /// and the stepper's minus (18 in its 20 pt box, the size of the plus beside it).
+    var drawn: CGSize {
+        switch self {
+        case .tabTonight, .tabTonightOn, .tabKitchen, .tabKitchenOn, .tabPlan, .tabPlanOn, .tabGroceries, .tabGroceriesOn:
+            return CGSize(width: 24, height: 24)
+        case .people: return CGSize(width: 26, height: 26)
+        case .minus: return CGSize(width: 18, height: 18)
+        default: return box
         }
     }
 
@@ -97,9 +146,8 @@ enum PilotIcon: String, CaseIterable {
     }
 }
 
-/// `PilotSymbol(.camera)`: the symbol at its size and weight, in its box, taking the context's foreground colour.
-/// An icon with an `assetName` draws that template image at 24 x 24 pt in its box instead (pilot.css
-/// `.tabbar .tab .ic`: 24 x 24 with a 1 pt margin in the 26 pt box).
+/// `PilotSymbol(.camera)`: the icon's drawing at its `drawn` size, centred in its box, taking the context's foreground
+/// colour. An icon without a drawing shows its SF Symbol at its size and weight instead.
 struct PilotSymbol: View {
     let icon: PilotIcon
     init(_ icon: PilotIcon) { self.icon = icon }
@@ -116,7 +164,7 @@ struct PilotSymbol: View {
                 .renderingMode(.template)
                 .resizable()
                 .scaledToFit()
-                .frame(width: 24, height: 24)
+                .frame(width: icon.drawn.width, height: icon.drawn.height)
         } else {
             Image(systemName: icon.name)
                 .font(.system(size: icon.size, weight: icon.weight))

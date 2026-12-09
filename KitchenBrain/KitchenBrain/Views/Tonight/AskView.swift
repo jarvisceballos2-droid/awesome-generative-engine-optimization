@@ -18,6 +18,7 @@ struct AskView: View {
     let hooks: TonightAskHooks
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(Effects.settingKey) private var effectsOn = true
     @FocusState private var fieldFocused: Bool
 
@@ -39,6 +40,8 @@ struct AskView: View {
     /// The clock Ask reads. It moves once a minute while Ask is open, so "Ready by" stays right (4.1).
     @State private var clock = Date()
     @State private var facts: AskCardFacts? = nil
+    /// The dishes each card pictures, by `AskShortcut.id` (`cardPictures`), set with `facts`.
+    @State private var pictured: [String: [RecipeDraft]] = [:]
     @State private var showsChat = false
     @State private var started = false
     /// Taps that play a haptic: a card (`.selection`) and a row (`.light`) (spec (f6)).
@@ -196,35 +199,74 @@ struct AskView: View {
         return TableText.names(eaters, in: hooks.household)
     }
 
+    /// "Something new" names the dish its card pictures, so the words and the picture agree.
     private func newDetail(_ item: AskShortcut) -> String {
-        guard let first = facts?.fact(for: item)?.firsts.first else { return Self.reserved }
+        guard let first = shownDishes(item)?.first else { return Self.reserved }
         return AskText.newDetail(first.title)
     }
 
     private func firstMedia(_ item: AskShortcut) -> DishMedia {
-        guard let first = facts?.fact(for: item)?.firsts.first else { return .photo(AskMedia.surface) }
+        guard let first = shownDishes(item)?.first else { return .photo(AskMedia.surface) }
         return media(for: first)
     }
 
-    /// The first three answers as 44 pt thumbs; three surface squares until they arrive.
+    /// The use-up card's three answers as 44 pt thumbs; three surface squares until they arrive.
     private func thumbs(_ item: AskShortcut) -> [DishMedia] {
-        guard let firsts = facts?.fact(for: item)?.firsts else {
+        guard let dishes = shownDishes(item) else {
             return Array(repeating: DishMedia.photo(AskMedia.surface), count: 3)
         }
-        return firsts.prefix(3).map { media(for: $0) }
+        return dishes.prefix(3).map { media(for: $0) }
     }
 
-    /// What the first answer's photo fades in over (`placeholder(for:)`).
+    /// What the card's photo fades in over (`placeholder(for:)`).
     private func firstPlaceholder(_ item: AskShortcut) -> Color {
-        guard let first = facts?.fact(for: item)?.firsts.first else { return PilotColor.surface }
+        guard let first = shownDishes(item)?.first else { return PilotColor.surface }
         return placeholder(for: first)
     }
 
     /// What each thumb's photo fades in over, in `thumbs(_:)`'s order.
     private func thumbPlaceholders(_ item: AskShortcut) -> [Color] {
-        guard let firsts = facts?.fact(for: item)?.firsts else { return [] }
-        return firsts.prefix(3).map { placeholder(for: $0) }
+        guard let dishes = shownDishes(item) else { return [] }
+        return dishes.prefix(3).map { placeholder(for: $0) }
     }
+
+    /// The dishes a card pictures: its share of `cardPictures`, else its first answers; nil until the facts arrive.
+    private func shownDishes(_ item: AskShortcut) -> [RecipeDraft]? {
+        guard let cardFact = facts?.fact(for: item) else { return nil }
+        if let chosen = pictured[item.id], !chosen.isEmpty { return chosen }
+        return cardFact.firsts
+    }
+
+    /// Which answers each card pictures, down the screen (`AskCardPicker`): the use-up card's three thumbs when its
+    /// item has a photo (else the item's own motif is the card's picture), then one dish for each other card.
+    private func cardPictures(_ shortcuts: [AskShortcut], facts found: AskCardFacts) -> [String: [RecipeDraft]] {
+        var onScreen = Set<String>()
+        var slots: [AskCardSlot] = []
+        for item in shortcuts {
+            let pool = found.fact(for: item)?.pool ?? []
+            switch item {
+            case .useUp(let name):
+                if photoFile(named: name) != nil {
+                    slots.append(AskCardSlot(id: item.id, pool: pool, shows: 3))
+                } else if let motif = DishMotif.forItem(named: name) {
+                    onScreen.insert(Self.motifPicture(motif))
+                }
+            case .readyBy, .everyoneCanEat, .somethingNew:
+                slots.append(AskCardSlot(id: item.id, pool: pool, shows: 1))
+            case .askTheTable:
+                break
+            }
+        }
+        return AskCardPicker.pick(slots, onScreen: onScreen) { draft in pictureName(draft) }
+    }
+
+    /// What a dish looks like on a card, for `AskCardPicker`: its bundled photo, else its tile's motif.
+    private func pictureName(_ draft: RecipeDraft) -> String {
+        if let bundled = TonightPhotos.asset(for: draft.title) { return "photo:" + bundled }
+        return Self.motifPicture(DishArt.of(draft).motif)
+    }
+
+    private static func motifPicture(_ motif: DishMotif) -> String { "motif:" + motif.rawValue }
 
     /// The voters other than the cook (`PollPlanner.defaultVoters` minus `members.first`), in their colours.
     private var tablePeople: [PersonRef] {
@@ -351,9 +393,11 @@ struct AskView: View {
     }
 
     /// "Ask the AI for more" in the rows' frame with no media, and under it "Up to 3 new dishes for this." or the
-    /// AI's sentence (`planner.aiProblem`, ink). Hidden for an ask of the table (the caller leaves it out).
+    /// AI's sentence (`planner.aiProblem`, ink). Hidden for an ask of the table (the caller leaves it out). The button
+    /// keeps its 44 pt target but is laid out at its text's height, so the line under it sits right below its words.
     private var aiRow: some View {
         let problem = askedAI ? planner.aiProblem.flatMap { $0.isEmpty ? nil : $0 } : nil
+        let tagOverhang = TonightRows.overhang(for: .tag, typeSize: typeSize)
         return VStack(alignment: .leading, spacing: 0) {
             Button(action: askAI) {
                 HStack(spacing: PilotSpace.s) {
@@ -368,6 +412,7 @@ struct AskView: View {
             .buttonStyle(.pilotQuiet(.small))
             .disabled(planner.askWriting || planner.asking || planner.askQuery == nil)
             .padding(.leading, -PilotSpace.m)
+            .padding(.vertical, -tagOverhang)
             Text(problem ?? AskText.askAIDetail)
                 .pilotText(.meta)
                 .foregroundStyle(problem == nil ? PilotColor.ink2 : PilotColor.ink)
@@ -379,14 +424,17 @@ struct AskView: View {
         .padding(.top, PilotSpace.s)
     }
 
-    /// Question-like words get "Ask the kitchen: “…”", which opens Chat with them in its field, unsent (4.2).
+    /// Question-like words get "Ask the kitchen: “…”", which opens Chat with them in its field, unsent (4.2). Its words
+    /// sit 8 below the row above, the 44 pt target hanging over the gap, as the AI row's button does.
     @ViewBuilder private var kitchenRow: some View {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tagOverhang = TonightRows.overhang(for: .tag, typeSize: typeSize)
         if shortcut == nil && AskText.isQuestionLike(words) {
             Button(AskText.askKitchen(words)) { openChat(with: words) }
                 .buttonStyle(.pilotQuiet(.small))
                 .padding(.leading, PilotLayout.margin - PilotSpace.m)
                 .padding(.trailing, PilotSpace.s)
+                .padding(.vertical, -tagOverhang)
                 .padding(.top, PilotSpace.s)
         }
     }
@@ -594,9 +642,11 @@ struct AskView: View {
     // MARK: - Tasks
 
     /// The cards' counts and first answers: the home's cached ones when they are for this moment, else worked out
-    /// off the main thread; they fade in with Effects on and appear with Effects off (4.1).
+    /// off the main thread; they fade in with Effects on and appear with Effects off (4.1). The cards' pictures are
+    /// chosen from them here, once (a few memoized lookups, no file read).
     private func loadFacts(_ shortcuts: [AskShortcut], context: AskContext, key: AskCardKey) async {
         if let known = hooks.cache.facts(for: key) {
+            pictured = cardPictures(shortcuts, facts: known)
             facts = known
             return
         }
@@ -604,7 +654,9 @@ struct AskView: View {
         let found = await AskCardWork.facts(for: shortcuts, context: context, inputs: inputs)
         guard !Task.isCancelled else { return }
         hooks.cache.store(found, for: key)
+        let chosen = cardPictures(shortcuts, facts: found)
         withAnimation(PilotMotion.gated(PilotMotion.fade, effectsOn: effectsOn, reduceMotion: reduceMotion)) {
+            pictured = chosen
             facts = found
         }
     }

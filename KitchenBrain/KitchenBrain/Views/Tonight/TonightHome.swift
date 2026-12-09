@@ -226,10 +226,13 @@ struct TonightHome: View {
                 .accessibilityLabel(Text(TonightText.titleLabel(hero)))
                 .accessibilityAddTraits(.isHeader)
             if !line.isEmpty {
+                // 3.1: up to 3 lines, then a tail ellipsis. A cookbook summary often takes all three (05c's line is
+                // shorter copy); VoiceOver reads the whole line and the recipe shows it in full.
                 Text(line)
                     .pilotText(.body)
                     .foregroundStyle(PilotColor.ink)
                     .lineLimit(3)
+                    .truncationMode(.tail)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, PilotSpace.s)
             }

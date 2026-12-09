@@ -1,6 +1,8 @@
 Phosphor Icons, @phosphor-icons/core 2.1.1 (repository: https://github.com/phosphor-icons/phosphor-core.git).
-Kitchen Brain ships two of its drawings, cooking-pot (regular) and cooking-pot-fill, as the Tonight tab icon:
-Assets.xcassets/Brand/brand-tab-pot.imageset and brand-tab-pot-fill.imageset (arcs written as cubic curves).
+Kitchen Brain ships some of its drawings as the app's icons: cooking-pot (regular) and cooking-pot-fill as the
+Tonight tab icon (Assets.xcassets/Brand/brand-tab-pot.imageset and brand-tab-pot-fill.imageset), and the imagesets in
+Assets.xcassets/Icons named ph-<icon> or ph-<icon>-<weight> (tools/make_icons.py), with arcs and quadratic curves
+written as cubic curves.
 
 MIT License
 

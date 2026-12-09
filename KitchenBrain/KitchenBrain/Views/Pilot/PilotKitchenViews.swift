@@ -179,7 +179,11 @@ struct FridgeItem: View {
             KitchenItemMedia(name: name, media: media, cornerRadius: PilotRadius.small)
                 .frame(width: 80, height: 64)
                 .overlay(alignment: .bottomLeading) { if let count { PhotoTag(count, size: .small).padding(4) } }
-            Text(name).pilotText(.caption).foregroundStyle(PilotColor.ink).lineLimit(1).frame(width: 96)
+            // 88 wide, not 96: tiles sit about 11 apart, so two long names 96 wide would run into each other. A long
+            // name ("Raspberry jam") shrinks, to 0.8 at most, before it is cut, as 07 shows every name in full.
+            Text(name).pilotText(.caption).foregroundStyle(PilotColor.ink)
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .frame(width: 88)
         }
         .frame(width: 80)
         .accessibilityElement(children: .ignore)
@@ -202,7 +206,11 @@ struct CupboardItem: View {
             KitchenItemPicture(name: name, motif: motif, cornerRadius: PilotRadius.small)
                 .frame(width: 80, height: 80)
                 .overlay(alignment: .bottomLeading) { if let count { PhotoTag(count, size: .small).padding(4) } }
-            Text(name).pilotText(.caption).foregroundStyle(PilotColor.ink).lineLimit(1).frame(width: 96)
+            // 88 wide, not 96: tiles sit about 11 apart, so two long names 96 wide would run into each other. A long
+            // name ("Raspberry jam") shrinks, to 0.8 at most, before it is cut, as 07 shows every name in full.
+            Text(name).pilotText(.caption).foregroundStyle(PilotColor.ink)
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .frame(width: 88)
         }
         .frame(width: 80)
         .accessibilityElement(children: .ignore)

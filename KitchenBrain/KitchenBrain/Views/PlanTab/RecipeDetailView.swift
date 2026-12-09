@@ -237,16 +237,26 @@ struct RecipeDetailView: View {
 
     // MARK: Top buttons
 
-    /// Back leading 8; share (a `ShareLink`) and more (a `Menu`) trailing 8. White over a photo, ink over a tile and
-    /// once the bar is solid.
+    /// Back leading 8; share (a `ShareLink`) and more (a `Menu`) trailing 8, ink glyphs. Over a photo each sits on a
+    /// 36 pt canvas disc with the tag shadow, as 05 floats its white Ask pill and the time tag on the photo (DECISION,
+    /// screenshot round: the white glyphs of 8.1 were lost on light photos); a dish with a photo moves its buttons in
+    /// to 16, so the discs' outer edges sit on the 20 pt margin. Bare over a tile and once the bar is solid; the
+    /// glyphs never move while the page is up.
     private var topBar: some View {
-        let color: Color = heroPhoto != nil && !barSolid ? PilotColor.onInk : PilotColor.ink
+        let onPhoto = heroPhoto != nil && !barSolid
+        let inset = photoName != nil
+            ? PilotLayout.margin - (PilotLayout.minTarget - RecipeBarGlyph.disc) / 2
+            : PilotSpace.s
         let share = RecipeScreenText.shareText(shown)
         return HStack(spacing: 0) {
-            PilotIconButton(.back, label: RecipeScreenText.back, color: color) { dismiss() }
+            Button { dismiss() } label: {
+                RecipeBarGlyph(icon: .back, onPhoto: onPhoto)
+            }
+            .buttonStyle(DimOnPressStyle())
+            .accessibilityLabel(Text(RecipeScreenText.back))
             Spacer(minLength: 0)
             ShareLink(item: share) {
-                RecipeBarGlyph(icon: .share, color: color)
+                RecipeBarGlyph(icon: .share, onPhoto: onPhoto)
             }
             .buttonStyle(DimOnPressStyle())
             .accessibilityLabel(Text(RecipeScreenText.shareRecipe))
@@ -255,14 +265,16 @@ struct RecipeDetailView: View {
                 Button(RecipeScreenText.sheetHead) { showsDays = true }
                 ShareLink(RecipeScreenText.shareRecipe, item: share)
             } label: {
-                RecipeBarGlyph(icon: .more, color: color)
+                RecipeBarGlyph(icon: .more, onPhoto: onPhoto)
             }
             .menuStyle(.button)
             .buttonStyle(DimOnPressStyle())
             .accessibilityLabel(Text(RecipeScreenText.more))
         }
-        .padding(.horizontal, PilotSpace.s)
+        .padding(.horizontal, inset)
         .frame(height: PilotLayout.navHeight)
+        .animation(PilotMotion.gated(PilotMotion.fade, effectsOn: effectsOn, reduceMotion: reduceMotion),
+                   value: heroPhoto != nil)
         .background {
             if barSolid {
                 PilotColor.canvas
@@ -317,8 +329,9 @@ struct RecipeDetailView: View {
         }
     }
 
-    /// `SectionHeader("Servings", kind: .label)` with minus, the number (600 17/22 tabular, 32 wide) and plus. One
-    /// adjustable element for VoiceOver.
+    /// `SectionHeader("Servings", kind: .label)` with minus, the number (600 17/22 tabular, 32 wide) and plus: `.minus`
+    /// pairs with `.plusLarge` (design-system 4). The 44 pt buttons hang over the label's line, so the row stays one
+    /// label tall and its line or button sits 4 under it (8.1). One adjustable element for VoiceOver.
     private var servingsHeader: some View {
         let atLeast = servings <= RecipeScreenText.servingsRange.lowerBound
         let atMost = servings >= RecipeScreenText.servingsRange.upperBound
@@ -334,12 +347,13 @@ struct RecipeDetailView: View {
                     .pilotText(.label)
                     .foregroundStyle(PilotColor.ink)
                     .frame(width: 32)
-                PilotIconButton(.plus, label: RecipeScreenText.moreServings,
+                PilotIconButton(.plusLarge, label: RecipeScreenText.moreServings,
                                 color: atMost ? PilotColor.ink2 : PilotColor.ink) {
                     setServings(servings + 1)
                 }
                 .disabled(atMost)
             }
+            .padding(.vertical, -overhang(.label))
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(RecipeScreenText.servingsHead))
@@ -796,14 +810,25 @@ private struct RecipeRootStyle: ViewModifier {
     }
 }
 
-/// A top-bar glyph for `ShareLink` and `Menu`, drawn as `PilotIconButton` draws its own: 44 x 44, the symbol centred.
+/// A top-bar glyph, drawn as `PilotIconButton` draws its own: 44 x 44, the symbol centred, ink. Over a photo it sits on
+/// a 36 pt canvas disc with the tag shadow (`PhotoTag`'s ground), so it reads on light and dark photos alike.
 private struct RecipeBarGlyph: View {
+    /// The disc's side: 36, the 44 pt target less 8.
+    static let disc: CGFloat = PilotLayout.minTarget - PilotSpace.s
+
     let icon: PilotIcon
-    let color: Color
+    let onPhoto: Bool
 
     var body: some View {
         PilotSymbol(icon)
-            .foregroundStyle(color)
+            .foregroundStyle(PilotColor.ink)
+            .frame(width: Self.disc, height: Self.disc)
+            .background {
+                Circle()
+                    .fill(Color.clear)
+                    .pilotShadow(.tag, in: Circle())
+                    .opacity(onPhoto ? 1 : 0)
+            }
             .frame(width: PilotLayout.minTarget, height: PilotLayout.minTarget)
             .contentShape(Rectangle())
     }

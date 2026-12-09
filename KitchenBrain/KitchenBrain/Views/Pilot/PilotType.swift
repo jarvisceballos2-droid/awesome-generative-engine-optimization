@@ -69,7 +69,10 @@ enum PilotTextStyle: CaseIterable {
         }
     }
 
-    var usesTabularDigits: Bool { self == .count }
+    /// Off for every style, `.count` included: its one use is the poll's vote number, alone at the row's right edge,
+    /// and 06 and x2 set Figtree's proportional digits there. Figtree's tabular "1" has a foot and sits centred in a
+    /// digit-wide box, so it read as a different "1" one step in from the edge (screenshot round).
+    var usesTabularDigits: Bool { false }
 
     /// Figtree's natural line is 1.2 x size (ascender 950, descender 250, gap 0). The CSS line height is kept with
     /// lineSpacing between lines and half the difference above and below one line. lineSpacing cannot go negative,

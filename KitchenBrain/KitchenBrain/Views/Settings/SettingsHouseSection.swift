@@ -8,8 +8,9 @@
 
 import SwiftUI
 
-/// "At the table": the members as Who pills (wrapping, gap 6) and a chevron, 56 tall at least. A tap opens the
-/// household editor. VoiceOver reads the names, with the hint "Change who's at the table and what each person eats."
+/// "At the table": the section head (600 22/28, like every Settings section), then the members as Who pills
+/// (wrapping, gap 6) and a chevron, 56 tall at least, the pills 14 under the head. A tap opens the household editor.
+/// VoiceOver reads the names, with the hint "Change who's at the table and what each person eats."
 struct SettingsTableSection: View {
     @AppStorage(Household.storageKey) private var household = Household()
     @State private var tints: [UUID: PersonTint] = [:]
@@ -18,7 +19,7 @@ struct SettingsTableSection: View {
     var body: some View {
         let members = household.members
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(SettingsText.tableHead, kind: .label)
+            SectionHeader(SettingsText.tableHead, kind: .head)
             Button { showsEditor = true } label: {
                 HStack(spacing: 8) {
                     PilotFlowLayout(spacing: 6, lineSpacing: 6) {
@@ -36,7 +37,6 @@ struct SettingsTableSection: View {
             .accessibilityLabel(Text(SettingsText.names(members.map(\.name))))
             .accessibilityHint(Text(SettingsText.tableHint))
             .padding(.horizontal, PilotLayout.margin)
-            .padding(.top, 4)
         }
         // The person colours (1.5): the cook first, so a new household's cook gets honey.
         .task(id: members.map(\.id)) {
@@ -51,8 +51,9 @@ struct SettingsTableSection: View {
     }
 }
 
-/// "House rules": kosher, halal and budget switches; Weeknights and Cuisines; "Never cook with" with one KB-02 warning
-/// per unmatched term; "Family tradition"; Weekly budget.
+/// "House rules", one list under its head, every row with the hair line along its top: the kosher, halal and budget
+/// switches; the three rows that open a picker (Weeknights, Cuisines, Weekly budget); then the two fields, "Never
+/// cook with" with one KB-02 warning per unmatched term and "Family tradition" with its note.
 struct SettingsHouseSection: View {
     private enum Field: Hashable { case never, tradition }
 
@@ -71,16 +72,11 @@ struct SettingsHouseSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(SettingsText.houseHead, kind: .label)
-            switches.padding(.top, 4)
+            SectionHeader(SettingsText.houseHead, kind: .head)
+            switches.padding(.top, PilotSpace.m)        // rows start 12 under a head (design-system 3.19, 3.25)
             valueRows
-            neverField.padding(.top, 12)
-            traditionField.padding(.top, 12)
-            SettingsValueRow(title: SettingsText.weeklyBudget, value: SettingsText.dollars(household.rules.weeklyBudget)) {
-                sheet = .budget
-            }
-            .padding(.horizontal, PilotLayout.margin)
-            .padding(.top, 12)
+            neverField
+            traditionField
         }
         .sheet(item: $sheet) { which in sheetView(which) }
         .onChange(of: focus) { old, new in
@@ -112,14 +108,17 @@ struct SettingsHouseSection: View {
 
     // MARK: Rows
 
+    /// The three switches, each with a meta line, so they share one height (68).
     private var switches: some View {
         VStack(spacing: 0) {
             SettingsToggleRow(title: SettingsText.kosher, detail: SettingsText.kosherDetail, isOn: $household.rules.kosher)
-            SettingsToggleRow(title: SettingsText.halal, isOn: $household.rules.halal)
+            SettingsToggleRow(title: SettingsText.halal, detail: SettingsText.halalDetail, isOn: $household.rules.halal)
             SettingsToggleRow(title: SettingsText.budget, detail: SettingsText.budgetDetail, isOn: $household.rules.budget)
         }
     }
 
+    /// Weeknights, Cuisines and Weekly budget together: the rows that open a picker. The budget reads in the Groceries
+    /// screen's words (`GroceriesText.dollars`), so both screens show the same amount for the same number.
     private var valueRows: some View {
         VStack(spacing: 0) {
             SettingsValueRow(title: SettingsText.weeknights,
@@ -130,14 +129,16 @@ struct SettingsHouseSection: View {
                              valueLines: 1) {
                 sheet = .cuisines
             }
+            SettingsValueRow(title: SettingsText.weeklyBudget, value: GroceriesText.dollars(household.rules.weeklyBudget)) {
+                sheet = .budget
+            }
         }
         .padding(.horizontal, PilotLayout.margin)
     }
 
-    /// The title row (a hair line on top, like the value rows), the field, then one warning per unmatched term.
+    /// "Never cook with": the field under its title, then one warning per unmatched term, 8 apart.
     private var neverField: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsRowContent(title: SettingsText.neverHead, value: "").accessibilityHidden(true)
+        SettingsFieldRow(title: SettingsText.neverHead) {
             SettingsFieldBox {
                 TextField(SettingsText.neverHead, text: $neverDraft,
                           prompt: Text(SettingsText.neverPrompt).foregroundStyle(PilotColor.ink2))
@@ -145,17 +146,15 @@ struct SettingsHouseSection: View {
                     .submitLabel(.done)
                     .onSubmit { commitNever() }
             }
-            .padding(.top, 4)
             ForEach(unmatched, id: \.self) { term in
-                SettingsNoteLine(text: SettingsText.unmatchedWarning(term), ink: true).padding(.top, 8)
+                SettingsNoteLine(text: SettingsText.unmatchedWarning(term), ink: true).padding(.top, PilotSpace.s)
             }
         }
-        .padding(.horizontal, PilotLayout.margin)
     }
 
+    /// "Family tradition": the field under its title, then its note in ink 2, 8 below.
     private var traditionField: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsRowContent(title: SettingsText.traditionHead, value: "").accessibilityHidden(true)
+        SettingsFieldRow(title: SettingsText.traditionHead) {
             SettingsFieldBox {
                 TextField(SettingsText.traditionHead, text: $traditionDraft,
                           prompt: Text(SettingsText.traditionPrompt).foregroundStyle(PilotColor.ink2))
@@ -163,10 +162,8 @@ struct SettingsHouseSection: View {
                     .submitLabel(.done)
                     .onSubmit { commitTradition() }
             }
-            .padding(.top, 4)
-            SettingsNoteLine(text: SettingsText.traditionDetail).padding(.top, 8)
+            SettingsNoteLine(text: SettingsText.traditionDetail).padding(.top, PilotSpace.s)
         }
-        .padding(.horizontal, PilotLayout.margin)
     }
 
     // MARK: Sheets
@@ -182,7 +179,9 @@ struct SettingsHouseSection: View {
                 if picked != household.rules.cuisines { household.rules.cuisines = picked }
             }
         case .budget:
-            SettingsBudgetSheet(budget: household.rules.weeklyBudget) { budget in
+            // The Groceries budget sheet (screens spec 11.1 "opens the Groceries budget sheet (10)"): the same words,
+            // decimal pad and range, and it keeps cents ($92.50 stays 92.5). It brings its own detent and .pilotSheet().
+            GroceryBudgetSheet(budget: household.rules.weeklyBudget) { budget in
                 if budget != household.rules.weeklyBudget { household.rules.weeklyBudget = budget }
             }
         }

@@ -32,6 +32,11 @@ enum FirstRunRules {
         var effectsOn: Bool = true
         var reduceMotion: Bool = false
         var voiceOver: Bool = false
+        /// A household saved by a version from before this first run, which never set the setup flag
+        /// (`Household.setupCompletedKey`): `setupCompleted` is true only because of that household. The setup then
+        /// runs once, from that household (SetupDraft.resume), so the people updating see the intro and the new
+        /// questions too; its end (or Skip) sets the flag for good.
+        var updatingFromOldVersion: Bool = false
     }
 
     static func start(_ inputs: Inputs) -> Start {
@@ -40,7 +45,7 @@ enum FirstRunRules {
             return .setup(intro: playsIntro(introSeen: false, effectsOn: inputs.effectsOn,
                                             reduceMotion: inputs.reduceMotion, voiceOver: inputs.voiceOver))
         }
-        if inputs.sampleKitchen || inputs.setupCompleted { return .app }
+        if inputs.sampleKitchen || (inputs.setupCompleted && !inputs.updatingFromOldVersion) { return .app }
         return .setup(intro: playsIntro(introSeen: inputs.introSeen, effectsOn: inputs.effectsOn,
                                         reduceMotion: inputs.reduceMotion, voiceOver: inputs.voiceOver))
     }
