@@ -233,34 +233,7 @@ struct FloatingTabBar: View {
     @Binding var selection: AppTab
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(AppTab.allCases) { tab in
-                let isSelected = tab == selection
-                Button {
-                    selection = tab
-                } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: tab.symbol)
-                            .font(.system(size: 19, weight: .medium))
-                        Text(tab.title)
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                    .foregroundStyle(isSelected ? Theme.accentText : Theme.ink)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 56)
-                    .background(isSelected ? Theme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-            }
-        }
-        .padding(6)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .shadow(color: Color.black.opacity(0.08), radius: 16, y: 4)
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .padding(.bottom, 2)
+        PilotTabBar(selection: $selection)
     }
 }
 

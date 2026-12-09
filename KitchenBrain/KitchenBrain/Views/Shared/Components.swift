@@ -1,5 +1,8 @@
+import Foundation
 import SwiftUI
-import UIKit
+
+// The components the current screens share, drawn with the Pilot tokens (design-system.md sections 1 to 3) until the
+// Pilot screens replace them. Every name, initialiser and modifier keeps its old signature.
 
 // MARK: - Categories and freshness
 
@@ -21,21 +24,8 @@ extension FoodCategory {
         }
     }
 
-    var tint: Color {
-        switch self {
-        case .produce: return Color(hex: 0x4E7D3A)
-        case .bakery: return Color(hex: 0xA8752A)
-        case .dairy: return Color(hex: 0x3F6E9C)
-        case .meat: return Color(hex: 0xB0412F)
-        case .seafood: return Color(hex: 0x2F7F80)
-        case .frozen: return Color(hex: 0x4C7FAE)
-        case .pantry: return Color(hex: 0x7D5F42)
-        case .spices: return Color(hex: 0x6B7230)
-        case .snacks: return Color(hex: 0xB8692A)
-        case .beverages: return Color(hex: 0x72507F)
-        case .household, .other: return Theme.inkSecondary
-        }
-    }
+    /// The category glyph's colour. Pilot draws icons in its greys, never in a category colour (1.1).
+    var tint: Color { PilotColor.ink2 }
 }
 
 extension Freshness {
@@ -50,31 +40,37 @@ extension Freshness {
         }
     }
 
+    /// Ink for what needs doing (past its date, today, soon), ink 2 for the rest. Never red: red is never text (1.1).
     var labelColor: Color {
         switch self {
-        case .expired: return Theme.expired
-        case .today, .soon: return Theme.accentText
-        case .fresh, .unknown: return Theme.inkSecondary
+        case .expired, .today, .soon: return PilotColor.ink
+        case .fresh, .unknown: return PilotColor.ink2
         }
     }
 }
 
+/// The category's glyph in ink 2 on a white rounded square with a hair line, so it reads on the white ground and on
+/// surface rows alike. Decorative: the row names the item.
 struct CategoryIcon: View {
     let category: FoodCategory
     var size: CGFloat = 36
 
     var body: some View {
+        let shape = PilotRadius.shape(size > 48 ? PilotRadius.small : PilotRadius.thumb)
         Image(systemName: category.symbol)
             .font(.system(size: size * 0.42, weight: .medium))
             .foregroundStyle(category.tint)
             .frame(width: size, height: size)
-            .background(category.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+            .background(PilotColor.canvas, in: shape)
+            .overlay { shape.strokeBorder(PilotColor.hair, lineWidth: PilotLine.hairline) }
+            .accessibilityHidden(true)
     }
 }
 
 // MARK: - Text
 
-/// Small uppercase label ("TUESDAY, DECEMBER 1").
+/// A short label line ("Tuesday, December 1"): Pilot's strong meta, Figtree 600 15/20. Pilot sets no capitals, so
+/// the text shows as written.
 struct SmallCaps: View {
     let text: String
     var color: Color = Theme.inkSecondary
@@ -85,26 +81,26 @@ struct SmallCaps: View {
     }
 
     var body: some View {
-        Text(text.uppercased())
-            .font(.system(size: 12, weight: .semibold))
-            .tracking(0.6)
+        Text(text)
+            .pilotText(.metaStrong)
             .foregroundStyle(color)
     }
 }
 
-/// Screen header: small caps line over a bold title.
+/// Screen header: the label line over the Pilot screen title (600 28/32).
 struct ScreenHeader<Trailing: View>: View {
     let eyebrow: String
     let title: String
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        HStack(alignment: .bottom) {
+        HStack(alignment: .bottom, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 SmallCaps(eyebrow)
                 Text(title)
-                    .font(Theme.title())
-                    .foregroundStyle(Theme.ink)
+                    .pilotText(.title)
+                    .foregroundStyle(PilotColor.ink)
+                    .accessibilityAddTraits(.isHeader)
             }
             Spacer(minLength: 8)
             trailing
@@ -114,97 +110,101 @@ struct ScreenHeader<Trailing: View>: View {
 
 // MARK: - Photos and people
 
-/// A dish photo, or a warm placeholder when there isn't one. Size and clip it at the call site.
+/// A dish picture filling its frame: one of the four bundled photos (DishPhotos), scaled down to the frame off the
+/// main thread and faded in over the dish's tint (spec h6, PERF-08), or else the dish's Pilot tile (3.13: never a
+/// grey box, never words). Size and clip it at the call site.
 struct DishPhoto: View {
     let title: String
 
-    private static let gradients: [[Color]] = [
-        [Color(hex: 0xE9A27C), Color(hex: 0xB9572F)],
-        [Color(hex: 0xC9B27A), Color(hex: 0x7F6A33)],
-        [Color(hex: 0x9DB88A), Color(hex: 0x4E7342)],
-        [Color(hex: 0xD99A8B), Color(hex: 0x9C4B3C)],
-    ]
-
-    private var gradient: [Color] {
-        let seed = title.unicodeScalars.reduce(0) { $0 + Int($1.value) }
-        return Self.gradients[seed % Self.gradients.count]
-    }
-
     var body: some View {
-        if let name = DishPhotos.asset(for: title), UIImage(named: name) != nil {
-            Image(name)
-                .resizable()
-                .scaledToFill()
+        let art = DishArt.of(title: title, style: "", ingredients: [])
+        if let name = DishPhotos.asset(for: title), DishPhotos.photoAssets.contains(name) {
+            DishPhotoFill(source: .asset(name), placeholder: art.tint.background)
+                .accessibilityHidden(true)
+                .accessibilityIgnoresInvertColors()
         } else {
-            ZStack {
-                LinearGradient(colors: gradient, startPoint: .topLeading, endPoint: .bottomTrailing)
-                Image(systemName: "fork.knife")
-                    .font(.system(size: 30, weight: .light))
-                    .foregroundStyle(Color.white.opacity(0.6))
-            }
+            DishTile(art.motif, tint: art.tint, cornerRadius: 0)
         }
     }
 }
 
-/// Overlapping initials for the household, as in the reference ("D M +8").
+/// The household as overlapping discs in each person's Pilot colour (1.5) with a person glyph, never initials, and
+/// "+N" past two. Hidden from VoiceOver: the names are written beside it (Settings) or its button says what it is.
 struct AvatarStack: View {
     let members: [HouseholdMember]
 
     var body: some View {
+        let tints = Self.tints(for: members)
         HStack(spacing: -8) {
             ForEach(Array(members.prefix(2).enumerated()), id: \.element.id) { index, member in
-                Text(member.name.first.map { String($0).uppercased() } ?? "?")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .frame(width: 32, height: 32)
-                    .background(index == 0 ? Theme.avatarPeach : Theme.avatarSage, in: Circle())
-                    .overlay(Circle().strokeBorder(Theme.bg, lineWidth: 2))
+                PersonDisc(tint: tints[member.id] ?? (index == 0 ? .honey : .sage))
             }
             if members.count > 2 {
                 Text("+\(members.count - 2)")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.white)
+                    .font(.pilot(.semibold, fixedSize: 13))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .foregroundStyle(PilotColor.onInk)
                     .frame(width: 32, height: 32)
-                    .background(Theme.ink, in: Circle())
-                    .overlay(Circle().strokeBorder(Theme.bg, lineWidth: 2))
+                    .background(PilotColor.ink, in: Circle())
+                    .overlay { Circle().strokeBorder(PilotColor.canvas, lineWidth: PilotLine.ring) }
             }
         }
+        .accessibilityHidden(true)
+    }
+
+    /// Each member's colour as PersonTints would give it, read without writing: the Pilot screens store it.
+    private static func tints(for members: [HouseholdMember]) -> [UUID: PersonTint] {
+        let keys = members.map(\.id.uuidString)
+        let map = PersonTints.assign(keys, cook: keys.first, stored: PersonTints.storedMap(.standard))
+        var out: [UUID: PersonTint] = [:]
+        for member in members {
+            out[member.id] = map[member.id.uuidString].flatMap(PersonTint.init(rawValue:))
+        }
+        return out
+    }
+}
+
+/// One person in AvatarStack: their tint, a person glyph in their deep colour, a 2 pt white ring.
+private struct PersonDisc: View {
+    let tint: PersonTint
+
+    var body: some View {
+        Image(systemName: "person.fill")
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(tint.deep)
+            .frame(width: 32, height: 32)
+            .background(tint.tint, in: Circle())
+            .overlay { Circle().strokeBorder(PilotColor.canvas, lineWidth: PilotLine.ring) }
     }
 }
 
 // MARK: - Buttons
 
-/// Full-width pill: orange, black or white.
+/// Full-width key. An ink fill (the default, `.accentPill`, `.darkPill`) is Pilot's black key (2.3): the 3 pt lip,
+/// the white top line and the key shadows; pressed it goes down 2 pt to 0.98 on a 1 pt lip (keyDown in; keyUp out, or
+/// a 150 ms fade without full motion). A light fill (`.whitePill`, over a photo) is a flat face that shades while
+/// pressed. Disabled: surface 2 with an ink 2 label. Figtree 600 17/22, or the small key's 600 15/20 under 50 pt (50 is
+/// halfway between the 44 and 56 pt keys). `height` is the least height, so larger text grows the key instead of
+/// cutting it; radius 16 (12 under 50 pt).
 struct FilledPillStyle: ButtonStyle {
     var fill: Color = Theme.accent
     var ink: Color = .white
-    var height: CGFloat = 52
-    @Environment(\.isEnabled) private var isEnabled
+    var height: CGFloat = PilotLayout.keyHeight
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(ink)
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .background(fill.opacity(isEnabled ? 1 : 0.4), in: Capsule())
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+        PillKeyBody(configuration: configuration, fill: fill, ink: ink, height: height)
     }
 }
 
+/// Pilot's secondary button (3.1): surface, ink label 600 17/22, 56 tall, radius 16, surface 2 while pressed, no
+/// travel. With a white `ink` (over a photo) the face is white at 16%.
 struct OutlinePillStyle: ButtonStyle {
     var ink: Color = Theme.ink
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(ink)
-            .frame(maxWidth: .infinity)
-            .frame(height: 52)
-            .overlay(Capsule().strokeBorder(ink.opacity(0.35), lineWidth: 1.5))
-            .contentShape(Capsule())
-            .opacity(configuration.isPressed ? 0.6 : 1)
+        PillSecondaryBody(configuration: configuration, ink: ink)
     }
 }
 
@@ -219,7 +219,122 @@ extension ButtonStyle where Self == OutlinePillStyle {
     static var outlinePillLight: OutlinePillStyle { OutlinePillStyle(ink: .white) }
 }
 
-/// Frosted round icon button, for use over photos.
+/// True for the light fills a key draws flat (white, canvas, surface).
+private func isLightFill(_ color: Color) -> Bool {
+    color == Color.white || color == PilotColor.canvas || color == PilotColor.onInk || color == PilotColor.surface
+}
+
+private struct PillKeyBody: View {
+    let configuration: ButtonStyleConfiguration
+    let fill: Color
+    let ink: Color
+    let height: CGFloat
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @AppStorage(Effects.settingKey) private var effectsOn = true
+
+    private var large: Bool { height >= 50 }
+    private var pressed: Bool { configuration.isPressed && isEnabled }
+    /// The black key travels; a flat light face only shades.
+    private var travels: Bool { isEnabled && !isLightFill(fill) }
+
+    var body: some View {
+        let shape = PilotRadius.shape(large ? PilotRadius.card : PilotRadius.small)
+        configuration.label
+            .pilotText(large ? .label : .tag)
+            .foregroundStyle(isEnabled ? ink : PilotColor.ink2)
+            .multilineTextAlignment(.center)
+            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+            .minimumScaleFactor(0.85)
+            .padding(.horizontal, large ? 20 : 16)
+            .frame(maxWidth: .infinity, minHeight: height)
+            .background { face(shape) }
+            .contentShape(shape)
+            .offset(y: travels && pressed ? 2 : 0)
+            .scaleEffect(travels && pressed ? 0.98 : 1)
+            .animation(animation, value: pressed)
+    }
+
+    @ViewBuilder private func face(_ shape: RoundedRectangle) -> some View {
+        if !isEnabled {
+            shape.fill(PilotColor.surface2)
+        } else if isLightFill(fill) {
+            shape.fill(fill).overlay {
+                if pressed { shape.fill(Color.black.opacity(0.06)) }
+            }
+        } else {
+            PillKeyFace(shape: shape, fill: fill, pressed: pressed)
+        }
+    }
+
+    /// Press-in on keyDown; the release springs back on keyUp with full motion, otherwise a 150 ms fade (2.3).
+    private var animation: Animation {
+        if pressed { return PilotMotion.keyDown }
+        return PilotMotion.isFull(effectsOn: effectsOn, reduceMotion: reduceMotion) ? PilotMotion.keyUp : PilotMotion.fade
+    }
+}
+
+/// The black key behind its label (2.3): the far and near key shadows, each on its own copy of the shape; the black
+/// lip 3 pt below the face (1 pt pressed); the face with its 18% white top line.
+private struct PillKeyFace: View {
+    let shape: RoundedRectangle
+    let fill: Color
+    let pressed: Bool
+
+    var body: some View {
+        let far = Self.layer(.keyRest, 1)
+        let near = Self.layer(pressed ? .keyPressed : .keyRest, 0)
+        ZStack {
+            shape.fill(PilotColor.keyLip)
+                .shadow(color: Color.black.opacity(pressed ? 0 : far.opacity), radius: pressed ? 0 : far.radius,
+                        x: 0, y: pressed ? 0 : far.y)
+            shape.fill(PilotColor.keyLip)
+                .shadow(color: Color.black.opacity(near.opacity), radius: near.radius, x: 0, y: near.y)
+            shape.fill(PilotColor.keyLip)
+                .offset(y: pressed ? 1 : 3)
+            shape.fill(fill.shadow(.inner(color: PilotColor.keyHighlight, radius: 0, x: 0, y: 1)))
+        }
+    }
+
+    private static func layer(_ token: PilotShadow, _ index: Int) -> PilotShadowLayer {
+        let layers = token.layers
+        return layers.indices.contains(index) ? layers[index] : PilotShadowLayer(opacity: 0, radius: 0, y: 0)
+    }
+}
+
+private struct PillSecondaryBody: View {
+    let configuration: ButtonStyleConfiguration
+    let ink: Color
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let shape = PilotRadius.shape(PilotRadius.card)
+        let pressed = configuration.isPressed && isEnabled
+        let overPhoto = isLightFill(ink)
+        configuration.label
+            .pilotText(.label)
+            .foregroundStyle(isEnabled ? ink : (overPhoto ? ink.opacity(0.5) : PilotColor.ink2))
+            .multilineTextAlignment(.center)
+            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+            .minimumScaleFactor(0.85)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity, minHeight: PilotLayout.keyHeight)
+            .background {
+                if overPhoto {
+                    shape.fill(Color.white.opacity(pressed ? 0.24 : 0.16))
+                } else {
+                    SharedSurfaceFill(shape: shape, color: pressed ? PilotColor.surface2 : PilotColor.surface)
+                }
+            }
+            .contentShape(shape)
+    }
+}
+
+/// A white disc over a photo with an ink glyph and the float shadow (Pilot's floating controls); 44 pt to touch.
 struct GlassCircleButton: View {
     let symbol: String
     let label: String
@@ -228,17 +343,21 @@ struct GlassCircleButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Theme.ink)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(PilotColor.ink)
                 .frame(width: 40, height: 40)
-                .background(.ultraThinMaterial, in: Circle())
+                .background(PilotColor.canvas, in: Circle())
+                .pilotShadow(.float, in: Circle())
+                .frame(width: PilotLayout.minTarget, height: PilotLayout.minTarget)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DimOnPressStyle())
         .accessibilityLabel(label)
     }
 }
 
-/// Round outlined icon button ("shuffle").
+/// Round icon button ("shuffle"): a surface disc with an ink glyph, or a white 16% disc when `ink` is white (over a
+/// photo). Dims while pressed, like Pilot's icon buttons.
 struct OutlineCircleButton: View {
     let symbol: String
     let label: String
@@ -248,18 +367,18 @@ struct OutlineCircleButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(ink)
                 .frame(width: 52, height: 52)
-                .overlay(Circle().strokeBorder(ink.opacity(0.6), lineWidth: 1.5))
+                .background(isLightFill(ink) ? Color.white.opacity(0.16) : PilotColor.surface, in: Circle())
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DimOnPressStyle())
         .accessibilityLabel(label)
     }
 }
 
-/// Orange filled check, or an empty ring.
+/// Pilot's check: an ink disc with a white bold check, or an empty ring in the line grey.
 struct CheckCircle: View {
     let isOn: Bool
     var size: CGFloat = 24
@@ -267,80 +386,116 @@ struct CheckCircle: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(isOn ? Theme.accent : Color.clear)
+                .fill(isOn ? PilotColor.ink : Color.clear)
             Circle()
-                .strokeBorder(isOn ? Theme.accent : Theme.inkTertiary, lineWidth: 1.5)
+                .strokeBorder(isOn ? PilotColor.ink : PilotColor.line, lineWidth: 1.5)
             if isOn {
                 Image(systemName: "checkmark")
-                    .font(.system(size: size * 0.45, weight: .bold))
-                    .foregroundStyle(Color.white)
+                    .font(.system(size: size * 0.5, weight: .bold))
+                    .foregroundStyle(PilotColor.onInk)
             }
         }
         .frame(width: size, height: size)
     }
 }
 
-/// Capsule filter chip: black when selected, white otherwise.
+/// Pilot's toggle chip (3.3): 44 tall capsule, surface with 400 15/20 ink; on, ink with 600 15/20 white and a leading
+/// check. Shades while pressed (surface 2, or #2E2E2E when on). A `symbol` leads the title while the chip is off.
+/// Plays the selection haptic when it turns on (Effects on).
 struct Chip: View {
     let title: String
     var symbol: String? = nil
     let isSelected: Bool
     let action: () -> Void
 
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(Effects.settingKey) private var effectsOn = true
+
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                if let symbol {
-                    Image(systemName: symbol)
-                        .font(.system(size: 12, weight: .semibold))
-                }
+            HStack(spacing: 8) {
+                leading
                 Text(title)
-                    .font(.system(size: 15, weight: .medium))
+                    .pilotText(isSelected ? .tag : .chip)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .foregroundStyle(isSelected ? Color.white : Theme.ink)
-            .background(isSelected ? Theme.ink : Theme.card, in: Capsule())
+            .padding(.horizontal, 16)
+            .frame(minHeight: PilotLayout.minTarget)
+            .foregroundStyle(isSelected ? PilotColor.onInk : PilotColor.ink)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ShadeOnPressStyle(shape: AnyShape(Capsule()),
+                                       rest: isSelected ? PilotColor.ink : PilotColor.surface,
+                                       pressed: isSelected ? PilotColor.trail : PilotColor.surface2,
+                                       outlined: !isSelected))
+        .opacity(isEnabled ? 1 : 0.4)
+        .animation(PilotMotion.gated(.easeOut(duration: 0.1), effectsOn: effectsOn, reduceMotion: reduceMotion),
+                   value: isSelected)
+        .sensoryFeedback(trigger: isSelected) { _, now in now ? Effects.feedback(.selection) : nil }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder private var leading: some View {
+        if isSelected {
+            PilotSymbol(.check)
+        } else if let symbol {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: 16, height: 16)
+                .accessibilityHidden(true)
+        }
     }
 }
 
 // MARK: - Surfaces
 
 extension View {
-    /// White rounded card.
+    /// Pilot surface card: #F5F5F5, corners of 16 (a smaller radius is kept), the hair border under Increase Contrast.
     func card(padding: CGFloat = 16, radius: CGFloat = 20) -> some View {
         self
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .background { SharedSurfaceFill(shape: PilotRadius.shape(min(radius, PilotRadius.card)), color: Theme.card) }
     }
 
-    /// Warm gray behind a List or Form instead of the system gray.
+    /// The white Pilot ground behind a List or Form instead of the system gray.
     func kitchenBackground() -> some View {
         scrollContentBackground(.hidden)
             .background(Theme.bg)
     }
 }
 
-/// Section header for grouped lists ("Produce").
+/// A filled rounded rectangle with the 1 pt hair border Increase Contrast adds to surface fills (1.4).
+private struct SharedSurfaceFill: View {
+    let shape: RoundedRectangle
+    let color: Color
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        shape.fill(color)
+            .overlay {
+                if contrast == .increased {
+                    shape.strokeBorder(PilotColor.hair, lineWidth: PilotLine.hairline)
+                }
+            }
+    }
+}
+
+/// Section header for grouped lists ("Produce"): Pilot's section head, 600 22/28 ink, with a meta count.
 struct GroupHeader: View {
     let title: String
     var detail: String? = nil
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title)
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(Theme.ink)
-            Spacer()
+                .pilotText(.head)
+                .foregroundStyle(PilotColor.ink)
+            Spacer(minLength: 8)
             if let detail {
                 Text(detail)
-                    .font(.system(size: 14))
-                    .foregroundStyle(Theme.inkSecondary)
+                    .pilotText(.meta)
+                    .foregroundStyle(PilotColor.ink2)
             }
         }
         .textCase(nil)
@@ -348,7 +503,8 @@ struct GroupHeader: View {
     }
 }
 
-/// Centered empty state with an icon, title, message and optional actions.
+/// Pilot's empty state (3.23), at the margin: the symbol on a surface slot, the head (600 22/28), one or two
+/// sentences in ink 2 (400 17/24), then the actions 24 below.
 struct EmptyState<Actions: View>: View {
     let symbol: String
     let title: String
@@ -356,25 +512,28 @@ struct EmptyState<Actions: View>: View {
     @ViewBuilder var actions: Actions
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             Image(systemName: symbol)
-                .font(.system(size: 26, weight: .regular))
-                .foregroundStyle(Theme.accentText)
-                .frame(width: 64, height: 64)
-                .background(Theme.accentSoft, in: Circle())
+                .font(.system(size: 24, weight: .regular))
+                .foregroundStyle(PilotColor.ink)
+                .frame(width: 56, height: 56)
+                .background(PilotColor.surface, in: PilotRadius.shape(PilotRadius.small))
+                .accessibilityHidden(true)
             Text(title)
-                .font(Theme.serif(26))
-                .foregroundStyle(Theme.ink)
-                .multilineTextAlignment(.center)
+                .pilotText(.head)
+                .foregroundStyle(PilotColor.ink)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, 20)
             Text(message)
-                .font(.system(size: 15))
-                .foregroundStyle(Theme.inkSecondary)
-                .multilineTextAlignment(.center)
+                .pilotText(.body)
+                .foregroundStyle(PilotColor.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
             actions
-                .padding(.top, 8)
+                .padding(.top, 24)
         }
-        .padding(28)
-        .frame(maxWidth: 380)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, PilotLayout.margin)
     }
 }
 
@@ -384,7 +543,8 @@ extension EmptyState where Actions == EmptyView {
     }
 }
 
-/// Solid round icon button for headers: white, or black when `filled`.
+/// Round icon button for headers: a surface disc with an ink glyph, or an ink disc with a white glyph when `filled`.
+/// 44 pt to touch; dims while pressed.
 struct RoundIconButton: View {
     let symbol: String
     let label: String
@@ -394,41 +554,49 @@ struct RoundIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(filled ? Color.white : Theme.ink)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(filled ? PilotColor.onInk : PilotColor.ink)
                 .frame(width: 40, height: 40)
-                .background(filled ? Theme.ink : Theme.card, in: Circle())
+                .background(filled ? PilotColor.ink : PilotColor.surface, in: Circle())
+                .frame(width: PilotLayout.minTarget, height: PilotLayout.minTarget)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DimOnPressStyle())
         .accessibilityLabel(label)
     }
 }
 
-/// White capsule search field.
+/// Pilot's search field (3.11): surface, 52 tall, radius 16; the magnifying glass, then the field in 400 17/24 ink
+/// with its prompt in ink 2; with text, the #B5B5B5 clear button.
 struct SearchField: View {
     let prompt: String
     @Binding var text: String
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(Theme.inkTertiary)
-            TextField(prompt, text: $text)
-                .foregroundStyle(Theme.ink)
+            PilotSymbol(.search)
+                .foregroundStyle(PilotColor.ink)
+            TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(PilotColor.ink2))
+                .pilotText(.body)
+                .foregroundStyle(PilotColor.ink)
+                .tint(PilotColor.ink)
                 .submitLabel(.search)
             if !text.isEmpty {
                 Button {
                     text = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(Theme.inkTertiary)
+                    PilotSymbol(.clear)
+                        .foregroundStyle(PilotColor.clearGlyph)
+                        .frame(width: PilotLayout.minTarget, height: PilotLayout.minTarget)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DimOnPressStyle())
                 .accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, 14)
-        .frame(height: 44)
-        .background(Theme.card, in: Capsule())
+        .padding(.leading, 14)
+        .padding(.trailing, text.isEmpty ? 14 : 0)
+        .frame(minHeight: 52)
+        .background { SharedSurfaceFill(shape: PilotRadius.shape(PilotRadius.card), color: PilotColor.surface) }
     }
 }

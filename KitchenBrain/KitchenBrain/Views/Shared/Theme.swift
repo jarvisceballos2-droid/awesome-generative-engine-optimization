@@ -1,34 +1,64 @@
 import SwiftUI
 import UIKit
 
-/// The Kitchen Brain look, from the reference design: warm light gray background, white cards,
-/// one tomato-orange accent, serif titles for food, and big food photos.
+/// The look the current screens share, now pointing at the Pilot tokens (Views/Pilot/PilotTheme.swift,
+/// design-system.md 1.1 and 1.8): a white ground, #F5F5F5 cards, ink where the tomato accent was, and Figtree instead
+/// of the system and serif fonts. Every name is kept so the screens compile unchanged until the Pilot screens
+/// replace them.
 enum Theme {
-    static let bg = Color(hex: 0xF3F1EE)
-    static let card = Color.white
-    static let ink = Color(hex: 0x1C1B1A)
-    static let inkSecondary = Color(hex: 0x6F6A64)
-    static let inkTertiary = Color(hex: 0xA39E97)
-    static let line = Color(hex: 0xECE8E3)
+    /// Screen ground: Pilot canvas, white.
+    static let bg = PilotColor.canvas
+    /// Cards, chips, round buttons and fields: Pilot surface, #F5F5F5.
+    static let card = PilotColor.surface
+    static let ink = PilotColor.ink
+    static let inkSecondary = PilotColor.ink2
+    /// Pilot has no third text colour; ink 2 keeps the old tertiary text readable (4.89:1 on surface).
+    static let inkTertiary = PilotColor.ink2
+    static let line = PilotColor.hair
 
-    /// Fill for buttons and checks (white text on it).
-    static let accent = Color(hex: 0xDC4A22)
-    /// Orange for small text, darker so it stays readable on white.
-    static let accentText = Color(hex: 0xC4401C)
-    static let accentSoft = Color(hex: 0xFCE8E0)
-    static let expired = Color(hex: 0xB3261E)
+    /// Fill for keys and checks (white on it): ink, as Pilot's black key.
+    static let accent = PilotColor.ink
+    /// Emphasised small text: ink. Pilot never sets text in a colour.
+    static let accentText = PilotColor.ink
+    /// Soft fills on cards (icon circles, the budget ring's track): surface 2, #EBEBEB.
+    static let accentSoft = PilotColor.surface2
+    /// The over-budget ring: Pilot red, the one lit colour. Never text (Freshness.labelColor no longer uses it).
+    static let expired = PilotColor.red
 
-    static let avatarPeach = Color(hex: 0xF6E0CC)
-    static let avatarSage = Color(hex: 0xDCE9DA)
+    static let avatarPeach = PersonTint.honey.tint
+    static let avatarSage = PersonTint.sage.tint
 
-    /// Screen titles ("Tonight").
+    /// Screen titles ("Tonight"): Figtree 600, as Pilot's display and title styles. Scales with Dynamic Type.
     static func title(_ size: CGFloat = 34) -> Font {
-        .system(size: size, weight: .bold)
+        .pilot(.semibold, size: size, relativeTo: textStyle(forSize: size))
     }
 
-    /// Serif for dish names, like a cookbook.
+    /// Dish names and other titles that were serif: Figtree 600 (700 when asked for bold or heavier, 400 when asked
+    /// for light or thinner), as Pilot's card and dish titles. Scales with Dynamic Type.
     static func serif(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .system(size: size, weight: weight, design: .serif)
+        .pilot(face(for: weight), size: size, relativeTo: textStyle(forSize: size))
+    }
+
+    private static func face(for weight: Font.Weight) -> PilotFont.Face {
+        if weight == .bold || weight == .heavy || weight == .black { return .bold }
+        if weight == .light || weight == .thin || weight == .ultraLight { return .regular }
+        return .semibold
+    }
+
+    /// The Dynamic Type style whose default size is nearest below `size`, so a title scales like its system peer.
+    private static func textStyle(forSize size: CGFloat) -> Font.TextStyle {
+        switch size {
+        case 34...: return .largeTitle
+        case 28..<34: return .title
+        case 22..<28: return .title2
+        case 20..<22: return .title3
+        case 17..<20: return .body
+        case 16..<17: return .callout
+        case 15..<16: return .subheadline
+        case 13..<15: return .footnote
+        case 12..<13: return .caption
+        default: return .caption2
+        }
     }
 }
 
@@ -42,17 +72,20 @@ extension Color {
     }
 }
 
-/// Food photos bundled for the demo. Recipes without a matching photo get a warm placeholder.
+/// Food photos bundled for the demo. Recipes without one get their Pilot dish tile (DishPhoto, DishTile).
 enum DishPhotos {
-    /// Photos exist only for a few dishes, so they're matched by exact title; a near match
-    /// (say, the za'atar chicken photo on chicken tikka) would show the wrong food.
+    /// The four bundled photos. DishPhoto checks this set instead of asking UIImage(named:) in its body (spec h6).
+    static let photoAssets: Set<String> = ["dish-zaatar-chicken", "dish-chickpea-stew", "dish-beef-broccoli", "dish-grain-bowl"]
+
+    /// Photos exist only for four dishes, so they're matched by exact title; a near match (say, the za'atar chicken
+    /// photo on chicken tikka) would show the wrong food (KB-24).
     static func asset(for title: String) -> String? {
         switch title.lowercased() {
-        case "za'atar chicken & crushed potatoes", "lemon garlic chicken with spinach rice":
+        case "za'atar chicken & crushed potatoes":
             return "dish-zaatar-chicken"
-        case "spinach & chickpea stew", "shakshuka":
+        case "spinach & chickpea stew":
             return "dish-chickpea-stew"
-        case "beef & broccoli", "veggie fried rice":
+        case "beef & broccoli":
             return "dish-beef-broccoli"
         case "mediterranean grain bowls":
             return "dish-grain-bowl"

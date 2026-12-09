@@ -10,6 +10,8 @@ struct KitchenBrainApp: App {
     /// Launch path, main thread (spec (h2) step 1): each step is a UserDefaults read, a queued background load,
     /// a delegate, or the same store open as before.
     init() {
+        PilotFont.register()
+        PilotEffectsDefaults.applyAtLaunch()
         PerfLog.shared.sinceLaunch("launch.appInit")
         Household.migrateStorageKey()
         if let notice = Household.protectUnreadableStorage() {
@@ -31,7 +33,14 @@ struct KitchenBrainApp: App {
 
     var body: some Scene {
         WindowGroup {
+            #if DEBUG
+            Group {
+                if let shot = ShotHarness.requested { ShotHarness.view(for: shot) } else { ContentView(storeOutcome: storeOutcome) }
+            }
+            .task { await ShotHarness.signalReady() }
+            #else
             ContentView(storeOutcome: storeOutcome)
+            #endif
         }
         .modelContainer(container)
     }

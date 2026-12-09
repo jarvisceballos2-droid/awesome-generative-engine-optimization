@@ -1,30 +1,28 @@
 import SwiftUI
 
-/// A short confirmation that slides up from the bottom and disappears on its own.
+/// A short confirmation that rises from the bottom and disappears on its own: the Pilot toast (design-system.md
+/// 3.21, `.pilotToast`), driven by the old string binding. The ink capsule, its 2.2 s, the hold under a finger, the
+/// VoiceOver announcement and the gated motion are PilotToastModifier's. Setting `message` shows it; when it goes,
+/// `message` is set back to nil; setting `message` to nil takes it away.
 struct ToastModifier: ViewModifier {
     @Binding var message: String?
+    @State private var item: PilotToastItem? = nil
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .bottom) {
-                if let message {
-                    Text(message)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 12)
-                        .background(Theme.ink, in: Capsule())
-                        .shadow(color: Color.black.opacity(0.15), radius: 14, y: 6)
-                        .padding(.bottom, 16)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+            .pilotToast($item)
+            .onChange(of: message, initial: true) { _, text in show(text) }
+            .onChange(of: item) { _, now in
+                if now == nil, message != nil { message = nil }
             }
-            .animation(.spring(duration: 0.3), value: message)
-            .task(id: message) {
-                guard message != nil else { return }
-                try? await Task.sleep(for: .seconds(2.2))
-                message = nil
-            }
+    }
+
+    private func show(_ text: String?) {
+        guard let text else {
+            if item != nil { item = nil }
+            return
+        }
+        if item?.text != text { item = PilotToastItem(text: text) }
     }
 }
 
