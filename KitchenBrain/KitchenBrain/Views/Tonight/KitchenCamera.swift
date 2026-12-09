@@ -229,7 +229,9 @@ struct KitchenCameraView: View {
 // MARK: - Camera engine
 
 /// Runs the capture session on its own queue and publishes what the screen needs.
-final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
+/// Thread safety is manual: session work runs on `queue`, and published state
+/// is only changed on the main queue, so it is safe to hand between them.
+final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
     enum State {
         case starting, running, denied, unavailable
     }
