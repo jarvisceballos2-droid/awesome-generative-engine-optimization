@@ -18,11 +18,29 @@ struct ScannedItem: Decodable, Identifiable, Hashable, Sendable {
     /// The item's box in the photo as [ymin, xmin, ymax, xmax] on a 0–1000 scale (the AI's own format);
     /// nil or empty for receipts and when unknown.
     var box: [Double]? = nil
+    /// CEO round, all optional so older answers still decode. The brand on the package ("Tillamook"); "" or nil when
+    /// it cannot be read.
+    var brand: String? = nil
+    /// The exact type ("Shredded low-moisture mozzarella", "Large cage-free brown eggs"); "" or nil when unsure.
+    var variety: String? = nil
+    /// How sure the AI is, 0–1. Below `ScannedItem.confirmBelow` the review screen asks the cook to check it.
+    var confidence: Double? = nil
+    /// Video scans: which frame (0-based, in the order sent) shows the item best; `box` is in that frame.
+    var frame: Int? = nil
     var include = true
 
     enum CodingKeys: String, CodingKey {
-        case name, quantity, unit, category, location, shelfLifeDays, x, y, box
+        case name, quantity, unit, category, location, shelfLifeDays, x, y, box, brand, variety, confidence, frame
     }
+
+    /// Items the AI is less sure of than this are flagged "Is this right?" in the confirm step.
+    static let confirmBelow = 0.75
+
+    /// True when the confirm step should ask about this item: low or missing confidence.
+    var needsConfirm: Bool { (confidence ?? 0) < Self.confirmBelow }
+
+    /// "Tillamook · Medium cheddar" or "".
+    var brandLine: String { ItemDetails.line(brand: brand ?? "", variety: variety ?? "") }
 
     var pinPosition: CGPoint? {
         guard let x, let y, (0...1).contains(x), (0...1).contains(y) else { return nil }
@@ -69,16 +87,26 @@ struct ScanResult: Decodable, Sendable {
     var kind: String? = nil
     /// New: true only for the labelled sample fridge (never from a real photo).
     var isSample = false
+    /// Video scans: one short coaching line when the frames were hard to read ("Slow down and hold each shelf for a
+    /// second."); nil or "" when the video was fine. Shown to the cook as is.
+    var tip: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case items, summary, kind
+        case items, summary, kind, tip
     }
 
-    init(items: [ScannedItem], summary: String, kind: String? = nil, isSample: Bool = false) {
+    init(items: [ScannedItem], summary: String, kind: String? = nil, isSample: Bool = false, tip: String? = nil) {
         self.items = items
         self.summary = summary
         self.kind = kind
         self.isSample = isSample
+        self.tip = tip
+    }
+
+    /// `tip` trimmed, or nil when there is nothing to say.
+    var coaching: String? {
+        let text = (tip ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
     }
 
     /// A fridge or pantry photo shows what is there now (stock with `.replace`); receipts and hauls are new
@@ -96,6 +124,21 @@ protocol KitchenAIService {
     func chat(history: [ChatMessage], inventory: String, household: Household) async throws -> String
     /// New: the answer in pieces as they arrive. Each element is the next piece (not the whole text so far).
     func chatStream(history: [ChatMessage], inventory: String, household: Household) -> AsyncThrowingStream<String, Error>
+
+    // MARK: CEO round (KitchenAIShopping.swift has the types and prompts)
+
+    /// Reads a fridge, freezer or pantry from several frames of a short video (JPEGs, oldest first, at most
+    /// `KitchenPrompts.maxVideoFrames`; extra frames are dropped evenly). Items carry brand, variety, confidence and the
+    /// best `frame`; `ScanResult.tip` says when the cook should slow down, add light or get closer. An empty array
+    /// returns the labelled sample (demo) or throws.
+    func scanVideoFrames(_ frames: [Data]) async throws -> ScanResult
+    /// Types and common brands for a generic name ("cheese" → shredded mozzarella, sharp cheddar…; Tillamook, Kraft,
+    /// Publix…), for the stores in `shopping` near its area. No web search: from the model's knowledge.
+    func itemOptions(for name: String, shopping: ShoppingPrefs) async throws -> ItemOptions
+    /// Current prices for `items` at `shopping.activeStores` near `shopping.areaLine`, looked up with web search on the
+    /// stores' own sites. Never invents a price: an item the search could not price comes back `found == false`.
+    /// `PriceReport.recommendation` (computed on the phone) says the cheapest store and the best split.
+    func lookUpPrices(_ items: [PriceLookupItem], shopping: ShoppingPrefs) async throws -> PriceReport
 }
 
 extension KitchenAIService {
@@ -113,6 +156,18 @@ extension KitchenAIService {
             continuation.onTermination = { _ in task.cancel() }
         }
     }
+}
+
+/// Thrown by the default CEO-round methods below, for a `KitchenAIService` (a test fake) that does not implement them.
+struct AIFeatureMissing: LocalizedError, Sendable {
+    var errorDescription: String? { "This needs a newer AI setup. Try again after updating Kitchen Brain." }
+}
+
+extension KitchenAIService {
+    // Defaults so older fakes keep compiling; ClaudeKitchenAI, GeminiKitchenAI and DemoKitchenAI implement all three.
+    func scanVideoFrames(_ frames: [Data]) async throws -> ScanResult { throw AIFeatureMissing() }
+    func itemOptions(for name: String, shopping: ShoppingPrefs) async throws -> ItemOptions { throw AIFeatureMissing() }
+    func lookUpPrices(_ items: [PriceLookupItem], shopping: ShoppingPrefs) async throws -> PriceReport { throw AIFeatureMissing() }
 }
 
 enum KitchenAI {
@@ -207,6 +262,11 @@ enum KitchenPrompts {
             asks.append("Build them around what expires soonest.")
         }
         asks.append("Never plan around food that is past its date.")
+        // What the household eats (CEO round): its cooking history, so ideas learn from it.
+        let memory = KitchenMemory(request: request).promptText
+        if !memory.isEmpty {
+            asks.append(memory)
+        }
         asks.append(request.mood.promptText)
         if !request.avoidTitles.isEmpty {
             // The most recent 60 keep the prompt short; older ones are unlikely to come back anyway.
@@ -284,11 +344,29 @@ enum KitchenPrompts {
     with 0, 0 at the top left; for a receipt, set box to an empty array. \
     Set kind to "receipt" for a store receipt, "haul" for groceries just brought home and laid out, or "fridge" \
     for the inside of a fridge, freezer or pantry. \
+    \(specifics)
     In summary, write one short sentence about what you found.
     """
 
+    /// Shared by the photo and the video scan: be specific about type and brand (CEO round).
+    static let specifics = """
+    Be specific. In variety, write the exact type a shopper would ask for, like "Shredded low-moisture mozzarella", \
+    "Sharp cheddar block", "Large cage-free brown eggs" or "2% reduced-fat milk"; leave it empty when you can't tell. \
+    In brand, write the brand you can read on the package, like "Tillamook" or "Publix"; leave it empty rather than \
+    guess. Set confidence from 0 to 1 for how sure you are of the name and type.
+    """
+
     static var scanSchema: [String: Any] {
-        let item = JSONSchema.object([
+        JSONSchema.object([
+            "items": JSONSchema.array(scanItemSchema(withFrame: false)),
+            "summary": JSONSchema.string(),
+            "kind": JSONSchema.enumeration(["receipt", "haul", "fridge"], "What the photo shows: a store receipt, a grocery haul, or the inside of a fridge or pantry."),
+        ])
+    }
+
+    /// One found item. The video scan adds `frame`, the frame the box belongs to.
+    static func scanItemSchema(withFrame: Bool) -> [String: Any] {
+        var properties: [String: [String: Any]] = [
             "name": JSONSchema.string(),
             "quantity": JSONSchema.number(),
             "unit": JSONSchema.string("e.g. 'lb', 'oz', 'pack', or empty."),
@@ -298,12 +376,14 @@ enum KitchenPrompts {
             "x": JSONSchema.number("Horizontal center of the item in the photo, 0 (left) to 1 (right); -1 for a receipt."),
             "y": JSONSchema.number("Vertical center of the item in the photo, 0 (top) to 1 (bottom); -1 for a receipt."),
             "box": JSONSchema.array(JSONSchema.number(), "[ymin, xmin, ymax, xmax] of the item in the photo, each 0-1000; empty array for receipts"),
-        ])
-        return JSONSchema.object([
-            "items": JSONSchema.array(item),
-            "summary": JSONSchema.string(),
-            "kind": JSONSchema.enumeration(["receipt", "haul", "fridge"], "What the photo shows: a store receipt, a grocery haul, or the inside of a fridge or pantry."),
-        ])
+            "brand": JSONSchema.string("Brand read on the package, or empty."),
+            "variety": JSONSchema.string("Exact type, e.g. 'Large cage-free brown eggs', or empty."),
+            "confidence": JSONSchema.number("0 to 1: how sure you are of the name and type."),
+        ]
+        if withFrame {
+            properties["frame"] = JSONSchema.integer("0-based index of the frame that shows the item best; box is in that frame.")
+        }
+        return JSONSchema.object(properties)
     }
 
     // MARK: Chat
@@ -316,9 +396,16 @@ enum KitchenPrompts {
         \(inventory)
 
         \(household.promptText)
-
+        \(memoryBlock)
         Keep answers short and easy to skim on a phone: a few sentences or a brief list.
         """
+    }
+
+    /// The household's cooking history for the chat (`KitchenMemoryBox.shared`, kept current by MealHistory), with a
+    /// blank line after it; "" when nothing is known yet.
+    private static var memoryBlock: String {
+        let text = KitchenMemoryBox.shared.current.promptText
+        return text.isEmpty ? "" : text + "\n"
     }
 
     // MARK: Reading answers
@@ -406,6 +493,68 @@ struct ClaudeKitchenAI: KitchenAIService {
         let system = KitchenPrompts.chatSystem(inventory: inventory, household: household)
         let messages = Self.chatMessages(history: history) { household.maskingNames(in: $0) }
         return client.stream(system: system, messages: messages, effort: "low", open: open)
+    }
+
+    // MARK: CEO round
+
+    /// One attempt, 60 s: several frames take longer to upload than one photo.
+    func scanVideoFrames(_ frames: [Data]) async throws -> ScanResult {
+        let picked = KitchenPrompts.pickFrames(frames)
+        guard !picked.isEmpty else { throw ClaudeError.emptyResponse }
+        var scanner = client
+        scanner.retries = 0
+        scanner.timeout = 60
+        var blocks = picked.map { ClaudeContent.jpeg($0) }
+        blocks.append(ClaudeContent.text(KitchenPrompts.videoScan(frameCount: picked.count)))
+        let bytes = picked.reduce(0) { $0 + $1.count }
+        let start = Date()
+        do {
+            let result = try await scanner.sendJSON(
+                ScanResult.self,
+                system: KitchenPrompts.system,
+                messages: [ClaudeContent.message(role: "user", blocks: blocks)],
+                schema: KitchenPrompts.videoScanSchema,
+                effort: "low"
+            )
+            logAttempt(start, ScanLog.note(model: scanner.model.rawValue, attempt: 1, bytes: bytes, error: nil))
+            return result
+        } catch {
+            logAttempt(start, ScanLog.note(model: scanner.model.rawValue, attempt: 1, bytes: bytes, error: error))
+            throw error
+        }
+    }
+
+    func itemOptions(for name: String, shopping: ShoppingPrefs) async throws -> ItemOptions {
+        try await client.sendJSON(
+            ItemOptions.self,
+            system: KitchenPrompts.system,
+            messages: [ClaudeContent.message(role: "user", text: KitchenPrompts.itemOptions(for: name, shopping: shopping))],
+            schema: KitchenPrompts.itemOptionsSchema,
+            effort: "low"
+        )
+    }
+
+    /// Web search on, in batches of `KitchenPrompts.priceBatchSize` items (up to `priceSearchesPerBatch` searches
+    /// each), 180 s, one retry for a busy server. A price counts only when the search results back it up.
+    func lookUpPrices(_ items: [PriceLookupItem], shopping: ShoppingPrefs) async throws -> PriceReport {
+        var searcher = client
+        searcher.timeout = 180
+        searcher.retries = 1
+        let configured = searcher
+        return try await KitchenPrompts.checkPrices(
+            items,
+            shopping: shopping,
+            checkedAt: Date(),
+            search: .webSearch,
+            ask: { prompt in
+                try await configured.sendWithWebSearch(
+                    system: KitchenPrompts.priceSystem,
+                    prompt: prompt,
+                    maxUses: KitchenPrompts.priceSearchesPerBatch
+                )
+            },
+            invalidJSON: { ClaudeError.invalidJSON(String(describing: $0)) }
+        )
     }
 
     /// The conversation in the Messages API shape, each message's text passed through `mask` first. The answers shown
@@ -520,6 +669,64 @@ struct GeminiKitchenAI: KitchenAIService {
             return AsyncThrowingStream { $0.finish(throwing: GeminiError.emptyResponse) }
         }
         return client.stream(system: system, contents: contents, thinking: .low, open: open)
+    }
+
+    // MARK: CEO round
+
+    /// One attempt with the chosen model, 60 s, thinking `.minimal`.
+    func scanVideoFrames(_ frames: [Data]) async throws -> ScanResult {
+        let picked = KitchenPrompts.pickFrames(frames)
+        guard !picked.isEmpty else { throw GeminiError.emptyResponse }
+        var parts = picked.map { GeminiContent.jpeg($0) }
+        parts.append(GeminiContent.text(KitchenPrompts.videoScan(frameCount: picked.count)))
+        var scanner = client
+        scanner.retries = 0
+        scanner.timeout = 60
+        let bytes = picked.reduce(0) { $0 + $1.count }
+        let start = Date()
+        do {
+            let result = try await scanner.sendJSON(
+                ScanResult.self,
+                system: KitchenPrompts.system,
+                contents: [GeminiContent.message(role: "user", parts: parts)],
+                schema: KitchenPrompts.videoScanSchema,
+                thinking: .minimal
+            )
+            logAttempt(start, ScanLog.note(model: scanner.model.rawValue, attempt: 1, bytes: bytes, error: nil))
+            return result
+        } catch {
+            logAttempt(start, ScanLog.note(model: scanner.model.rawValue, attempt: 1, bytes: bytes, error: error))
+            throw error
+        }
+    }
+
+    func itemOptions(for name: String, shopping: ShoppingPrefs) async throws -> ItemOptions {
+        try await client.sendJSON(
+            ItemOptions.self,
+            system: KitchenPrompts.system,
+            contents: [GeminiContent.message(role: "user", text: KitchenPrompts.itemOptions(for: name, shopping: shopping))],
+            schema: KitchenPrompts.itemOptionsSchema,
+            thinking: .low
+        )
+    }
+
+    /// Google Search grounding on, in batches of `KitchenPrompts.priceBatchSize` items, 120 s, one retry for a busy
+    /// server. A price counts only when the grounding pages include the store's site.
+    func lookUpPrices(_ items: [PriceLookupItem], shopping: ShoppingPrefs) async throws -> PriceReport {
+        var searcher = client
+        searcher.timeout = 120
+        searcher.retries = 1
+        let configured = searcher
+        return try await KitchenPrompts.checkPrices(
+            items,
+            shopping: shopping,
+            checkedAt: Date(),
+            search: .googleSearch,
+            ask: { prompt in
+                try await configured.sendWithGoogleSearch(system: KitchenPrompts.priceSystem, prompt: prompt)
+            },
+            invalidJSON: { GeminiError.invalidJSON(String(describing: $0)) }
+        )
     }
 
     /// The conversation as Gemini contents, each message's text passed through `mask` first. Gemini calls the

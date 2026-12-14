@@ -6,15 +6,16 @@ import Observation
 /// bar to `tab`. Screens read it as `@Environment(PilotRouter.self) private var router: PilotRouter?`, so every view
 /// still works without one (a preview or a screenshot shot).
 @MainActor @Observable final class PilotRouter {
-    /// The tab on screen. `ContentView` binds `FloatingTabBar` and `TonightView(selection:)` to it.
-    var tab: AppTab = .tonight
-    /// Kitchen "use it" → Tonight opens Ask on this shortcut (6.1). Tonight sets it back to nil once taken.
+    /// The tab on screen. `ContentView` binds `FloatingTabBar` and `RecipesTabView(selection:)` to it.
+    var tab: AppTab = .kitchen
+    /// Kitchen "use it" → Recipes opens Ask on this shortcut (6.1). Recipes sets it back to nil once taken.
     var pendingAsk: AskShortcut? = nil
-    /// Tonight's hero, for Kitchen's use-first line (6.1). Tonight writes it whenever the hero changes.
+    /// Tonight's pick on the Recipes tab, for Kitchen's use-first line (6.1). Recipes writes it whenever the pick changes.
     var tonightPick: RecipeDraft? = nil
     /// Ask and search hide the tab bar (4.1). `ContentView` leaves the bar out of its inset while it is true.
     var hidesTabBar = false
-    /// A poll reminder, or the Tonight poll row, opens the poll on this id (5.7). The screen that opens it sets it back to nil.
+    /// A poll reminder opens the poll on this id (5.7): Plan takes it while the Plan tab shows, Recipes while Recipes shows.
+    /// The screen that opens it sets it back to nil.
     var openPollID: UUID? = nil
     /// Added for the wave-2 brief: a screen asks the root to present `SettingsView()` (a sheet).
     var showsSettings = false

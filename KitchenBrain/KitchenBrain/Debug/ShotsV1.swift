@@ -156,7 +156,7 @@ private struct V1ShotItem {
 /// inset, as ContentView holds them (screens.md 1.4).
 private struct V1TonightShot: View {
     let state: TonightFixedState
-    @State private var tab: AppTab = .tonight
+    @State private var tab: AppTab = .recipes
     @State private var router = PilotRouter()
 
     var body: some View {

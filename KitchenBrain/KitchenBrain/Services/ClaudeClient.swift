@@ -154,6 +154,83 @@ struct ClaudeClient {
         }
     }
 
+    // MARK: Web search (CEO round: store prices)
+
+    /// The server web search tool. The `_20260318` version (dynamic filtering) is the one for these 5.5 models; the
+    /// older `web_search_20250305` is only for models before 4.6.
+    static func webSearchTool(maxUses: Int) -> [String: Any] {
+        ["type": "web_search_20260318", "name": "web_search", "max_uses": maxUses]
+    }
+
+    /// One answer that may search the web (server-side; no client tool loop). No output schema: search answers carry
+    /// citations, so the caller asks for JSON in the prompt and reads it with `KitchenPrompts.decodeLoose`.
+    /// A `pause_turn` (the server's search loop paused) is resumed up to 3 times by sending the paused answer back
+    /// unchanged, with its container. Returns the answer text and the pages the search returned.
+    func sendWithWebSearch(
+        system: String,
+        prompt: String,
+        maxUses: Int = 8,
+        effort: String = "medium",
+        maxTokens: Int = 16000
+    ) async throws -> (text: String, sources: [PriceSource]) {
+        guard !apiKey.isEmpty else { throw ClaudeError.missingAPIKey }
+        var messages: [[String: Any]] = [ClaudeContent.message(role: "user", text: prompt)]
+        var container: String? = nil
+        var texts: [String] = []
+        var sources: [PriceSource] = []
+        for _ in 0..<4 {
+            var body = requestBody(system: system, messages: messages, effort: effort, outputSchema: nil, maxTokens: maxTokens, stream: false)
+            body["tools"] = [Self.webSearchTool(maxUses: maxUses)]
+            if let container {
+                body["container"] = container
+            }
+            let (data, status) = try await perform(try makeRequest(body: body))
+            guard (200..<300).contains(status) else {
+                throw ClaudeError.http(status: status, message: Self.errorMessage(from: data))
+            }
+            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let content = object["content"] as? [[String: Any]] else {
+                throw ClaudeError.emptyResponse
+            }
+            if let id = (object["container"] as? [String: Any])?["id"] as? String {
+                container = id
+            }
+            for block in content {
+                switch block["type"] as? String ?? "" {
+                case "text":
+                    if let text = block["text"] as? String { texts.append(text) }
+                case "web_search_tool_result":
+                    // A success is a list of results; an error is a single object (no prices from it).
+                    for result in block["content"] as? [[String: Any]] ?? [] {
+                        if let url = result["url"] as? String {
+                            sources.append(PriceSource(title: result["title"] as? String ?? "", url: url))
+                        }
+                    }
+                default:
+                    break
+                }
+            }
+            switch object["stop_reason"] as? String ?? "" {
+            case "pause_turn":
+                messages.append(["role": "assistant", "content": content])
+                continue
+            case "refusal":
+                let details = object["stop_details"] as? [String: Any]
+                throw ClaudeError.refused(details?["explanation"] as? String)
+            case "max_tokens":
+                throw ClaudeError.truncated
+            default:
+                let text = texts.joined()
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ClaudeError.emptyResponse }
+                return (text, sources)
+            }
+        }
+        // Still paused after 3 resumes: whatever text there is, or nothing.
+        let text = texts.joined()
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ClaudeError.emptyResponse }
+        return (text, sources)
+    }
+
     // MARK: Streaming (PERF-09)
 
     /// Streams one answer, piece by piece: the request `send` would make, with `"stream": true` and the default output

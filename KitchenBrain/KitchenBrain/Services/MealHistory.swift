@@ -38,6 +38,7 @@ final class MealHistory {
             canSave = false
             noteNotReadable()
         }
+        KitchenMemoryBox.shared.update(records: records)
     }
 
     /// Retries the load after `.notReadableYet` and merges (spec (c4)); does nothing otherwise. ContentView calls it
@@ -105,6 +106,8 @@ final class MealHistory {
     /// Never writes while the file could not be opened (`canSave` false). A failed write keeps everything in memory;
     /// the next change writes the whole list again.
     private func save() {
+        // Every change passes here: keep the AI's picture of how the household eats current (CEO round).
+        KitchenMemoryBox.shared.update(records: records)
         guard canSave else { return }
         try? file.save(records)
     }

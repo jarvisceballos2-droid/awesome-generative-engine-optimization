@@ -50,6 +50,14 @@ enum KitchenStore {
                     }
                     row.photoFileName = photo
                 }
+                // Brand and type only fill blanks: what the cook typed or confirmed is never overwritten.
+                let incoming = items[item]
+                if row.brand.isEmpty, !incoming.brand.isEmpty {
+                    row.brand = incoming.brand
+                }
+                if row.variety.isEmpty, !incoming.variety.isEmpty {
+                    row.variety = incoming.variety
+                }
             case let .insert(item, quantity, expiresOn):
                 let incoming = items[item]
                 context.insert(PantryItem(
@@ -60,7 +68,12 @@ enum KitchenStore {
                     location: incoming.location,
                     expiresOn: expiresOn,
                     notes: incoming.notes ?? "",
-                    photoFileName: incoming.photoFileName
+                    photoFileName: incoming.photoFileName,
+                    brand: incoming.brand.trimmingCharacters(in: .whitespacesAndNewlines),
+                    variety: incoming.variety.trimmingCharacters(in: .whitespacesAndNewlines),
+                    caloriesPer100g: incoming.caloriesPer100g,
+                    caloriesPerUnit: incoming.caloriesPerUnit,
+                    confirmed: incoming.confirmed
                 ))
                 inserted += 1
             }
@@ -85,6 +98,14 @@ enum KitchenStore {
         var addedOn: Date
         var notes: String
         var photoFileName: String?
+        // What the cook knows about the row beyond its name (CEO round). Defaulted, so older callers still compile.
+        var brand: String = ""
+        var variety: String = ""
+        var caloriesPer100g: Double? = nil
+        var caloriesPerUnit: Double? = nil
+        var lastPrice: Double? = nil
+        var lastPriceStore: String = ""
+        var confirmed: Bool = true
     }
 
     /// "We cooked this": deletes the rows `CookedRule.usedUp` picks, saves, and returns them for Undo.
@@ -119,7 +140,14 @@ enum KitchenStore {
                 expiresOn: row.expiresOn,
                 notes: row.notes,
                 addedOn: row.addedOn,
-                photoFileName: row.photoFileName
+                photoFileName: row.photoFileName,
+                brand: row.brand,
+                variety: row.variety,
+                caloriesPer100g: row.caloriesPer100g,
+                caloriesPerUnit: row.caloriesPerUnit,
+                lastPrice: row.lastPrice,
+                lastPriceStore: row.lastPriceStore,
+                confirmed: row.confirmed
             )
             // The raw values exactly as they were, even ones a newer build might not know.
             item.categoryRaw = row.categoryRaw
@@ -186,7 +214,14 @@ enum KitchenStore {
             expiresOn: item.expiresOn,
             addedOn: item.addedOn,
             notes: item.notes,
-            photoFileName: item.photoFileName
+            photoFileName: item.photoFileName,
+            brand: item.brand,
+            variety: item.variety,
+            caloriesPer100g: item.caloriesPer100g,
+            caloriesPerUnit: item.caloriesPerUnit,
+            lastPrice: item.lastPrice,
+            lastPriceStore: item.lastPriceStore,
+            confirmed: item.confirmed
         )
     }
 

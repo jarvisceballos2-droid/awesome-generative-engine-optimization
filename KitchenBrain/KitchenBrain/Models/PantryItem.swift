@@ -16,6 +16,24 @@ final class PantryItem {
     /// SwiftData adds it to an existing store by lightweight migration (spec (c1)).
     var photoFileName: String? = nil
 
+    // CEO round: brands, types, calories, prices and the confirm step. Every one has a default, so SwiftData adds
+    // them to an existing store by lightweight migration and old rows read as confirmed, brand-less items.
+    /// The brand on the package ("Tillamook", "Vital Farms"); "" when unknown.
+    var brand: String = ""
+    /// The exact type ("Shredded low-moisture mozzarella", "Large cage-free brown eggs"); "" when unknown.
+    var variety: String = ""
+    /// Calories per 100 g, from the AI or the package; nil when unknown.
+    var caloriesPer100g: Double? = nil
+    /// Calories per unit (one egg, one slice, one can); nil when unknown.
+    var caloriesPerUnit: Double? = nil
+    /// The last price seen for this item in dollars (from a price check or typed in); nil when unknown.
+    var lastPrice: Double? = nil
+    /// `GroceryStore.rawValue` (or a free store name) where `lastPrice` was seen; "" when unknown.
+    var lastPriceStore: String = ""
+    /// False for items a scan added that the cook has not checked yet ("Is this right?"). Old rows and items added by
+    /// hand are true.
+    var confirmed: Bool = true
+
     init(
         name: String,
         quantity: Double = 1,
@@ -25,7 +43,14 @@ final class PantryItem {
         expiresOn: Date? = nil,
         notes: String = "",
         addedOn: Date = .now,
-        photoFileName: String? = nil
+        photoFileName: String? = nil,
+        brand: String = "",
+        variety: String = "",
+        caloriesPer100g: Double? = nil,
+        caloriesPerUnit: Double? = nil,
+        lastPrice: Double? = nil,
+        lastPriceStore: String = "",
+        confirmed: Bool = true
     ) {
         self.name = name
         self.quantity = quantity
@@ -36,6 +61,13 @@ final class PantryItem {
         self.addedOn = addedOn
         self.notes = notes
         self.photoFileName = photoFileName
+        self.brand = brand
+        self.variety = variety
+        self.caloriesPer100g = caloriesPer100g
+        self.caloriesPerUnit = caloriesPerUnit
+        self.lastPrice = lastPrice
+        self.lastPriceStore = lastPriceStore
+        self.confirmed = confirmed
     }
 
     var category: FoodCategory {
@@ -60,6 +92,15 @@ final class PantryItem {
     var freshness: Freshness { Freshness(daysLeft: daysUntilExpiry) }
 
     var quantityText: String { Quantity.format(quantity, unit: unit) }
+
+    /// The Kitchen tab this item shows under: fridge, freezer or pantry (counter items show with the pantry).
+    var kitchenTab: StorageLocation { location.kitchenTab }
+
+    /// "Tillamook · Medium cheddar", "Vital Farms", "Large brown eggs" or "" (`ItemDetails.line`).
+    var brandLine: String { ItemDetails.line(brand: brand, variety: variety) }
+
+    /// The name with what is known about it, for the AI and for matching: "Cheese (Tillamook, medium cheddar)".
+    var describedName: String { ItemDetails.described(name: name, brand: brand, variety: variety) }
 }
 
 extension Array where Element == PantryItem {
@@ -70,7 +111,7 @@ extension Array where Element == PantryItem {
             (lhs.daysUntilExpiry ?? Int.max) < (rhs.daysUntilExpiry ?? Int.max)
         }
         return ordered.map { item in
-            var line = "- \(item.name) (\(item.quantityText)), \(item.location.label.lowercased())"
+            var line = "- \(item.describedName) (\(item.quantityText)), \(item.location.label.lowercased())"
             if let expiry = item.freshness.promptDescription {
                 line += ", \(expiry)"
             }

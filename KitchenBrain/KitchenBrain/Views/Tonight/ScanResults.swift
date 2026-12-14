@@ -4,6 +4,10 @@
 // At 300: the head, the meta, the crop rail and the key "Add <n> to Kitchen". Opened up (the spec's `.large`): the
 // mode choice and one row per item. The sample fridge opens up straight away, with its banner first. The boxes on
 // the photo are here too (ScanPhotoBoxes).
+//
+// CEO round (package SCAN): this is the confirm step. Every answer opens up straight away; each row shows the brand
+// and type, and items the AI was unsure of say "Check this" until the cook opens them. "Add something it missed"
+// adds a row. A video's advice ("Slow down next time") sits above the list.
 
 import SwiftUI
 import UIKit
@@ -120,8 +124,14 @@ private struct ScanFoundList: View {
                     .padding(.horizontal, PilotLayout.margin)
                     .padding(.bottom, PilotSpace.l)
             }
-            ScanPanelHead(head: ScanText.foundHead(session.items.count), meta: ScanText.foundMeta)
+            ScanPanelHead(head: ScanText.foundHead(session.items.count),
+                          meta: ScanText.confirmMeta(toCheck: session.toCheckCount))
                 .padding(.horizontal, PilotLayout.margin)
+            if let coaching = session.coaching {
+                ScanCoachingNote(text: coaching)
+                    .padding(.horizontal, PilotLayout.margin)
+                    .padding(.top, PilotSpace.m)
+            }
             // The crops start 16 under the meta; the rail is 2 taller on each side for the touch.
             ScanCropRail(session: session)
                 .padding(.top, PilotSpace.l - ScanCropRail.overhang)
@@ -138,10 +148,61 @@ private struct ScanFoundList: View {
                 ScanItemList(session: session)
                     .padding(.horizontal, PilotLayout.margin)
                     .padding(.top, session.isSample ? PilotSpace.margin : PilotSpace.l)
+                Button {
+                    session.addMissed()
+                } label: {
+                    Label {
+                        Text(ScanText.addMissed)
+                    } icon: {
+                        PilotSymbol(.plus)
+                    }
+                }
+                .buttonStyle(.pilotQuiet())
+                .padding(.horizontal, PilotLayout.margin - ScanMetrics.quietInset)
+                .padding(.top, PilotSpace.s)
             }
         }
         .padding(.top, PilotSpace.xl)
         .padding(.bottom, PilotSpace.l)
+    }
+}
+
+/// A video's advice after the scan (the AI's tip, or "too dark"): meta in ink on the surface with a light glyph,
+/// like the sample banner.
+private struct ScanCoachingNote: View {
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: PilotSpace.s) {
+            Image(systemName: "lightbulb")
+                .font(.system(size: 15, weight: .regular))
+                .foregroundStyle(PilotColor.ink2)
+                .accessibilityHidden(true)
+            Text(text)
+                .pilotText(.meta)
+                .foregroundStyle(PilotColor.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, PilotSpace.s10)
+        .padding(.horizontal, PilotSpace.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(PilotRadius.shape(PilotRadius.small).fill(PilotColor.surface))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// "Check this": a small amber dot and the words, under a row the AI was unsure of.
+struct ScanCheckFlag: View {
+    var body: some View {
+        HStack(spacing: PilotSpace.xs) {
+            Circle()
+                .fill(PilotColor.soon)
+                .frame(width: 6, height: 6)
+            Text(ScanText.checkThis)
+                .pilotText(.tagSmall)
+                .foregroundStyle(PilotColor.ink)
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -234,6 +295,7 @@ private struct ScanItemList: View {
                 ScanItemRow(
                     item: item,
                     crop: session.crops[item.id],
+                    needsCheck: session.needsCheck(item),
                     onEdit: { session.edit(item.id) },
                     onToggle: {
                         withAnimation(PilotMotion.gated(PilotMotion.select, effectsOn: effectsOn,
@@ -252,6 +314,8 @@ private struct ScanItemList: View {
 private struct ScanItemRow: View {
     let item: ScannedItem
     let crop: UIImage?
+    /// CEO round: the AI was unsure and the cook has not looked yet.
+    var needsCheck = false
     let onEdit: () -> Void
     let onToggle: () -> Void
 
@@ -266,20 +330,30 @@ private struct ScanItemRow: View {
                             .pilotText(.label)
                             .foregroundStyle(item.include ? PilotColor.ink : PilotColor.ink2)
                             .lineLimit(2)
+                        // CEO round: the brand and type ("Tillamook · Medium cheddar"), or a nudge to add them.
+                        Text(item.brandLine.isEmpty ? ScanText.noBrandYet : item.brandLine)
+                            .pilotText(.meta)
+                            .foregroundStyle(item.brandLine.isEmpty ? PilotColor.ink2 : PilotColor.ink)
+                            .lineLimit(2)
                         // Wraps only after a dot, so "Dairy & Eggs" never splits.
                         Text(ScanText.lineBreakingBetweenParts(item.detailLine))
                             .pilotText(.meta)
                             .foregroundStyle(PilotColor.ink2)
                             .lineLimit(2)
+                        if needsCheck {
+                            ScanCheckFlag()
+                                .padding(.top, PilotSpace.xs)
+                        }
                     }
+                    .padding(.vertical, PilotSpace.s)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(minHeight: ScanItemRow.height)
                 .contentShape(Rectangle())
             }
             .buttonStyle(DimOnPressStyle())
-            .accessibilityLabel(Text(ScanText.spoken(name: item.name, detail: item.detailLine)))
-            .accessibilityHint(Text(ScanText.editHint))
+            .accessibilityLabel(Text(spokenLabel))
+            .accessibilityHint(Text(needsCheck ? ScanText.checkHint : ScanText.editHint))
 
             Button(action: onToggle) {
                 ScanIncludeMark(isOn: item.include)
@@ -294,6 +368,14 @@ private struct ScanItemRow: View {
     }
 
     static let height: CGFloat = 64
+
+    /// "Hot sauce. Check this. 1 bottle. Keeps for months. Pantry Staples." with the brand and type when known.
+    private var spokenLabel: String {
+        let detail = [item.brandLine, needsCheck ? ScanText.checkThis : "", item.detailLine]
+            .filter { !$0.isEmpty }
+            .joined(separator: " \u{00B7} ")
+        return ScanText.spoken(name: item.name, detail: detail)
+    }
 }
 
 /// The row's check: `SelectionCheck` when in; when left out, the same 24 pt circle as a 2 pt ring in the line grey.

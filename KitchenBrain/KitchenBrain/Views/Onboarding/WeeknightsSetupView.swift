@@ -13,11 +13,12 @@ struct WeeknightsSetupView: View {
     @Binding var rules: HouseRules
     /// Skip: the setup ends with what is set.
     let onSkip: () -> Void
-    /// "See tonight's dinner": the setup ends.
+    /// "Continue": on to "Where do you shop?" (CEO round; it used to end the setup).
     let onFinish: () -> Void
 
     var body: some View {
-        SetupPage(bar: .flow(step: 3, of: 3, onSkip: onSkip), key: SetupText.finishKey, onKey: onFinish) {
+        SetupPage(bar: .flow(step: 3, of: FirstRunFlow.stepCount, onSkip: onSkip), key: SetupText.continueKey,
+                  onKey: onFinish) {
             VStack(alignment: .leading, spacing: 0) {
                 SetupHeading(title: SetupText.weeknightTitle, subtitle: SetupText.weeknightSubtitle)
                 timeChips

@@ -15,6 +15,8 @@ import UIKit
 struct GroceryBudgetBlock: View {
     let total: Double
     let budget: Double
+    /// True when `total` comes from today's price check, false for the rough guess (`PriceEstimator`).
+    var checked: Bool = false
     let onChange: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -23,7 +25,7 @@ struct GroceryBudgetBlock: View {
         let metaLine = PilotTextStyle.meta.lineHeight * PilotTextStyle.meta.scale(at: typeSize)
         VStack(alignment: .leading, spacing: PilotSpace.s) {
             HStack(alignment: .center, spacing: PilotSpace.s) {
-                Text(GroceriesText.budgetLine(total: total, budget: budget))
+                Text(GroceriesText.budgetLine(total: total, budget: budget, checked: checked))
                     .pilotText(.meta)
                     .foregroundStyle(PilotColor.ink)
                     .fixedSize(horizontal: false, vertical: true)
@@ -82,6 +84,10 @@ struct GroceryAddField: View {
 struct GroceryListRow: View {
     let name: String
     let detail: String
+    /// CEO round: "Vital Farms · Large brown eggs", shown before the amount; "" when any brand and type will do.
+    var brandLine: String = ""
+    /// CEO round: "In your fridge" when the kitchen already has this item; nil otherwise.
+    var haveTag: String? = nil
     let isChecked: Bool
     let onToggle: () -> Void
     let onRemove: () -> Void
@@ -95,11 +101,16 @@ struct GroceryListRow: View {
             }
             .buttonStyle(DimOnPressStyle())
             VStack(alignment: .leading, spacing: PilotSpace.xxs) {
-                Text(name)
-                    .pilotText(.body)
-                    .foregroundStyle(isChecked ? PilotColor.ink2 : PilotColor.ink)
-                if !detail.isEmpty {
-                    Text(detail)
+                HStack(alignment: .firstTextBaseline, spacing: PilotSpace.s6) {
+                    Text(name)
+                        .pilotText(.body)
+                        .foregroundStyle(isChecked ? PilotColor.ink2 : PilotColor.ink)
+                    if let haveTag, !isChecked {
+                        GroceryTag(text: haveTag)
+                    }
+                }
+                if !shownDetail.isEmpty {
+                    Text(shownDetail)
                         .pilotText(.meta)
                         .foregroundStyle(PilotColor.ink2)
                 }
@@ -112,11 +123,59 @@ struct GroceryListRow: View {
         .frame(minHeight: 52)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(GroceriesText.rowLabel(name: name, detail: detail)))
+        .accessibilityLabel(Text(GroceriesText.rowLabel(name: name, detail: shownDetail,
+                                                        tag: isChecked ? nil : haveTag)))
         .accessibilityValue(Text(isChecked ? GroceriesText.inTheCart : ""))
         .accessibilityAddTraits(isChecked ? [.isButton, .isSelected] : [.isButton])
         .accessibilityAction { onToggle() }
         .accessibilityAction(named: Text(GroceriesText.remove), onRemove)
+    }
+
+    private var shownDetail: String {
+        GroceriesText.rowDetail(brandLine: brandLine, detail: detail)
+    }
+}
+
+// MARK: - "You have this" (CEO round)
+
+/// Shown under the add field when what was typed is already in the kitchen: "You have this" and the tag ("In your
+/// fridge"), the kitchen item ("Large brown eggs, 6 left"), then the small key "Skip" (the item stays off the list)
+/// and the quiet "Add anyway". A surface card, radius 16, at the margins.
+struct GroceryHaveCard: View {
+    let line: String
+    let tag: String
+    let onSkip: () -> Void
+    let onAddAnyway: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: PilotSpace.xxs) {
+                HStack(alignment: .firstTextBaseline, spacing: PilotSpace.s6) {
+                    Text(GroceriesText.youHaveThis)
+                        .pilotText(.label)
+                        .foregroundStyle(PilotColor.ink)
+                    GroceryTag(text: tag, tint: PilotColor.canvas)
+                }
+                Text(line)
+                    .pilotText(.body)
+                    .foregroundStyle(PilotColor.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(GroceriesText.haveLabel(line: line, tag: tag)))
+            HStack(spacing: PilotSpace.s) {
+                Button(GroceriesText.skip, action: onSkip)
+                    .buttonStyle(.pilotKey(.small))
+                Button(GroceriesText.addAnyway, action: onAddAnyway)
+                    .buttonStyle(.pilotQuiet(.small))
+                Spacer(minLength: 0)
+            }
+            .padding(.top, PilotSpace.m)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(PilotSpace.l)
+        .background(PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface))
+        .padding(.horizontal, PilotLayout.margin)
     }
 }
 

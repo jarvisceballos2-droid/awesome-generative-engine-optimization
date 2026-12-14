@@ -69,6 +69,12 @@ enum StorageLocation: String, Codable, CaseIterable, Identifiable {
         case .counter: return "basket"
         }
     }
+
+    /// The Kitchen tab's sections, in order: Fridge · Freezer · Pantry. Counter items show under Pantry.
+    static let kitchenTabs: [StorageLocation] = [.fridge, .freezer, .pantry]
+
+    /// The Kitchen tab this location shows under (`kitchenTabs`): itself, or `.pantry` for the counter.
+    var kitchenTab: StorageLocation { self == .counter ? .pantry : self }
 }
 
 enum MealType: String, CaseIterable, Identifiable {

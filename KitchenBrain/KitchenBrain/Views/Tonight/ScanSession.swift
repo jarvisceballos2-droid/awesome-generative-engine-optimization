@@ -23,9 +23,15 @@ struct ScanPhoto: @unchecked Sendable {
     let source: ScanSource
 }
 
-/// Where a photo came from, so "Choose another" goes back the same way.
+/// Where a photo came from, so "Choose another" goes back the same way. `.video`: a frame of a video scan.
 enum ScanSource: String, Sendable {
-    case camera, library, shot
+    case camera, library, shot, video
+}
+
+/// What one scan sent: one photo, or the frames of one video (oldest first, exactly as sent).
+enum ScanUpload: @unchecked Sendable {
+    case photo(Data)
+    case frames([Data])
 }
 
 /// Why a photo could not be used (7.5).
@@ -34,12 +40,19 @@ enum ScanProblem: Equatable, Sendable {
     case unopenable
     /// The bytes did not become the 1600 px JPEG.
     case unpreparable
+    /// The recording failed, or gave no frame that could be read (CEO round).
+    case unreadableVideo
 
     var meta: String {
         switch self {
         case .unopenable: return ScanText.unopenedMeta
         case .unpreparable: return ScanText.unpreparedMeta
+        case .unreadableVideo: return ScanText.unreadableVideoMeta
         }
+    }
+
+    var head: String {
+        self == .unreadableVideo ? ScanText.videoUnreadHead : ScanText.unopenedHead
     }
 }
 
@@ -112,6 +125,23 @@ private struct ScanCrops: @unchecked Sendable {
     /// DEBUG shots only: a still picture in place of the live camera. Nil in the app.
     private(set) var cameraStill: UIImage?
 
+    // MARK: Video and the confirm step (CEO round, package SCAN)
+
+    /// Video (the default) or one photo. Kept while the cover is open, so Retake comes back to the same choice.
+    private(set) var captureMode: ScanCaptureMode = .video
+    /// True while the camera records a video (the stage stays `.camera`).
+    private(set) var isRecording = false
+    /// True from the end of a recording to the end of its scan: the panels speak of frames and shelves.
+    private(set) var isVideoScan = false
+    /// The video's frames as sent, oldest first; empty for a photo.
+    private(set) var videoFrames: [Data] = []
+    /// The frame behind the panel, an index in `videoFrames`; its boxes are the ones drawn.
+    private(set) var coverFrame = 0
+    /// One line of advice after a video (the AI's tip, or "too dark" from the frames); nil when all was fine.
+    private(set) var coaching: String?
+    /// Flagged items the cook opened or changed: no longer "Check this", and added as confirmed.
+    private(set) var checked: Set<UUID> = []
+
     // Presentations, bound by ScanGroceriesView.
     var isShowingLibrary = false
     var isShowingSettings = false
@@ -130,6 +160,14 @@ private struct ScanCrops: @unchecked Sendable {
     @ObservationIgnored private var cropping: Task<Void, Never>?
     /// Bumped by every new photo, Try again, Stop, Retake, the sample and Close; late answers compare against it.
     @ObservationIgnored private var attempt = 0
+    /// What the last scan sent, so Try again sends the same bytes (a photo or a video's frames).
+    @ObservationIgnored private var lastUpload: ScanUpload?
+    /// The cover closed: a recording that finishes after that is thrown away.
+    @ObservationIgnored private var isClosed = false
+    /// The kept frames were mostly dark.
+    @ObservationIgnored private var clipIsDark = false
+    /// The item the editor was last opened on, for `editorClosed()`.
+    @ObservationIgnored private var lastEdited: UUID?
     /// When the cook took or picked the photo (PERF-16 `scan.total`); nil once that scan is logged.
     @ObservationIgnored private var startedAt: Date?
     @ObservationIgnored private var lastSource: ScanSource = .camera
@@ -155,6 +193,17 @@ private struct ScanCrops: @unchecked Sendable {
 
     var isSample: Bool { result?.isSample ?? false }
     var includedCount: Int { items.filter(\.include).count }
+    /// Included items still flagged "Check this".
+    var toCheckCount: Int { ScanConfirmRule.toCheck(items, checked: checked) }
+
+    /// True when the row should say "Check this".
+    func needsCheck(_ item: ScannedItem) -> Bool { ScanConfirmRule.needsCheck(item, checked: checked) }
+
+    /// The items whose boxes belong on the photo behind the panel: all of a photo's, a video's on the cover frame.
+    var boxedItems: [ScannedItem] {
+        guard !videoFrames.isEmpty else { return items }
+        return items.filter { ScanMerge.frameIndex(of: $0, frameCount: videoFrames.count) == coverFrame }
+    }
 
     /// The live camera fills the screen: the camera stage, and from the shutter until the photo is ready.
     var showsCamera: Bool {
@@ -240,6 +289,7 @@ private struct ScanCrops: @unchecked Sendable {
         clearScan()
         photo = nil
         capturing = true
+        isVideoScan = false
         lastSource = .camera
         startedAt = Date()
         phase = .preparing
@@ -273,6 +323,113 @@ private struct ScanCrops: @unchecked Sendable {
         isShowingLibrary = true
     }
 
+    // MARK: Video (CEO round, package SCAN)
+
+    /// The Video / Photo switch on the camera.
+    func setCaptureMode(_ newMode: ScanCaptureMode) {
+        guard !isRecording, stage == .camera else { return }
+        captureMode = newMode
+    }
+
+    /// The camera started recording: anything from an earlier scan is cleared.
+    func recordingStarted() {
+        guard stage == .camera else { return }
+        endWork()
+        clearScan()
+        photo = nil
+        isRecording = true
+    }
+
+    /// The recording ended (on Stop, or on its own at 20 s): pick the frames off main, then send them. `url` is nil
+    /// when the recording failed. The file is deleted once its frames are read.
+    func videoFinished(_ url: URL?) {
+        isRecording = false
+        guard !isClosed, stage == .camera else {
+            ScanVideoFrames.discard(url)
+            return
+        }
+        endWork()
+        clearScan()
+        photo = nil
+        capturing = true
+        isVideoScan = true
+        lastSource = .video
+        startedAt = Date()
+        phase = .preparing
+        let mine = attempt
+        guard let url else {
+            photoFailed(.unreadableVideo)
+            return
+        }
+        work = Task { [weak self] in
+            await self?.prepareVideo(url, attempt: mine)
+        }
+    }
+
+    /// `ScanVideoFrames.extract` in a detached task that stops with this one (Stop, Retake, Close); PerfLog
+    /// "scan.frames".
+    private func prepareVideo(_ url: URL, attempt mine: Int) async {
+        let begin = Date()
+        let picking = Task.detached(priority: .userInitiated) { () -> ScanVideoClip? in
+            let clip = await ScanVideoFrames.extract(from: url)
+            ScanVideoFrames.discard(url)
+            return clip
+        }
+        let clip = await withTaskCancellationHandler {
+            await picking.value
+        } onCancel: {
+            picking.cancel()
+        }
+        guard mine == attempt, !Task.isCancelled else { return }
+        let note = clip.map { "\($0.frames.count) frames from \(Int($0.seconds)) s" } ?? "failed"
+        PerfLog.shared.log("scan.frames", since: begin, note: note)
+        guard let clip else {
+            photoFailed(.unreadableVideo)
+            return
+        }
+        videoFrames = clip.frames
+        coverFrame = clip.coverIndex
+        clipIsDark = clip.isDark
+        photo = ScanPhoto(jpeg: clip.frames[clip.coverIndex], image: clip.cover, source: .video)
+        capturing = false
+        await send(.frames(clip.frames), attempt: mine)
+    }
+
+    // MARK: The confirm step (CEO round, package SCAN)
+
+    /// "Add something it missed": a blank row, opened in the editor at once. From "Nothing found" too.
+    func addMissed() {
+        guard stage == .found || stage == .nothingFound, !isSaving else { return }
+        if result == nil { result = ScanResult(items: [], summary: "", kind: "fridge") }
+        let item = ScanConfirmRule.blankItem()
+        items.append(item)
+        checked.insert(item.id)
+        stage = .found
+        showsAllItems = true
+        edit(item.id)
+    }
+
+    /// Takes the item out of this scan (the editor's "Remove from this scan").
+    func remove(_ id: UUID) {
+        items.removeAll { $0.id == id }
+        checked.remove(id)
+        if editing?.id == id { editing = nil }
+        Effects.play(.light)
+    }
+
+    /// The editor closed: the item counts as checked; a row the cook added but never named goes away.
+    func editorClosed() {
+        guard let id = lastEdited else { return }
+        lastEdited = nil
+        guard let item = item(id) else { return }
+        if Self.trimmed(item.name).isEmpty {
+            items.removeAll { $0.id == id }
+            checked.remove(id)
+        } else {
+            checked.insert(id)
+        }
+    }
+
     // MARK: The library (spec (h5) step 3, KB-16)
 
     /// The PhotosPicker's onChange. The phase is `.loadingPhoto` before `loadTransferable` is awaited (KB-16), and
@@ -284,6 +441,7 @@ private struct ScanCrops: @unchecked Sendable {
         photo = nil
         capturing = false
         lastSource = .library
+        isVideoScan = false
         startedAt = Date()
         phase = .loadingPhoto
         let mine = attempt
@@ -319,11 +477,13 @@ private struct ScanCrops: @unchecked Sendable {
         }
         photo = made
         capturing = false
-        await send(made.jpeg, attempt: mine)
+        await send(.photo(made.jpeg), attempt: mine)
     }
 
-    /// Sends `jpeg` inside the 45 s deadline (PERF-03), unless there is no key: then nothing is sent (7.3, KB-01).
-    private func send(_ jpeg: Data, attempt mine: Int) async {
+    /// Sends the photo inside the 45 s deadline (PERF-03), or a video's frames inside 75 s, unless there is no key:
+    /// then nothing is sent (7.3, KB-01).
+    private func send(_ upload: ScanUpload, attempt mine: Int) async {
+        lastUpload = upload
         let lookup = keyLookup ?? lookUpKey()
         keyLookup = lookup
         let usingDemo = await lookup.value
@@ -335,8 +495,16 @@ private struct ScanCrops: @unchecked Sendable {
         phase = .sending
         startClock(attempt: mine)
         do {
-            let answer = try await AIDeadline.run(seconds: ScanTiming.deadline) {
-                try await KitchenAI.make().scanGroceries(jpeg: jpeg)
+            let answer: ScanResult
+            switch upload {
+            case .photo(let jpeg):
+                answer = try await AIDeadline.run(seconds: ScanTiming.deadline) {
+                    try await KitchenAI.make().scanGroceries(jpeg: jpeg)
+                }
+            case .frames(let frames):
+                answer = try await AIDeadline.run(seconds: ScanVideoTiming.deadline) {
+                    try await KitchenAI.make().scanVideoFrames(frames)
+                }
             }
             guard mine == attempt, !Task.isCancelled else { return }
             clock?.cancel()
@@ -344,7 +512,7 @@ private struct ScanCrops: @unchecked Sendable {
             // As before the redesign: a real answer counts (a no-op while `Membership.demoAllAccess`, KB-20).
             Membership.shared.charge(.photoScan)
             logTotal(answer.items.isEmpty ? "nothing found" : "found \(answer.items.count)")
-            show(answer, jpeg: jpeg, attempt: mine)
+            show(answer, upload: upload, attempt: mine)
         } catch {
             // Stop, Retake, Close or a newer try own the screen now.
             guard mine == attempt else { return }
@@ -388,38 +556,77 @@ private struct ScanCrops: @unchecked Sendable {
     // MARK: The answer (7.4, spec (h5) step 8, (f7))
 
     private func show(_ answer: ScanResult, jpeg: Data?, attempt mine: Int) {
+        show(answer, upload: jpeg.map { ScanUpload.photo($0) }, attempt: mine)
+    }
+
+    /// CEO round: the answer opens as the confirm step (the list, opened up), with one row per thing
+    /// (`ScanMerge`: a video can show the same pack in two frames), and the video's advice above it.
+    private func show(_ answer: ScanResult, upload: ScanUpload?, attempt mine: Int) {
         result = answer
-        items = answer.items
+        items = ScanMerge.merged(answer.items)
         crops = [:]
         cropNames = [:]
+        checked = []
+        coaching = answer.coaching ?? (isVideoScan && clipIsDark ? ScanText.videoTooDark : nil)
         // 7.4: `.replace` for a fridge photo, else `.add`. The sample always adds: it only puts in new rows
         // (`ScanSampleRule`), so it has no mode choice.
         mode = answer.isFridgePhoto && !answer.isSample ? .replace : .add
-        showsAllItems = answer.isSample
-        guard !answer.items.isEmpty else {
+        showsAllItems = true
+        guard !items.isEmpty else {
             stage = .nothingFound
             Effects.play(.error)
             return
         }
         stage = .found
         if !answer.isSample { Effects.play(.success) }
-        if let jpeg { cutCrops(from: jpeg, items: answer.items, attempt: mine) }
+        switch upload {
+        case .photo(let jpeg):
+            cutCrops(from: [jpeg], items: items, attempt: mine)
+        case .frames(let frames):
+            cutCrops(from: frames, items: items, attempt: mine)
+            showCover(ScanMerge.coverFrame(items, frameCount: frames.count), of: frames, attempt: mine)
+        case nil:
+            break
+        }
+    }
+
+    /// Puts the frame that shows the most finds behind the panel, decoded off main.
+    private func showCover(_ index: Int, of frames: [Data], attempt mine: Int) {
+        guard index != coverFrame, index >= 0, index < frames.count else { return }
+        let jpeg = frames[index]
+        let pixels = CGFloat(ScanVideoTiming.framePixels)
+        Task { [weak self] in
+            let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                ImagePrep.thumbnail(jpeg, maxPixel: pixels)
+            }.value
+            guard let self, mine == self.attempt, let image else { return }
+            self.coverFrame = index
+            self.photo = ScanPhoto(jpeg: jpeg, image: image, source: .video)
+        }
     }
 
     /// `ItemCropper`, the crop files and the 120 px decode, detached ((f7), (h6)). The rows show at once; the crops
     /// fade in. Each crop is saved with `ItemPhotoStore` as soon as it is cut, so "Add" writes no file before the
     /// cover closes (spec (h7)).
-    private func cutCrops(from jpeg: Data, items found: [ScannedItem], attempt mine: Int) {
-        let boxed = found.filter { $0.cropRect != nil }
-        guard !boxed.isEmpty else { return }
+    /// `jpegs` is one photo, or a video's frames: each item is cut from the frame its box belongs to
+    /// (`ScanMerge.frameIndex`).
+    private func cutCrops(from jpegs: [Data], items found: [ScannedItem], attempt mine: Int) {
+        var groups: [Int: [ScannedItem]] = [:]
+        for item in found where item.cropRect != nil {
+            guard let frame = ScanMerge.frameIndex(of: item, frameCount: jpegs.count) else { continue }
+            groups[frame, default: []].append(item)
+        }
+        guard !groups.isEmpty else { return }
         let pixels = CGFloat(ScanTiming.cropPixels)
         cropping?.cancel()
         let making: Task<ScanCrops, Never> = Task.detached(priority: .userInitiated) { () -> ScanCrops in
             var crops = ScanCrops()
             let store = ItemPhotoStore.shared
-            for (id, data) in ItemCropper.crops(fromJPEG: jpeg, items: boxed) {
-                if let name = try? store.save(data) { crops.names[id] = name }
-                if let image = ImagePrep.thumbnail(data, maxPixel: pixels) { crops.images[id] = image }
+            for (frame, boxed) in groups {
+                for (id, data) in ItemCropper.crops(fromJPEG: jpegs[frame], items: boxed) {
+                    if let name = try? store.save(data) { crops.names[id] = name }
+                    if let image = ImagePrep.thumbnail(data, maxPixel: pixels) { crops.images[id] = image }
+                }
             }
             return crops
         }
@@ -442,9 +649,12 @@ private struct ScanCrops: @unchecked Sendable {
     func update(_ item: ScannedItem) {
         guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
         items[index] = item
+        // A change is the cook's word on it: no longer "Check this".
+        checked.insert(item.id)
     }
 
     func edit(_ id: UUID) {
+        lastEdited = id
         editing = ScanEditTarget(id: id)
     }
 
@@ -507,7 +717,12 @@ private struct ScanCrops: @unchecked Sendable {
                 location: item.storage,
                 shelfLifeDays: item.shelfLifeDays > 0 ? item.shelfLifeDays : nil,
                 photoFileName: names[item.id],
-                notes: sample ? "Sample" : nil
+                notes: sample ? "Sample" : nil,
+                brand: Self.trimmed(item.brand ?? ""),
+                variety: Self.trimmed(item.variety ?? ""),
+                // CEO round: the confirm step is the cook's word. Only a flagged item the cook never opened stays
+                // unconfirmed, so the Kitchen tab can still ask "Is this right?" about it.
+                confirmed: ScanConfirmRule.confirmed(item, checked: checked, sample: sample)
             )
         }
         // One fetch and one save for the batch; a replaced row's old crop goes once that save lands (spec (d8)).
@@ -555,7 +770,12 @@ private struct ScanCrops: @unchecked Sendable {
 
     /// Try again: the same JPEG, no new encode (KB-07). With no photo yet, Retake.
     func retry() {
-        guard let photo else {
+        let upload: ScanUpload
+        if let lastUpload {
+            upload = lastUpload
+        } else if let photo {
+            upload = .photo(photo.jpeg)
+        } else {
             retake()
             return
         }
@@ -565,7 +785,7 @@ private struct ScanCrops: @unchecked Sendable {
         phase = .sending
         let mine = attempt
         work = Task { [weak self] in
-            await self?.send(photo.jpeg, attempt: mine)
+            await self?.send(upload, attempt: mine)
         }
     }
 
@@ -574,6 +794,9 @@ private struct ScanCrops: @unchecked Sendable {
         endWork()
         clearScan()
         capturing = false
+        isVideoScan = false
+        videoFrames = []
+        lastUpload = nil
         openCamera()
     }
 
@@ -587,17 +810,25 @@ private struct ScanCrops: @unchecked Sendable {
     }
 
     func chooseFromPhotos() {
+        captureMode = .photo
         isShowingLibrary = true
     }
 
     /// "Try the sample fridge" (7.4, KB-01): `DemoKitchenAI.sampleScan`, offline, with or without a key. It never
     /// makes an AI client and never sends anything.
+    ///
+    /// CEO round: from Video, the sample "video" (`DemoShoppingData.videoScan`: brands, types, one item to check and
+    /// a tip), so the confirm step shows what it does.
     func runSample() {
         endWork()
         capturing = false
         isShowingLibrary = false
+        isVideoScan = false
+        videoFrames = []
+        lastUpload = nil
         startedAt = nil
-        show(DemoKitchenAI.sampleScan, jpeg: nil, attempt: attempt)
+        let sample = captureMode == .video ? DemoShoppingData.videoScan : DemoKitchenAI.sampleScan
+        show(sample, upload: nil, attempt: attempt)
     }
 
     func openSettings() {
@@ -618,6 +849,8 @@ private struct ScanCrops: @unchecked Sendable {
     /// The cover closed: everything in flight stops (7.2 "Closing the cover at any point cancels too", PERF-03).
     func cancel() {
         let wasWorking = phase != nil
+        isClosed = true
+        isRecording = false
         endWork()
         capturing = false
         if wasWorking { logTotal("closed") }
@@ -642,6 +875,8 @@ private struct ScanCrops: @unchecked Sendable {
         cropNames = [:]
         showsAllItems = false
         editing = nil
+        checked = []
+        coaching = nil
     }
 
     private func showNeedsKey() {
@@ -659,7 +894,11 @@ private struct ScanCrops: @unchecked Sendable {
     private func photoFailed(_ problem: ScanProblem) {
         capturing = false
         stage = .photoProblem(problem)
-        logTotal(problem == .unopenable ? "photo not opened" : "photo not prepared")
+        switch problem {
+        case .unopenable: logTotal("photo not opened")
+        case .unpreparable: logTotal("photo not prepared")
+        case .unreadableVideo: logTotal("video not read")
+        }
         Effects.play(.error)
     }
 

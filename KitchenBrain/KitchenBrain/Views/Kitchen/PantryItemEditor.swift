@@ -7,6 +7,9 @@
 //   name and unit (KB-13).
 // - "Save": the fields go onto the row, then one save.
 // - Close with changes asks "Discard changes?"; a swipe down is held while there are changes.
+// - CEO round: "Brand and type" (typed, or picked in "Which eggs?", KitchenOptionsSheet), calories per item and per
+//   100 g, and the last price with the store it was seen at. Saving checks the item (`confirmed`), so the Kitchen's
+//   "Is this right?" lets it go.
 // - "Remove from kitchen" asks "Remove <name>?". The row goes once the sheet has closed: Kitchen removes it with its
 //   Undo toast (`onRemove`); without Kitchen the editor deletes it and its photo itself.
 //
@@ -27,6 +30,12 @@ struct PantryItemEditor: View {
 
     @State private var draft: KitchenItemDraft
     @State private var start: KitchenItemDraft
+    /// Brand, type, calories and price, as typed (CEO round); compared with `startExtras` for "Discard changes?".
+    @State private var extras: KitchenItemExtras
+    @State private var startExtras: KitchenItemExtras
+    @State private var choosingOptions = false
+    /// The cook's stores (Settings), for "Bought at".
+    private let stores: [GroceryStore]
     @State private var confirmingDiscard = false
     @State private var confirmingRemove = false
     @State private var removing = false
@@ -58,10 +67,14 @@ struct PantryItemEditor: View {
         }
         _draft = State(initialValue: first)
         _start = State(initialValue: first)
+        let more = item.map(KitchenItemExtras.init(item:)) ?? KitchenItemExtras()
+        _extras = State(initialValue: more)
+        _startExtras = State(initialValue: more)
+        stores = ShoppingPrefs.current().activeStores
     }
 
     private var isNew: Bool { item == nil }
-    private var hasChanges: Bool { draft.hasChanges(from: start) }
+    private var hasChanges: Bool { draft.hasChanges(from: start) || extras != startExtras }
     private var title: String {
         isNew ? KitchenText.addTitle : (start.trimmedName.isEmpty ? KitchenText.addTitle : start.trimmedName)
     }
@@ -97,6 +110,9 @@ struct PantryItemEditor: View {
         .onDisappear {
             if removing { finishRemoval() }
         }
+        .sheet(isPresented: $choosingOptions) {
+            KitchenOptionsSheet(pick: currentPick, mode: .choose(onChoose: { pick in usePick(pick) }))
+        }
         .presentationDetents([.large])
         .pilotSheet()
     }
@@ -112,11 +128,17 @@ struct PantryItemEditor: View {
             ScanEditorSection(label: KitchenText.nameLabel, labelIsSpoken: false) { nameField }
             ScanEditorSection(label: KitchenText.amountLabel, labelIsSpoken: false) { amountRow }
                 .padding(.top, PilotSpace.margin)
+            ScanEditorSection(label: KitchenHomeText.brandTypeLabel, labelIsSpoken: true) { brandRows }
+                .padding(.top, PilotSpace.margin)
             ScanEditorSection(label: KitchenText.categoryLabel, labelIsSpoken: true) { categoryChips }
                 .padding(.top, PilotSpace.margin)
             ScanEditorSection(label: KitchenText.storedInLabel, labelIsSpoken: true) { placeChips }
                 .padding(.top, PilotSpace.margin)
             ScanEditorSection(label: KitchenText.goodUntilLabel, labelIsSpoken: false) { dateRow }
+                .padding(.top, PilotSpace.margin)
+            ScanEditorSection(label: KitchenHomeText.caloriesLabel, labelIsSpoken: true) { caloriesRow }
+                .padding(.top, PilotSpace.margin)
+            ScanEditorSection(label: KitchenHomeText.priceLabel, labelIsSpoken: true) { priceRows }
                 .padding(.top, PilotSpace.margin)
             ScanEditorSection(label: KitchenText.notesLabel, labelIsSpoken: false) {
                 KitchenNotesField(title: KitchenText.notesLabel, prompt: KitchenText.notesPlaceholder, text: $draft.notes)
@@ -168,6 +190,78 @@ struct PantryItemEditor: View {
             .focused($focus, equals: .unit)
             .submitLabel(.done)
             .onSubmit { focus = nil }
+    }
+
+    /// The brand and the type, each its own field, then "Show types and brands" (the picker, with the AI's list when
+    /// there is a key).
+    private var brandRows: some View {
+        VStack(alignment: .leading, spacing: PilotSpace.s) {
+            ScanEditorField(title: KitchenHomeText.brandLabel, prompt: KitchenHomeText.brandPrompt, text: $extras.brand)
+                .focused($focus, equals: .brand)
+                .submitLabel(.next)
+                .onSubmit { focus = .variety }
+            ScanEditorField(title: KitchenHomeText.typeLabel, prompt: KitchenHomeText.varietyPrompt,
+                            text: $extras.variety)
+                .focused($focus, equals: .variety)
+                .submitLabel(.done)
+                .onSubmit { focus = nil }
+            Button(KitchenHomeText.showTypes) {
+                focus = nil
+                choosingOptions = true
+            }
+            .buttonStyle(.pilotQuiet(.small))
+            .padding(.leading, -PilotSpace.m)
+            .disabled(draft.trimmedName.isEmpty)
+        }
+    }
+
+    /// Calories per item and per 100 g, side by side (stacked at accessibility sizes). Numbers only.
+    private var caloriesRow: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: PilotSpace.s))
+            : AnyLayout(HStackLayout(spacing: PilotSpace.m))
+        return layout {
+            ScanEditorField(title: KitchenHomeText.perItemTitle, prompt: KitchenHomeText.perItemPrompt,
+                            text: $extras.caloriesPerUnit)
+                .keyboardType(.decimalPad)
+                .focused($focus, equals: .calories)
+            ScanEditorField(title: KitchenHomeText.per100Title, prompt: KitchenHomeText.per100Prompt,
+                            text: $extras.caloriesPer100g)
+                .keyboardType(.decimalPad)
+                .focused($focus, equals: .calories100)
+        }
+    }
+
+    /// The last price in dollars, then the store it was seen at (the cook's stores as chips; one, or none).
+    private var priceRows: some View {
+        VStack(alignment: .leading, spacing: PilotSpace.s) {
+            ScanEditorField(title: KitchenHomeText.priceTitle, prompt: KitchenHomeText.pricePrompt, text: $extras.price)
+                .keyboardType(.decimalPad)
+                .focused($focus, equals: .price)
+            Text(KitchenHomeText.storeLabel)
+                .pilotText(.meta)
+                .foregroundStyle(PilotColor.ink2)
+                .padding(.top, PilotSpace.xs)
+            PilotFlowLayout(spacing: PilotSpace.s, lineSpacing: PilotSpace.s) {
+                ForEach(storeChoices, id: \.self) { raw in
+                    PilotChip(storeName(raw), isOn: extras.store == raw) {
+                        extras.store = extras.store == raw ? "" : raw
+                    }
+                }
+            }
+        }
+    }
+
+    /// The cook's stores by raw value, and the saved store when it is not one of them.
+    private var storeChoices: [String] {
+        var raws = stores.map(\.rawValue)
+        let saved = extras.store.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !saved.isEmpty, !raws.contains(saved) { raws.append(saved) }
+        return raws
+    }
+
+    private func storeName(_ raw: String) -> String {
+        GroceryStore(rawValue: raw)?.name ?? GroceryStore(loose: raw)?.name ?? raw
     }
 
     /// Single select (6.3). The chip plays its own selection haptic.
@@ -244,6 +338,30 @@ struct PantryItemEditor: View {
         Binding(get: { draft.date }, set: { draft.pickDate($0) })
     }
 
+    // MARK: Types and brands
+
+    /// What the picker starts from: the name, amount, place, and the brand and type typed so far.
+    private var currentPick: KitchenPick {
+        KitchenPick(name: draft.trimmedName, quantity: draft.quantity, unit: ScanEditSteps.trimmed(draft.unit),
+                    category: draft.category, location: draft.location,
+                    brand: ScanEditSteps.trimmed(extras.brand), variety: ScanEditSteps.trimmed(extras.variety))
+    }
+
+    /// The picker's choice onto the fields. A chosen type also sets the kind of food and where it keeps, and fills
+    /// the calories (unless typed already) and an empty unit.
+    private func usePick(_ pick: KitchenPick) {
+        extras.brand = pick.brand
+        extras.variety = pick.variety
+        draft.quantity = pick.quantity
+        if !pick.unit.isEmpty { draft.unit = pick.unit }
+        if !pick.variety.isEmpty {
+            if pick.category != draft.category { draft.pickCategory(pick.category, now: Date()) }
+            if pick.location.kitchenTab != draft.location.kitchenTab { draft.pickPlace(pick.location) }
+        }
+        if extras.caloriesPerUnit.isEmpty { extras.caloriesPerUnit = KitchenHomeText.field(pick.caloriesPerUnit) }
+        if extras.caloriesPer100g.isEmpty { extras.caloriesPer100g = KitchenHomeText.field(pick.caloriesPer100g) }
+    }
+
     // MARK: Actions
 
     private func close() {
@@ -265,28 +383,41 @@ struct PantryItemEditor: View {
             item.location = draft.location
             item.expiresOn = draft.expiresOn
             item.notes = ScanEditSteps.trimmed(draft.notes)
+            extras.apply(to: item)
+            // Saving is the cook's check: "Is this right?" lets it go.
+            item.confirmed = true
             try? context.save()
         } else {
             let now = Date()
-            let incoming = draft.incoming(now: now)
+            var incoming = draft.incoming(now: now)
+            incoming.brand = ScanEditSteps.trimmed(extras.brand)
+            incoming.variety = ScanEditSteps.trimmed(extras.variety)
+            incoming.caloriesPerUnit = KitchenHomeText.number(extras.caloriesPerUnit)
+            incoming.caloriesPer100g = KitchenHomeText.number(extras.caloriesPer100g)
             // stock fetches once and saves once (PERF-12), merging a row of the same name and unit (KB-13).
             KitchenStore.stock([incoming], mode: .add, in: context)
-            if let day = draft.dateAfterStock(now: now) {
-                putDate(day, onRowFor: incoming)
-            }
+            finishRow(for: incoming, date: draft.dateAfterStock(now: now))
             onAdded?(incoming.name)
         }
         dismiss()
     }
 
-    /// A date of today or earlier, which `StockIncoming` cannot carry: the earlier of the row's date and this one.
-    private func putDate(_ day: Date, onRowFor incoming: StockIncoming) {
+    /// What `StockIncoming` cannot carry, put on the row after `stock`: a date of today or earlier (the earlier of the
+    /// row's date and this one) and the last price with its store. Nothing to put, nothing fetched.
+    private func finishRow(for incoming: StockIncoming, date day: Date?) {
+        let price = KitchenHomeText.number(extras.price)
+        let store = ScanEditSteps.trimmed(extras.store)
+        guard day != nil || price != nil || !store.isEmpty else { return }
         let name = KitchenText.folded(incoming.name)
         let unit = KitchenText.folded(incoming.unit)
         guard let rows = try? context.fetch(FetchDescriptor<PantryItem>()),
               let row = rows.first(where: { KitchenText.folded($0.name) == name && KitchenText.folded($0.unit) == unit })
         else { return }
-        row.expiresOn = row.expiresOn.map { min($0, day) } ?? day
+        if let day {
+            row.expiresOn = row.expiresOn.map { min($0, day) } ?? day
+        }
+        if let price { row.lastPrice = price }
+        if !store.isEmpty { row.lastPriceStore = store }
         try? context.save()
     }
 
@@ -310,7 +441,39 @@ struct PantryItemEditor: View {
 
 /// The editor's text fields, in order.
 enum KitchenEditorField: Hashable {
-    case name, unit, notes
+    case name, unit, brand, variety, calories, calories100, price, notes
+}
+
+/// The editor's CEO-round fields as typed: numbers stay text until Save, so a half-typed "3." is never lost.
+struct KitchenItemExtras: Equatable {
+    var brand = ""
+    var variety = ""
+    var caloriesPerUnit = ""
+    var caloriesPer100g = ""
+    var price = ""
+    /// `GroceryStore.rawValue`, a free store name, or "".
+    var store = ""
+
+    init() {}
+
+    init(item: PantryItem) {
+        brand = item.brand
+        variety = item.variety
+        caloriesPerUnit = KitchenHomeText.field(item.caloriesPerUnit)
+        caloriesPer100g = KitchenHomeText.field(item.caloriesPer100g)
+        price = KitchenHomeText.field(item.lastPrice)
+        store = item.lastPriceStore
+    }
+
+    /// Onto the row. A cleared number field clears the number.
+    func apply(to item: PantryItem) {
+        item.brand = ScanEditSteps.trimmed(brand)
+        item.variety = ScanEditSteps.trimmed(variety)
+        item.caloriesPerUnit = KitchenHomeText.number(caloriesPerUnit)
+        item.caloriesPer100g = KitchenHomeText.number(caloriesPer100g)
+        item.lastPrice = KitchenHomeText.number(price)
+        item.lastPriceStore = ScanEditSteps.trimmed(store)
+    }
 }
 
 // MARK: - Pieces

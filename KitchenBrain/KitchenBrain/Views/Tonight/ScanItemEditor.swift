@@ -7,6 +7,10 @@
 //
 // DECISION (V2): `[.medium, .large]` (`.large` only at accessibility sizes), so the keyboard and the category chips
 // always have room; at `.medium` the name, the amount and "Good for" show above the key, the chips just below.
+//
+// CEO round (package SCAN): this is where the confirm step fixes an item. It adds the type and the brand (typed, or
+// picked from common ones for the cook's stores: `itemOptions`, the demo's built-in answers without a key) and
+// "Remove from this scan".
 
 import SwiftUI
 import UIKit
@@ -18,20 +22,25 @@ struct ScanItemEditor: View {
     let crop: UIImage?
     /// Every change, with the name and unit trimmed.
     let onUpdate: (ScannedItem) -> Void
+    /// "Remove from this scan"; nil hides it.
+    var onRemove: (() -> Void)? = nil
 
     @State private var draft: ScannedItem
+    @State private var options: ScanOptionsState = .idle
     @FocusState private var focus: Field?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private enum Field: Hashable {
-        case name, unit
+        case name, type, brand, unit
     }
 
-    init(item: ScannedItem, crop: UIImage?, onUpdate: @escaping (ScannedItem) -> Void) {
+    init(item: ScannedItem, crop: UIImage?, onUpdate: @escaping (ScannedItem) -> Void,
+         onRemove: (() -> Void)? = nil) {
         self.item = item
         self.crop = crop
         self.onUpdate = onUpdate
+        self.onRemove = onRemove
         _draft = State(initialValue: item)
     }
 
@@ -43,12 +52,33 @@ struct ScanItemEditor: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ScanEditorSection(label: ScanText.nameLabel, labelIsSpoken: false) { nameRow }
+                ScanEditorSection(label: ScanText.typeLabel, labelIsSpoken: false) { typeField }
+                    .padding(.top, PilotSpace.margin)
+                ScanEditorSection(label: ScanText.brandLabel, labelIsSpoken: false) { brandField }
+                    .padding(.top, PilotSpace.margin)
+                ScanItemOptionsView(state: options, name: ScanEditSteps.trimmed(draft.name),
+                                    variety: draft.variety ?? "", brand: draft.brand ?? "",
+                                    onLoad: { loadOptions() },
+                                    onVariety: { pick($0) },
+                                    onBrand: { draft.brand = $0 })
+                    .padding(.top, PilotSpace.m)
                 ScanEditorSection(label: ScanText.amountLabel, labelIsSpoken: false) { amountRow }
                     .padding(.top, PilotSpace.margin)
                 ScanEditorSection(label: ScanText.goodForLabel, labelIsSpoken: false) { daysStepper }
                     .padding(.top, PilotSpace.margin)
                 ScanEditorSection(label: ScanText.categoryLabel, labelIsSpoken: true) { categoryChips }
                     .padding(.top, PilotSpace.margin)
+                if let onRemove {
+                    Button(role: .destructive) {
+                        onRemove()
+                        dismiss()
+                    } label: {
+                        Text(ScanText.removeItem)
+                    }
+                    .buttonStyle(.pilotQuiet(tone: .secondary))
+                    .padding(.leading, -ScanMetrics.quietInset)
+                    .padding(.top, PilotSpace.xl)
+                }
             }
             .padding(.top, PilotSpace.xl)
             .padding(.horizontal, PilotLayout.margin)
@@ -67,6 +97,12 @@ struct ScanItemEditor: View {
         .onChange(of: draft) { _, changed in
             onUpdate(ScanItemEditor.cleaned(changed, fallbackName: item.name))
         }
+        .onChange(of: draft.name) { _, name in
+            // Suggestions belong to the name they were asked for.
+            if case .loaded(_, let asked) = options, asked != ScanEditSteps.trimmed(name) {
+                options = .idle
+            }
+        }
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         .pilotSheet()
     }
@@ -81,7 +117,49 @@ struct ScanItemEditor: View {
             ScanEditorField(title: ScanText.nameLabel, prompt: ScanText.namePlaceholder, text: $draft.name)
                 .focused($focus, equals: .name)
                 .submitLabel(.next)
-                .onSubmit { focus = .unit }
+                .onSubmit { focus = .type }
+        }
+    }
+
+    private var typeField: some View {
+        ScanEditorField(title: ScanText.typeLabel, prompt: ScanText.typePlaceholder,
+                        text: Binding(get: { draft.variety ?? "" }, set: { draft.variety = $0 }))
+            .focused($focus, equals: .type)
+            .submitLabel(.next)
+            .onSubmit { focus = .brand }
+    }
+
+    private var brandField: some View {
+        ScanEditorField(title: ScanText.brandLabel, prompt: ScanText.brandPlaceholder,
+                        text: Binding(get: { draft.brand ?? "" }, set: { draft.brand = $0 }))
+            .textInputAutocapitalization(.words)
+            .focused($focus, equals: .brand)
+            .submitLabel(.next)
+            .onSubmit { focus = .unit }
+    }
+
+    /// A type chip: the type, and its category and place when the item has none yet.
+    private func pick(_ option: ItemVarietyOption) {
+        draft.variety = option.name
+        if FoodCategory(rawValue: draft.category) == nil, option.foodCategory != .other {
+            draft.category = option.foodCategory.rawValue
+        }
+        if StorageLocation(rawValue: draft.location) == nil {
+            draft.location = option.storage.rawValue
+        }
+    }
+
+    /// Common types and brands for this name, from the AI (or the demo's built-in answers), off main.
+    private func loadOptions() {
+        let name = ScanEditSteps.trimmed(draft.name)
+        guard !name.isEmpty, options != .loading else { return }
+        options = .loading
+        let prefs = ShoppingPrefs.current()
+        Task { @MainActor in
+            let found = await Task.detached(priority: .userInitiated) { () -> ItemOptions? in
+                try? await KitchenAI.make().itemOptions(for: name, shopping: prefs)
+            }.value
+            options = found.map { .loaded($0, for: name) } ?? .failed
         }
     }
 
@@ -148,7 +226,104 @@ struct ScanItemEditor: View {
         var out = item
         out.name = ScanEditSteps.name(item.name, fallback: fallbackName)
         out.unit = ScanEditSteps.trimmed(item.unit)
+        out.brand = item.brand.map { ScanEditSteps.trimmed($0) }
+        out.variety = item.variety.map { ScanEditSteps.trimmed($0) }
         return out
+    }
+}
+
+// MARK: - Types and brands (CEO round, package SCAN)
+
+/// Where the editor's suggestions are.
+enum ScanOptionsState: Equatable {
+    case idle
+    case loading
+    case loaded(ItemOptions, for: String)
+    case failed
+}
+
+/// "Show common types and brands", then the type chips and the brand chips (single select each, the chosen one
+/// on). The demo's answers say they are samples.
+private struct ScanItemOptionsView: View {
+    let state: ScanOptionsState
+    let name: String
+    let variety: String
+    let brand: String
+    let onLoad: () -> Void
+    let onVariety: (ItemVarietyOption) -> Void
+    let onBrand: (String) -> Void
+
+    var body: some View {
+        switch state {
+        case .idle:
+            Button {
+                onLoad()
+            } label: {
+                Label {
+                    Text(ScanText.showOptions)
+                } icon: {
+                    PilotSymbol(.search)
+                }
+            }
+            .buttonStyle(.pilotQuiet(.small))
+            .padding(.leading, -ScanMetrics.quietInset)
+            .disabled(name.isEmpty)
+        case .loading:
+            HStack(spacing: PilotSpace.s) {
+                ProgressView().tint(PilotColor.ink2)
+                Text(ScanText.loadingOptions)
+                    .pilotText(.meta)
+                    .foregroundStyle(PilotColor.ink2)
+            }
+            .frame(minHeight: PilotLayout.minTarget)
+            .accessibilityElement(children: .combine)
+        case .failed:
+            VStack(alignment: .leading, spacing: 0) {
+                Text(ScanText.optionsFailed)
+                    .pilotText(.meta)
+                    .foregroundStyle(PilotColor.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(ScanText.tryAgain, action: onLoad)
+                    .buttonStyle(.pilotQuiet(.small))
+                    .padding(.leading, -ScanMetrics.quietInset)
+            }
+        case .loaded(let options, _):
+            loaded(options)
+        }
+    }
+
+    @ViewBuilder private func loaded(_ options: ItemOptions) -> some View {
+        VStack(alignment: .leading, spacing: PilotSpace.m) {
+            if options.varieties.isEmpty && options.brands.isEmpty {
+                Text(ScanText.noOptions)
+                    .pilotText(.meta)
+                    .foregroundStyle(PilotColor.ink2)
+            }
+            if !options.varieties.isEmpty {
+                ScanEditorSection(label: ScanText.typeLabel, labelIsSpoken: true) {
+                    PilotFlowLayout(spacing: PilotSpace.s, lineSpacing: PilotSpace.s) {
+                        ForEach(options.varieties) { option in
+                            PilotChip(option.name, isOn: option.name == variety) { onVariety(option) }
+                        }
+                    }
+                }
+            }
+            if !options.brands.isEmpty {
+                ScanEditorSection(label: ScanText.brandLabel, labelIsSpoken: true) {
+                    PilotFlowLayout(spacing: PilotSpace.s, lineSpacing: PilotSpace.s) {
+                        ForEach(options.brands) { option in
+                            PilotChip(option.name, isOn: option.name == brand) { onBrand(option.name) }
+                        }
+                    }
+                }
+            }
+            if options.isSample {
+                Text(ScanText.optionsSample)
+                    .pilotText(.meta)
+                    .foregroundStyle(PilotColor.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 

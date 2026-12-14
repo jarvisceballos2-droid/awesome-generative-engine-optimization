@@ -17,7 +17,7 @@ import SwiftUI
 enum PilotIcon: String, CaseIterable {
     case chevronForward, chevronForwardSmall, back, check, plusLarge, plus, plusSmall, remove, close, copy, search
     case camera, cameraSmall, people, clear, pencil
-    case tabTonight, tabTonightOn, tabKitchen, tabKitchenOn, tabPlan, tabPlanOn, tabGroceries, tabGroceriesOn
+    case tabRecipes, tabRecipesOn, tabKitchen, tabKitchenOn, tabPlan, tabPlanOn, tabGroceries, tabGroceriesOn
     case settings, share, more, timer, delete, minus
 
     var name: String {
@@ -36,8 +36,8 @@ enum PilotIcon: String, CaseIterable {
         case .people: return "person.2"
         case .clear: return "xmark.circle.fill"
         case .pencil: return "pencil"
-        case .tabTonight: return "frying.pan"
-        case .tabTonightOn: return "frying.pan.fill"
+        case .tabRecipes: return "frying.pan"
+        case .tabRecipesOn: return "frying.pan.fill"
         case .tabKitchen: return "refrigerator"
         case .tabKitchenOn: return "refrigerator.fill"
         case .tabPlan, .tabPlanOn: return "calendar"
@@ -77,7 +77,7 @@ enum PilotIcon: String, CaseIterable {
         case .pencil, .people: return 18
         case .close: return 19
         case .back, .camera, .settings, .share, .more, .timer, .delete: return 20
-        case .tabTonight, .tabTonightOn, .tabKitchen, .tabKitchenOn, .tabPlan, .tabPlanOn, .tabGroceries, .tabGroceriesOn:
+        case .tabRecipes, .tabRecipesOn, .tabKitchen, .tabKitchenOn, .tabPlan, .tabPlanOn, .tabGroceries, .tabGroceriesOn:
             return 21
         }
     }
@@ -106,8 +106,8 @@ enum PilotIcon: String, CaseIterable {
         case .more: return "ph-dots-three"
         case .timer: return "ph-timer"
         case .delete: return "ph-trash"
-        case .tabTonight: return "brand-tab-pot"
-        case .tabTonightOn: return "brand-tab-pot-fill"
+        case .tabRecipes: return "brand-tab-pot"
+        case .tabRecipesOn: return "brand-tab-pot-fill"
         case .tabKitchen: return "brand-tab-fridge"
         case .tabKitchenOn: return "brand-tab-fridge-fill"
         case .tabPlan: return "ph-calendar-blank"
@@ -122,7 +122,7 @@ enum PilotIcon: String, CaseIterable {
     /// and the stepper's minus (18 in its 20 pt box, the size of the plus beside it).
     var drawn: CGSize {
         switch self {
-        case .tabTonight, .tabTonightOn, .tabKitchen, .tabKitchenOn, .tabPlan, .tabPlanOn, .tabGroceries, .tabGroceriesOn:
+        case .tabRecipes, .tabRecipesOn, .tabKitchen, .tabKitchenOn, .tabPlan, .tabPlanOn, .tabGroceries, .tabGroceriesOn:
             return CGSize(width: 24, height: 24)
         case .people: return CGSize(width: 26, height: 26)
         case .minus: return CGSize(width: 18, height: 18)
@@ -139,7 +139,7 @@ enum PilotIcon: String, CaseIterable {
         case .chevronForward, .search, .cameraSmall, .clear, .minus: return CGSize(width: 20, height: 20)
         case .pencil: return CGSize(width: 22, height: 22)
         case .people: return CGSize(width: 26, height: 28)
-        case .tabTonight, .tabTonightOn, .tabKitchen, .tabKitchenOn, .tabPlan, .tabPlanOn, .tabGroceries, .tabGroceriesOn:
+        case .tabRecipes, .tabRecipesOn, .tabKitchen, .tabKitchenOn, .tabPlan, .tabPlanOn, .tabGroceries, .tabGroceriesOn:
             return CGSize(width: 26, height: 26)
         default: return CGSize(width: 24, height: 24)
         }

@@ -69,7 +69,7 @@ struct ScanGroceriesView: View {
             // It brings its own `[.large]`, `.pilotSheet()` and NavigationStack, and opens at the top (7.3).
             SettingsView()
         }
-        .sheet(item: $session.editing) { target in
+        .sheet(item: $session.editing, onDismiss: { session.editorClosed() }) { target in
             editor(for: target)
         }
         // Everything inside is light; the preferred scheme below only sets the status bar.
@@ -87,9 +87,11 @@ struct ScanGroceriesView: View {
 
     @ViewBuilder private func editor(for target: ScanEditTarget) -> some View {
         if let item = session.item(target.id) {
-            ScanItemEditor(item: item, crop: session.crops[target.id]) { changed in
+            ScanItemEditor(item: item, crop: session.crops[target.id], onUpdate: { changed in
                 session.update(changed)
-            }
+            }, onRemove: {
+                session.remove(target.id)
+            })
         }
     }
 
@@ -140,16 +142,17 @@ struct ScanGroceriesView: View {
     /// VoiceOver hears each new state: the phase, the message head or what was found.
     private func announce(_ stage: ScanStage) {
         guard let text = ScanGroceriesView.announcement(for: stage, count: session.items.count,
-                                                        isSample: session.isSample) else { return }
+                                                        isSample: session.isSample,
+                                                        video: session.isVideoScan) else { return }
         AccessibilityNotification.Announcement(text).post()
     }
 
-    static func announcement(for stage: ScanStage, count: Int, isSample: Bool) -> String? {
+    static func announcement(for stage: ScanStage, count: Int, isSample: Bool, video: Bool = false) -> String? {
         switch stage {
         case .starting, .camera, .library:
             return nil
         case .working(let phase):
-            return phase.head
+            return phase.head(video: video)
         case .stopped:
             return ScanText.stoppedHead
         case .needsKey:
@@ -157,9 +160,9 @@ struct ScanGroceriesView: View {
         case .keySaved:
             return ScanText.keySavedHead
         case .failed:
-            return ScanText.failedHead
-        case .photoProblem:
-            return ScanText.unopenedHead
+            return video ? ScanText.failedVideoHead : ScanText.failedHead
+        case .photoProblem(let problem):
+            return problem.head
         case .cameraOff:
             return ScanText.cameraOffHead
         case .found:
@@ -196,7 +199,11 @@ private struct ScanBackdrop: View {
                     onLibrary: { session.chooseFromPhotos() },
                     onSample: { session.runSample() },
                     onDenied: { session.cameraDenied() },
-                    onUnavailable: { session.cameraUnavailable() }
+                    onUnavailable: { session.cameraUnavailable() },
+                    mode: session.captureMode,
+                    onMode: { session.setCaptureMode($0) },
+                    onRecordStarted: { session.recordingStarted() },
+                    onVideo: { url in session.videoFinished(url) }
                 )
                 .transition(.opacity)
             } else if session.showsPhoto, let photo = session.photo {
@@ -233,7 +240,7 @@ private struct ScanPhotoLayer: View {
                 }
                 .overlay(alignment: .topLeading) {
                     if session.stage == .found {
-                        ScanPhotoBoxes(items: session.items, imageSize: photo.image.size, frame: frame,
+                        ScanPhotoBoxes(items: session.boxedItems, imageSize: photo.image.size, frame: frame,
                                        visibleBottom: metrics.fullHeight - metrics.compact,
                                        visibleTop: metrics.safeTop, keepClear: [closeButtonZone])
                             .transition(.opacity)

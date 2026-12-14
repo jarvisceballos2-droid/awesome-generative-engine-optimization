@@ -50,22 +50,24 @@ enum PollStarter {
         return best
     }
 
-    /// The people the cook can ask, in household order: everyone but the cook (the first member, screens spec 1.7).
-    /// The cook is always in the poll and answers "Anything" (5, "Who votes").
+    /// The people the cook can ask, in household order: everyone but the cook. CEO round: the cook is the household's
+    /// admin (e.g. Mom), which is the first member unless another was made admin. The cook is always in the poll and
+    /// answers "Anything" (5, "Who votes").
     static func askable(_ household: Household) -> [HouseholdMember] {
-        Array(household.members.dropFirst())
+        let cook = household.adminID
+        return household.members.filter { $0.id != cook }
     }
 
     /// Asked by default: `PollPlanner.defaultVoters` (babies are not asked), the cook left out.
     static func defaultAsked(_ household: Household) -> Set<UUID> {
-        let cook = household.members.first?.id
+        let cook = household.adminID
         return Set(PollPlanner.defaultVoters(household).filter { $0 != cook })
     }
 
     /// The poll's `voterIDs`: the cook, then everyone asked, in household order. Empty for an empty household.
     static func voterIDs(_ household: Household, asked: Set<UUID>) -> [UUID] {
-        guard let cook = household.members.first else { return [] }
-        return [cook.id] + askable(household).map(\.id).filter { asked.contains($0) }
+        guard let cook = household.adminID else { return [] }
+        return [cook] + askable(household).map(\.id).filter { asked.contains($0) }
     }
 
     /// The options the engine picks for these voters: at most 3 (`PollPlanner.options`).

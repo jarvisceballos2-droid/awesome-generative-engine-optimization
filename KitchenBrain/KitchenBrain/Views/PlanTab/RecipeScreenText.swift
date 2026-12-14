@@ -314,6 +314,9 @@ enum RecipeScreenText {
     static let sheetHead = "Add to this week\u{2019}s plan"
     static let notThisWeek = "Take it off the plan"
 
+    /// The day sheet's head for a member who is not the admin: "Suggest it to Mom for".
+    static func suggestSheetHead(_ adminName: String) -> String { "Suggest it to \(adminName) for" }
+
     // MARK: - 08 Share text ("as today")
 
     /// The title, "35 min · serves 5", "Ingredients" with amounts, "Method" with numbered steps, then

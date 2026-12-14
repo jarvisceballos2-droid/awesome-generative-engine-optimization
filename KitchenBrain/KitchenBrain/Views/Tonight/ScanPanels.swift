@@ -169,6 +169,8 @@ struct ScanQuietRow<Content: View>: View {
 /// 7.2: the phase, the meter (it moves only when the phase changes), a quiet small "Stop" and the promise.
 struct ScanReadingPanel: View {
     let phase: ScanPhase
+    /// CEO round: a video scan's words ("Picking the clearest frames", "Reading your shelves").
+    var video: Bool = false
     let onStop: () -> Void
 
     @AppStorage(Effects.settingKey) private var effectsOn = true
@@ -176,7 +178,7 @@ struct ScanReadingPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ScanPanelHead(head: phase.head, meta: phase.meta)
+            ScanPanelHead(head: phase.head(video: video), meta: phase.meta(video: video))
             PilotMeter(value: CGFloat(phase.meter))
                 .padding(.top, PilotSpace.l)
             Button(ScanText.stop, action: onStop)
@@ -205,7 +207,7 @@ struct ScanStagePanel: View {
         case .starting, .camera, .found:
             EmptyView()
         case .working(let phase):
-            ScanReadingPanel(phase: phase, onStop: { session.stop() })
+            ScanReadingPanel(phase: phase, video: session.isVideoScan, onStop: { session.stop() })
         case .stopped:
             ScanStoppedPanel(session: session)
         case .needsKey:
@@ -221,8 +223,11 @@ struct ScanStagePanel: View {
         case .failed(let failure):
             ScanFailedPanel(session: session, failure: failure)
         case .photoProblem(let problem):
-            ScanMessagePanel(head: ScanText.unopenedHead, meta: problem.meta) {
-                Button(ScanText.chooseAnother) { session.chooseAnother() }.buttonStyle(.pilotKey)
+            ScanMessagePanel(head: problem.head, meta: problem.meta) {
+                Button(problem == .unreadableVideo ? ScanText.recordAgain : ScanText.chooseAnother) {
+                    session.chooseAnother()
+                }
+                .buttonStyle(.pilotKey)
             }
         case .cameraOff:
             ScanMessagePanel(head: ScanText.cameraOffHead, meta: ScanText.cameraOffMeta) {
@@ -237,8 +242,13 @@ struct ScanStagePanel: View {
             }
         case .nothingFound:
             ScanMessagePanel(head: ScanText.nothingHead, meta: ScanText.nothingMeta) {
-                Button(ScanText.retake) { session.retake() }.buttonStyle(.pilotKey)
-                Button(ScanText.chooseFromPhotos) { session.chooseFromPhotos() }.buttonStyle(.pilotQuiet())
+                Button(session.isVideoScan ? ScanText.recordAgain : ScanText.retake) { session.retake() }
+                    .buttonStyle(.pilotKey)
+                ScanQuietRow {
+                    // CEO round: name it yourself, then add it as in the confirm step.
+                    Button(ScanText.addMissed) { session.addMissed() }.buttonStyle(.pilotQuiet())
+                    Button(ScanText.chooseFromPhotos) { session.chooseFromPhotos() }.buttonStyle(.pilotQuiet())
+                }
             }
         }
     }
@@ -267,7 +277,8 @@ private struct ScanFailedPanel: View {
     let failure: AIFailure
 
     var body: some View {
-        ScanMessagePanel(head: ScanText.failedHead, meta: failure.message(provider: session.providerLabel)) {
+        ScanMessagePanel(head: session.isVideoScan ? ScanText.failedVideoHead : ScanText.failedHead,
+                         meta: failure.message(provider: session.providerLabel)) {
             Button(ScanText.tryAgain) { session.retry() }.buttonStyle(.pilotKey)
             ScanQuietRow {
                 Button(ScanText.retake) { session.retake() }.buttonStyle(.pilotQuiet())

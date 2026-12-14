@@ -82,7 +82,7 @@ struct TableSetupView: View {
 
     private var bar: PilotNavVariant {
         switch mode {
-        case .firstRun(let onSkip, _): return .flow(step: 1, of: 3, onSkip: onSkip)
+        case .firstRun(let onSkip, _): return .flow(step: 1, of: FirstRunFlow.stepCount, onSkip: onSkip)
         case .editor(let onClose, _): return .back(SetupText.settingsBack, middle: nil, onBack: onClose)
         }
     }

@@ -6,11 +6,16 @@
 // The shutter freezes the preview and hands over the photo's bytes as they come from the camera; nothing here
 // decodes a photo (ScanSession prepares it off main).
 
+import Accessibility
 import AVFoundation
 import SwiftUI
 import UIKit
 
 /// The camera with its chrome. `ScanGroceriesView` shows it while `ScanSession.showsCamera` is true.
+///
+/// CEO round (package SCAN): a "Video" / "Photo" switch, Video first. In video mode the shutter records a short video
+/// with no sound (so only camera access is asked for): a timer, a ring that fills to 20 s, and live coaching from
+/// `ScanVideoCoach` ("Slow down" when the phone turns too fast, "Hold steady on the shelf" between pans).
 struct KitchenCameraView: View {
     /// The shutter and the buttons show only while the camera waits for a photo (7.1).
     var showsControls: Bool = true
@@ -26,9 +31,19 @@ struct KitchenCameraView: View {
     let onDenied: () -> Void
     /// No camera could start.
     let onUnavailable: () -> Void
+    /// Photo or video. The session owns the choice; the switch asks for a change through `onMode`.
+    var mode: ScanCaptureMode = .photo
+    var onMode: (ScanCaptureMode) -> Void = { _ in }
+    /// A video started recording.
+    var onRecordStarted: () -> Void = {}
+    /// The finished video's file (the caller deletes it), or nil when the recording failed.
+    var onVideo: (URL?) -> Void = { _ in }
 
     @StateObject private var camera = CameraController()
+    @StateObject private var motion = ScanMotionWatcher()
     @State private var focus: CameraFocusMark?
+    @State private var elapsed: Double = 0
+    @State private var coach = ScanVideoCoach()
     @AppStorage(Effects.settingKey) private var effectsOn = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -45,23 +60,45 @@ struct KitchenCameraView: View {
             }
             CameraChrome(
                 showsControls: showsControls,
+                mode: mode,
+                isRecording: camera.isRecording,
+                elapsed: elapsed,
+                cue: coach.cue,
                 flash: camera.flash,
-                hasFlash: camera.hasFlash || still != nil,
+                hasFlash: mode == .video ? camera.hasTorch : (camera.hasFlash || still != nil),
+                torchOn: camera.torchOn,
                 canShoot: camera.state == .running || still != nil,
-                onFlash: { camera.flash = camera.flash.next },
-                onShutter: { shoot() },
+                onFlash: { toggleLight() },
+                onShutter: { mode == .video ? record() : shoot() },
                 onLibrary: { onLibrary() },
-                onSample: { onSample() }
+                onSample: { onSample() },
+                onMode: { onMode($0) }
             )
         }
         .task {
             guard still == nil else { return }
+            camera.setMode(mode)
             await camera.start()
         }
-        .onDisappear { camera.stop() }
+        .onDisappear {
+            motion.stop()
+            camera.stop()
+        }
+        .onChange(of: mode) { _, newMode in
+            camera.setMode(newMode)
+        }
         .onChange(of: camera.captured) { _, captured in
             if let captured { onPhoto(captured.data) }
         }
+        .onChange(of: camera.recorded) { _, recorded in
+            if let recorded { onVideo(recorded.url) }
+        }
+        .onChange(of: coach.cue) { _, cue in
+            guard cue == .slowDown else { return }
+            Effects.play(.light)
+            AccessibilityNotification.Announcement(ScanText.cueSlowDown).post()
+        }
+        .task(id: camera.isRecording) { await runClock() }
         .onChange(of: camera.state) { _, state in
             switch state {
             case .denied: onDenied()
@@ -113,6 +150,54 @@ struct KitchenCameraView: View {
         onShutter()
         camera.capture()
     }
+
+    /// Start, or stop once the video is long enough (before that, the coach asks for a few more seconds).
+    private func record() {
+        guard still == nil else { return }
+        if camera.isRecording {
+            guard ScanVideoCoach.canStop(elapsed: elapsed) else {
+                coach.noteEarlyStop(elapsed: elapsed)
+                coach.update(elapsed: elapsed, rate: motion.rate)
+                return
+            }
+            camera.stopRecording()
+            Effects.play(.light)
+            return
+        }
+        guard camera.state == .running, camera.mode == .video else { return }
+        elapsed = 0
+        coach = ScanVideoCoach()
+        camera.startRecording()
+        Effects.play(.primary)
+        onRecordStarted()
+    }
+
+    /// While recording: the timer and the coach ten times a second, and the stop at 20 s.
+    private func runClock() async {
+        guard camera.isRecording else { return }
+        let begin = Date()
+        motion.start()
+        defer { motion.stop() }
+        while !Task.isCancelled, camera.isRecording {
+            let now = Date().timeIntervalSince(begin)
+            elapsed = now
+            coach.update(elapsed: now, rate: motion.rate)
+            if now >= ScanVideoTiming.maxSeconds {
+                camera.stopRecording()
+                return
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+    }
+
+    /// Photo mode: the flash (off, on, auto). Video mode: the light (torch), on or off.
+    private func toggleLight() {
+        if mode == .video {
+            camera.setTorch(!camera.torchOn)
+        } else {
+            camera.flash = camera.flash.next
+        }
+    }
 }
 
 // MARK: - Chrome (7.1)
@@ -131,13 +216,19 @@ enum ScanScrim {
 /// The camera's white chrome over the preview (7.1).
 private struct CameraChrome: View {
     let showsControls: Bool
+    let mode: ScanCaptureMode
+    let isRecording: Bool
+    let elapsed: Double
+    let cue: ScanVideoCoach.Cue
     let flash: CameraController.Flash
     let hasFlash: Bool
+    let torchOn: Bool
     let canShoot: Bool
     let onFlash: () -> Void
     let onShutter: () -> Void
     let onLibrary: () -> Void
     let onSample: () -> Void
+    let onMode: (ScanCaptureMode) -> Void
 
     var body: some View {
         ZStack {
@@ -147,7 +238,7 @@ private struct CameraChrome: View {
                 Spacer(minLength: 0)
                 LinearGradient(colors: [ScanScrim.bottom.opacity(0), ScanScrim.bottom], startPoint: .top,
                                endPoint: .bottom)
-                    .frame(height: ScanScrim.bottomHeight)
+                    .frame(height: ScanScrim.bottomHeight + (mode == .video ? 40 : 0))
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)
@@ -155,46 +246,228 @@ private struct CameraChrome: View {
 
             if showsControls {
                 VStack(spacing: 0) {
-                    HStack(spacing: 0) {
-                        Spacer(minLength: 0)
-                        if hasFlash { FlashButton(flash: flash, action: onFlash).padding(.trailing, PilotSpace.s) }
+                    ZStack {
+                        if isRecording {
+                            RecordingClock(elapsed: elapsed)
+                                .transition(.opacity)
+                        }
+                        HStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            if hasFlash {
+                                FlashButton(symbol: lightSymbol, label: lightLabel, action: onFlash)
+                                    .padding(.trailing, PilotSpace.s)
+                            }
+                        }
                     }
+                    .frame(minHeight: PilotLayout.minTarget)
                     Spacer(minLength: 0)
-                    CameraBottomBar(canShoot: canShoot, onShutter: onShutter, onLibrary: onLibrary, onSample: onSample)
+                    CameraBottomBar(mode: mode, isRecording: isRecording, elapsed: elapsed, cue: cue,
+                                    canShoot: canShoot, onShutter: onShutter, onLibrary: onLibrary,
+                                    onSample: onSample, onMode: onMode)
                 }
                 .transition(.opacity)
             }
         }
         .foregroundStyle(PilotColor.onInk)
     }
+
+    private var lightSymbol: String {
+        guard mode == .video else { return flash.symbol }
+        return torchOn ? "flashlight.on.fill" : "flashlight.off.fill"
+    }
+
+    private var lightLabel: String {
+        guard mode == .video else { return flash.label }
+        return torchOn ? ScanText.lightOn : ScanText.lightOff
+    }
 }
 
-/// The hint 24 above the shutter, the shutter 32 above the home indicator, "Photos" leading and "Sample" trailing.
+/// "● 0:07" at the top while a video records: a red dot and the time, on a dark pill.
+private struct RecordingClock: View {
+    let elapsed: Double
+
+    var body: some View {
+        HStack(spacing: PilotSpace.s6) {
+            Circle()
+                .fill(PilotColor.red)
+                .frame(width: 8, height: 8)
+            Text(ScanVideoCoach.clock(elapsed))
+                .pilotText(.tag)
+                .monospacedDigit()
+        }
+        .foregroundStyle(PilotColor.onInk)
+        .padding(.horizontal, PilotSpace.m)
+        .frame(minHeight: 28)
+        .background(Capsule().fill(Color.black.opacity(0.45)))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(ScanText.recordingSpoken(Int(elapsed))))
+        .accessibilityHint(Text(ScanText.recordingLimitHint))
+    }
+}
+
+/// The hint (or, while recording, the coach) 24 above the shutter, the Video / Photo switch, the shutter 32 above
+/// the home indicator, "Photos" leading and "Sample" trailing.
 private struct CameraBottomBar: View {
+    let mode: ScanCaptureMode
+    let isRecording: Bool
+    let elapsed: Double
+    let cue: ScanVideoCoach.Cue
     let canShoot: Bool
     let onShutter: () -> Void
     let onLibrary: () -> Void
     let onSample: () -> Void
+    let onMode: (ScanCaptureMode) -> Void
+
+    @AppStorage(Effects.settingKey) private var effectsOn = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: PilotSpace.xl) {
-            Text(ScanText.cameraHint)
-                .pilotText(.meta)
-                .multilineTextAlignment(.center)
+        VStack(spacing: PilotSpace.l) {
+            guidance
+                .frame(minHeight: 28)
                 .padding(.horizontal, PilotLayout.margin)
+                .animation(PilotMotion.gated(PilotMotion.fade, effectsOn: effectsOn, reduceMotion: reduceMotion),
+                           value: cue)
+            if !isRecording {
+                CaptureModeSwitch(mode: mode, onMode: onMode)
+                    .transition(.opacity)
+            }
             ZStack {
-                HStack(spacing: 0) {
-                    CameraTextButton(title: ScanText.photos, action: onLibrary)
-                    Spacer(minLength: 0)
-                    CameraTextButton(title: ScanText.sample, action: onSample)
-                        .accessibilityLabel(Text(ScanText.trySample))
+                if !isRecording {
+                    HStack(spacing: 0) {
+                        CameraTextButton(title: ScanText.photos, action: onLibrary)
+                        Spacer(minLength: 0)
+                        CameraTextButton(title: ScanText.sample, action: onSample)
+                            .accessibilityLabel(Text(ScanText.trySample))
+                    }
+                    .padding(.horizontal, PilotLayout.margin)
+                    .transition(.opacity)
                 }
-                .padding(.horizontal, PilotLayout.margin)
-                ShutterButton(action: onShutter)
-                    .disabled(!canShoot)
+                if mode == .video {
+                    RecordButton(isRecording: isRecording, progress: ScanVideoCoach.progress(elapsed),
+                                 action: onShutter)
+                        .disabled(!canShoot)
+                } else {
+                    ShutterButton(action: onShutter)
+                        .disabled(!canShoot)
+                }
             }
         }
         .padding(.bottom, PilotSpace.xxl)
+    }
+
+    /// Before recording: the hint. While recording: the coach's line; "Slow down" on red so it is seen at a glance.
+    @ViewBuilder private var guidance: some View {
+        if isRecording {
+            let line = CameraBottomBar.line(for: cue)
+            Text(line)
+                .pilotText(.label)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, PilotSpace.m)
+                .padding(.vertical, PilotSpace.xs)
+                .background {
+                    Capsule().fill(cue == .slowDown ? PilotColor.red : Color.black.opacity(0.35))
+                }
+                .id(line)
+                .transition(.opacity)
+                .accessibilityAddTraits(.updatesFrequently)
+        } else {
+            Text(mode == .video ? ScanText.videoHint : ScanText.cameraHint)
+                .pilotText(.meta)
+                .multilineTextAlignment(.center)
+        }
+    }
+
+    static func line(for cue: ScanVideoCoach.Cue) -> String {
+        switch cue {
+        case .start: return ScanText.cueStart
+        case .pan: return ScanText.cuePan
+        case .holdSteady: return ScanText.cueHoldSteady
+        case .slowDown: return ScanText.cueSlowDown
+        case .keepGoing(let seconds): return ScanText.cueKeepGoing(seconds)
+        case .canStop: return ScanText.cueCanStop
+        case .almostDone(let seconds): return ScanText.cueAlmostDone(seconds)
+        }
+    }
+}
+
+/// "Video  Photo": two words over the shutter, the chosen one in full white with a dot under it, the other dimmed.
+/// One adjustable element for VoiceOver ("Capture, Video").
+private struct CaptureModeSwitch: View {
+    let mode: ScanCaptureMode
+    let onMode: (ScanCaptureMode) -> Void
+
+    var body: some View {
+        HStack(spacing: PilotSpace.xl) {
+            ForEach(ScanCaptureMode.allCases, id: \.self) { option in
+                Button {
+                    guard option != mode else { return }
+                    Effects.play(.selection)
+                    onMode(option)
+                } label: {
+                    VStack(spacing: PilotSpace.xs) {
+                        Text(CaptureModeSwitch.title(option))
+                            .pilotText(.tag)
+                            .textCase(.uppercase)
+                            .kerning(0.6)
+                        Circle()
+                            .fill(PilotColor.onInk)
+                            .frame(width: 4, height: 4)
+                            .opacity(option == mode ? 1 : 0)
+                    }
+                    .opacity(option == mode ? 1 : 0.6)
+                    .frame(minWidth: PilotLayout.minTarget, minHeight: PilotLayout.minTarget)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(DimOnPressStyle())
+                .foregroundStyle(PilotColor.onInk)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(ScanText.modeSpoken))
+        .accessibilityValue(Text(CaptureModeSwitch.title(mode)))
+        .accessibilityAdjustableAction { _ in
+            onMode(mode == .video ? .photo : .video)
+        }
+    }
+
+    static func title(_ mode: ScanCaptureMode) -> String {
+        mode == .video ? ScanText.modeVideo : ScanText.modePhoto
+    }
+}
+
+/// Video mode's shutter: the same 72 pt white ring; a red disc to start, a red rounded square to stop, and the ring
+/// filling clockwise to the 20 s limit.
+private struct RecordButton: View {
+    let isRecording: Bool
+    let progress: Double
+    let action: () -> Void
+
+    @AppStorage(Effects.settingKey) private var effectsOn = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle().strokeBorder(PilotColor.onInk.opacity(isRecording ? 0.35 : 1), lineWidth: 4)
+                    .frame(width: 72, height: 72)
+                if isRecording {
+                    Circle()
+                        .trim(from: 0, to: progress)
+                        .stroke(PilotColor.onInk, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: 68, height: 68)
+                }
+                RoundedRectangle(cornerRadius: isRecording ? 8 : 30, style: .continuous)
+                    .fill(PilotColor.red)
+                    .frame(width: isRecording ? 28 : 60, height: isRecording ? 28 : 60)
+            }
+            .animation(PilotMotion.gated(PilotMotion.select, effectsOn: effectsOn, reduceMotion: reduceMotion),
+                       value: isRecording)
+            .contentShape(Circle())
+        }
+        .buttonStyle(DimOnPressStyle())
+        .accessibilityLabel(Text(isRecording ? ScanText.stopRecordingSpoken : ScanText.recordSpoken))
     }
 }
 
@@ -234,21 +507,22 @@ private struct CameraTextButton: View {
     }
 }
 
-/// The flash in the trailing 44, white: off (as it starts), on, auto. Reads "Flash off".
+/// The flash (photo) or the light (video) in the trailing 44, white. Reads "Flash off" / "Light off".
 private struct FlashButton: View {
-    let flash: CameraController.Flash
+    let symbol: String
+    let label: String
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: flash.symbol)
+            Image(systemName: symbol)
                 .font(.system(size: PilotIcon.camera.size, weight: PilotIcon.camera.weight))
                 .frame(width: PilotLayout.minTarget, height: PilotLayout.minTarget)
                 .contentShape(Rectangle())
         }
         .buttonStyle(DimOnPressStyle())
         .foregroundStyle(PilotColor.onInk)
-        .accessibilityLabel(Text(flash.label))
+        .accessibilityLabel(Text(label))
     }
 }
 
@@ -273,7 +547,11 @@ private struct CameraFocusRing: View {
 
 /// Runs the capture session on its own queue and publishes what the screen needs. Thread safety is manual: session
 /// work runs on `queue`, and published state only changes on the main queue.
-final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
+///
+/// CEO round (package SCAN): video. In video mode the session also has an `AVCaptureMovieFileOutput` (preset `.high`,
+/// as Apple's AVCam does; the photo output stays). There is no audio input, so recording asks for camera access only.
+final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate,
+    AVCaptureFileOutputRecordingDelegate, @unchecked Sendable {
     enum State {
         case starting, running, denied, unavailable
     }
@@ -321,6 +599,12 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
         let data: Data?
     }
 
+    /// One finished recording: its file, or nil when it failed. `id` first, so a change compares cheaply.
+    struct Recorded: Equatable {
+        let id = UUID()
+        let url: URL?
+    }
+
     @Published var state: State = .starting
     @Published var flash: Flash = .off
     @Published var hasFlash = false
@@ -328,9 +612,21 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
     /// The preview stops on its last frame once the shutter is tapped (`connection.isEnabled = false`).
     @Published private(set) var isFrozen = false
     @Published private(set) var captured: Captured?
+    /// Video (CEO round).
+    @Published private(set) var mode: ScanCaptureMode = .photo
+    @Published private(set) var isRecording = false
+    @Published private(set) var recorded: Recorded?
+    @Published private(set) var hasTorch = false
+    @Published private(set) var torchOn = false
 
     let session = AVCaptureSession()
     private let output = AVCapturePhotoOutput()
+    private let movieOutput = AVCaptureMovieFileOutput()
+    /// The mode the session is (or will be) set up for; read and written on `queue` only.
+    private var queueMode: ScanCaptureMode = .photo
+    /// Set by `stop()` when it cuts a recording short (the cover closed, the screen went away): nobody is listening
+    /// for that file any more, so `fileOutput(_:didFinishRecordingTo:…)` deletes it. On `queue` only.
+    private var discardsRecording = false
     private let queue = DispatchQueue(label: "KitchenBrain.camera")
     private var device: AVCaptureDevice?
     private var configured = false
@@ -361,10 +657,137 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
     }
 
     func stop() {
-        queue.async { [session] in
+        queue.async { [weak self, session] in
+            if let self, self.movieOutput.isRecording {
+                self.discardsRecording = true
+                self.movieOutput.stopRecording()
+            }
+            self?.setTorchOnQueue(false)
             if session.isRunning {
                 session.stopRunning()
             }
+        }
+    }
+
+    // MARK: Photo or video (CEO round)
+
+    /// Call on the main thread. Before `start` it only records the choice; once running, the session is set up again
+    /// for the new mode (a moment: the preview keeps running).
+    func setMode(_ newMode: ScanCaptureMode) {
+        guard !isRecording else { return }
+        mode = newMode
+        if newMode == .photo, torchOn { torchOn = false }
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.queueMode = newMode
+            guard self.configured else { return }
+            if newMode == .photo { self.setTorchOnQueue(false) }
+            self.session.beginConfiguration()
+            self.applyMode()
+            self.session.commitConfiguration()
+            self.applyPhotoDimensions()
+        }
+    }
+
+    /// Call on the main thread. Records with no sound into a new temporary file; stops on its own after a little
+    /// more than `ScanVideoTiming.maxSeconds`.
+    func startRecording() {
+        guard state == .running, mode == .video, !isRecording else { return }
+        isRecording = true
+        isFrozen = false
+        let url = ScanVideoFrames.newMovieURL()
+        queue.async { [weak self] in
+            guard let self else { return }
+            guard self.session.outputs.contains(self.movieOutput), !self.movieOutput.isRecording else {
+                DispatchQueue.main.async {
+                    self.isRecording = false
+                    self.recorded = Recorded(url: nil)
+                }
+                return
+            }
+            if let connection = self.movieOutput.connection(with: .video) {
+                if connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
+                if connection.isVideoStabilizationSupported { connection.preferredVideoStabilizationMode = .auto }
+            }
+            self.discardsRecording = false
+            self.movieOutput.startRecording(to: url, recordingDelegate: self)
+        }
+    }
+
+    /// Call on the main thread. The preview freezes on its last frame, as after a photo.
+    func stopRecording() {
+        guard isRecording else { return }
+        isFrozen = true
+        queue.async { [weak self] in
+            guard let self, self.movieOutput.isRecording else { return }
+            self.movieOutput.stopRecording()
+        }
+    }
+
+    func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL,
+                    from connections: [AVCaptureConnection], error: Error?) {
+        var finished = error == nil
+        // Reaching `maxRecordedDuration` ends with an error that still says the file is good.
+        if let error = error as NSError?,
+           (error.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool) == true {
+            finished = true
+        }
+        // Read the flag on `queue`, where `stop()` sets it.
+        queue.async { [weak self] in
+            guard let self else {
+                ScanVideoFrames.discard(outputFileURL)
+                return
+            }
+            let abandoned = self.discardsRecording
+            self.discardsRecording = false
+            if !finished || abandoned { ScanVideoFrames.discard(outputFileURL) }
+            let url: URL? = finished && !abandoned ? outputFileURL : nil
+            DispatchQueue.main.async {
+                self.isRecording = false
+                // Cut short by `stop()`: the screen is gone and nobody takes the file, so nothing is published.
+                guard !abandoned else { return }
+                self.isFrozen = true
+                self.recorded = Recorded(url: url)
+                self.stop()
+            }
+        }
+    }
+
+    /// Video mode's light. Call on the main thread.
+    func setTorch(_ on: Bool) {
+        guard hasTorch else { return }
+        torchOn = on
+        queue.async { [weak self] in self?.setTorchOnQueue(on) }
+    }
+
+    private func setTorchOnQueue(_ on: Bool) {
+        guard let device = self.device, device.hasTorch, device.isTorchModeSupported(on ? .on : .off),
+              (try? device.lockForConfiguration()) != nil else { return }
+        device.torchMode = on ? .on : .off
+        device.unlockForConfiguration()
+    }
+
+    /// Inside a configuration, on `queue`: the movie output and preset `.high` for video, preset `.photo` for photos.
+    private func applyMode() {
+        if queueMode == .video {
+            if !session.outputs.contains(movieOutput), session.canAddOutput(movieOutput) {
+                session.addOutput(movieOutput)
+                movieOutput.maxRecordedDuration = CMTime(seconds: ScanVideoTiming.maxSeconds + 1, preferredTimescale: 600)
+            }
+            if session.canSetSessionPreset(.high) { session.sessionPreset = .high }
+        } else {
+            if session.outputs.contains(movieOutput) { session.removeOutput(movieOutput) }
+            if session.canSetSessionPreset(.photo) { session.sessionPreset = .photo }
+        }
+    }
+
+    /// The largest photo size the active format offers, up to 12 MP (PERF-04); set again after every preset change,
+    /// since a size the new format does not list must never be asked for.
+    private func applyPhotoDimensions() {
+        guard let device = self.device else { return }
+        let sizes = device.activeFormat.supportedMaxPhotoDimensions.filter { $0.width <= 4032 }
+        if let largest = sizes.max(by: { Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height) }) {
+            output.maxPhotoDimensions = largest
         }
     }
 
@@ -476,6 +899,8 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
             }
             session.addInput(input)
             session.addOutput(output)
+            // Known before the mode is applied, so the photo size can be read for any mode.
+            self.device = device
             // PERF-04: balanced, never .quality; 12 MP at most (48 MP frames take longer and add nothing at 1600 px).
             output.maxPhotoQualityPrioritization = .balanced
             let sizes = device.activeFormat.supportedMaxPhotoDimensions.filter { $0.width <= 4032 }
@@ -495,7 +920,12 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
             if let connection = output.connection(with: .video), connection.isVideoRotationAngleSupported(90) {
                 connection.videoRotationAngle = 90
             }
+            // CEO round: video mode adds the movie output and preset `.high` (no audio input).
+            applyMode()
             session.commitConfiguration()
+            if queueMode == .video {
+                applyPhotoDimensions()
+            }
 
             // On phones with an ultra-wide lens, zoom factor 1 is the ultra-wide, so start on the main lens.
             let hasUltraWide = device.constituentDevices.contains { $0.deviceType == .builtInUltraWideCamera }
@@ -523,8 +953,10 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
             configured = true
 
             let flashAvailable = device.hasFlash
+            let torchAvailable = device.hasTorch
             DispatchQueue.main.async {
                 self.hasFlash = flashAvailable
+                self.hasTorch = torchAvailable
             }
         }
 

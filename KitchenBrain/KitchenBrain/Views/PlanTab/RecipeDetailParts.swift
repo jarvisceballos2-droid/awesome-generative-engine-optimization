@@ -421,6 +421,9 @@ struct RecipeDaySheet: View {
     let planned: Date?
     let onChoose: (Date) -> Void
     let onUnplan: () -> Void
+    /// Set for a member who is not the household admin: the head says "Suggest it to <admin>", choosing a day sends
+    /// a suggestion, and "Take it off the plan" is not offered (only the admin changes the plan).
+    var suggestTo: String? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -431,7 +434,7 @@ struct RecipeDaySheet: View {
         let days = RecipeScreenText.weekDays(from: now)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text(RecipeScreenText.sheetHead)
+                Text(suggestTo.map(RecipeScreenText.suggestSheetHead) ?? RecipeScreenText.sheetHead)
                     .pilotText(.head)
                     .foregroundStyle(PilotColor.ink)
                     .fixedSize(horizontal: false, vertical: true)
@@ -450,7 +453,7 @@ struct RecipeDaySheet: View {
                     }
                 }
                 .padding(.top, PilotSpace.l)
-                if isPlannedThisWeek {
+                if isPlannedThisWeek && suggestTo == nil {
                     Button(RecipeScreenText.notThisWeek) {
                         onUnplan()
                         dismiss()

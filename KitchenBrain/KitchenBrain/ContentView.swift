@@ -3,15 +3,17 @@ import SwiftData
 import Combine
 import UIKit
 
+/// The four tabs, in tab-bar order (`allCases`): Kitchen (opens first) · Recipes · Plan · Groceries.
+/// Recipes holds what the Tonight home used to: tonight's pick, Ask, the cookbook and, later, a "For you" feed.
 enum AppTab: String, CaseIterable, Identifiable, Hashable {
-    case tonight, kitchen, plan, groceries
+    case kitchen, recipes, plan, groceries
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .tonight: return "Tonight"
         case .kitchen: return "Kitchen"
+        case .recipes: return "Recipes"
         case .plan: return "Plan"
         case .groceries: return "Groceries"
         }
@@ -19,10 +21,21 @@ enum AppTab: String, CaseIterable, Identifiable, Hashable {
 
     var symbol: String {
         switch self {
-        case .tonight: return "fork.knife"
         case .kitchen: return "refrigerator"
+        case .recipes: return "frying.pan"
         case .plan: return "calendar"
-        case .groceries: return "list.bullet"
+        case .groceries: return "basket"
+        }
+    }
+
+    /// Reads a saved or launch-argument tab name. "tonight", the old home tab, opens Recipes.
+    init?(launchName: String) {
+        if launchName == "tonight" {
+            self = .recipes
+        } else if let tab = AppTab(rawValue: launchName) {
+            self = tab
+        } else {
+            return nil
         }
     }
 }
@@ -49,7 +62,7 @@ struct ContentView: View {
 
     init(storeOutcome: StoreOpenOutcome = .opened) {
         self.storeOutcome = storeOutcome
-        let start = LaunchOptions.startTab ?? .tonight
+        let start = LaunchOptions.startTab ?? .kitchen
         let router = PilotRouter()
         router.tab = start
         _router = State(initialValue: router)
@@ -59,11 +72,11 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            if visited.contains(.tonight) {
-                tab(.tonight) { TonightView(selection: $router.tab) }
-            }
             if visited.contains(.kitchen) {
                 tab(.kitchen) { KitchenView() }
+            }
+            if visited.contains(.recipes) {
+                tab(.recipes) { RecipesTabView(selection: $router.tab) }
             }
             if visited.contains(.plan) {
                 tab(.plan) { PlanView() }
@@ -157,14 +170,14 @@ struct ContentView: View {
         rescheduleUseItReminder(pantry: pantry)
     }
 
-    /// A tapped poll reminder (TimerNotifications) opens its poll on Tonight (screens spec 5.7): the id moves into the
-    /// router, which Tonight reads.
+    /// A tapped poll reminder (TimerNotifications) opens its poll (screens spec 5.7): the id moves into the router and
+    /// Plan, where the household's polls live, opens it. Recipes only takes the request while its own tab is showing.
     @MainActor
     private func takeTappedPoll() {
         guard let pollID = TimerNotifications.pendingPollID else { return }
         TimerNotifications.pendingPollID = nil
         router.openPollID = pollID
-        router.tab = .tonight
+        router.tab = .plan
     }
 
     @MainActor
@@ -273,7 +286,7 @@ struct FloatingTabBar: View {
 /// flag and "pilot.introSeen" once per run. Clearing them again here, after the flow, would bring it back next launch.
 enum LaunchOptions {
     static var startTab: AppTab? {
-        UserDefaults.standard.string(forKey: "startTab").flatMap { AppTab(rawValue: $0) }
+        UserDefaults.standard.string(forKey: "startTab").flatMap { AppTab(launchName: $0) }
     }
 
     /// Fills an empty kitchen with the sample kitchen and family. The cook's household is kept first and comes back

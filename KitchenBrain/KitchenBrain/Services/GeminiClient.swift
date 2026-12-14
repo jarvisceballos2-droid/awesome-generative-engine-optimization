@@ -151,6 +151,21 @@ struct GeminiClient {
         struct Candidate: Decodable {
             let content: Content?
             let finishReason: String?
+            /// Present when Google Search grounding was used: the pages the answer rests on.
+            let groundingMetadata: GroundingMetadata?
+        }
+
+        struct GroundingMetadata: Decodable {
+            struct Chunk: Decodable {
+                struct Web: Decodable {
+                    let uri: String?
+                    let title: String?
+                }
+
+                let web: Web?
+            }
+
+            let groundingChunks: [Chunk]?
         }
 
         struct PromptFeedback: Decodable {
@@ -159,6 +174,14 @@ struct GeminiClient {
 
         let candidates: [Candidate]?
         let promptFeedback: PromptFeedback?
+
+        /// The search pages behind a grounded answer (Google's links), in order.
+        var groundingSources: [PriceSource] {
+            (candidates?.first?.groundingMetadata?.groundingChunks ?? []).compactMap { chunk in
+                guard let uri = chunk.web?.uri, !uri.isEmpty else { return nil }
+                return PriceSource(title: chunk.web?.title ?? "", url: uri)
+            }
+        }
 
         /// The answer text from the first candidate, without thinking notes.
         var text: String {
@@ -215,7 +238,8 @@ struct GeminiClient {
         contents: [[String: Any]],
         jsonSchema: [String: Any]? = nil,
         thinking: GeminiThinking? = nil,
-        maxOutputTokens: Int = 32768
+        maxOutputTokens: Int = 32768,
+        tools: [[String: Any]]? = nil
     ) async throws -> Response {
         guard !apiKey.isEmpty else { throw GeminiError.missingAPIKey }
 
@@ -223,7 +247,10 @@ struct GeminiClient {
         // try the next form and remember it, so later requests in this run don't pay for the failed attempt.
         var style = thinking?.rememberedStyle(for: model) ?? .off
         while true {
-            let body = requestBody(system: system, contents: contents, jsonSchema: jsonSchema, thinking: thinking, style: style, maxOutputTokens: maxOutputTokens)
+            var body = requestBody(system: system, contents: contents, jsonSchema: jsonSchema, thinking: thinking, style: style, maxOutputTokens: maxOutputTokens)
+            if let tools {
+                body["tools"] = tools
+            }
             let request = try makeRequest(method: ":generateContent", body: body)
 
             let (data, status) = try await perform(request)
@@ -428,6 +455,23 @@ struct GeminiClient {
         default:
             return response
         }
+    }
+
+    /// Google Search grounding (CEO round: store prices). Sent as `tools`; no JSON schema with it, so the caller asks
+    /// for JSON in the prompt and reads it with `KitchenPrompts.decodeLoose`.
+    static var googleSearchTool: [String: Any] { ["google_search": [String: Any]()] }
+
+    /// One grounded answer: the text and the pages Google Search returned for it.
+    func sendWithGoogleSearch(system: String, prompt: String, thinking: GeminiThinking? = .low) async throws -> (text: String, sources: [PriceSource]) {
+        let response = try await send(
+            system: system,
+            contents: [GeminiContent.message(role: "user", text: prompt)],
+            thinking: thinking,
+            tools: [Self.googleSearchTool]
+        )
+        let text = response.text
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw GeminiError.emptyResponse }
+        return (text, response.groundingSources)
     }
 
     /// Sends a request constrained to `schema` and decodes the JSON answer into `T`.

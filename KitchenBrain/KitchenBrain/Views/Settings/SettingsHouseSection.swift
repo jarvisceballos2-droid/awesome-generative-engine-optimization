@@ -5,6 +5,11 @@
 // Both sections read and write the household through `@AppStorage(Household.storageKey)`, so a change made anywhere
 // (the editor, "Add food and sample family") shows here at once. Switches write as they change; the two text fields
 // write when they lose focus, on Return and when Settings closes, so Tonight is not asked to replan on every letter.
+//
+// CEO round (package Plan): "At the table" adds two rows, "Household" (Family or Roommates) and "Admin" (who runs the
+// household: polls, the plan, members). Both save through `HouseholdSyncCenter.shared`. While the person using the
+// phone (chosen on the Plan tab) is not the admin, the members, kind and admin can't be changed here, and a line says
+// who can.
 
 import SwiftUI
 
@@ -15,6 +20,11 @@ struct SettingsTableSection: View {
     @AppStorage(Household.storageKey) private var household = Household()
     @State private var tints: [UUID: PersonTint] = [:]
     @State private var showsEditor = false
+    @State private var householdSheet: SettingsHouseholdSheet? = nil
+    /// Who is using the phone (Plan tab), read when Settings appears.
+    @State private var holderID: UUID? = nil
+
+    private var canManage: Bool { HouseholdHolder.isAdmin(holderID, in: household) }
 
     var body: some View {
         let members = household.members
@@ -36,7 +46,35 @@ struct SettingsTableSection: View {
                                            pressed: PilotColor.surface, outlined: false))
             .accessibilityLabel(Text(SettingsText.names(members.map(\.name))))
             .accessibilityHint(Text(SettingsText.tableHint))
+            .disabled(!canManage)
             .padding(.horizontal, PilotLayout.margin)
+            VStack(spacing: 0) {
+                SettingsValueRow(title: HouseholdText.kindTitle, value: household.kind.label) {
+                    householdSheet = .kind
+                }
+                SettingsValueRow(title: HouseholdText.adminTitle, value: household.admin?.name ?? "") {
+                    householdSheet = .admin
+                }
+            }
+            .disabled(!canManage)
+            .padding(.horizontal, PilotLayout.margin)
+            if !canManage {
+                SettingsNoteLine(text: HouseholdText.onlyAdminMembers(HouseholdHolder.adminName(household)))
+                    .padding(.horizontal, PilotLayout.margin)
+                    .padding(.top, PilotSpace.s)
+            }
+        }
+        .onAppear { holderID = HouseholdSyncCenter.shared.currentMemberID }
+        .sheet(item: $householdSheet) { which in
+            switch which {
+            case .kind:
+                HouseholdKindSheet(kind: household.kind) { kind in HouseholdSaving.setKind(kind) }
+            case .admin:
+                HouseholdMemberPickSheet(head: HouseholdText.adminHead, detail: HouseholdText.adminDetail,
+                                         household: household, selected: household.adminID) { id in
+                    HouseholdSaving.makeAdmin(id)
+                }
+            }
         }
         // The person colours (1.5): the cook first, so a new household's cook gets honey.
         .task(id: members.map(\.id)) {
@@ -198,6 +236,13 @@ struct SettingsHouseSection: View {
         let text = traditionDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         if text != household.rules.traditionNote { household.rules.traditionNote = text }
     }
+}
+
+/// Which household sheet "At the table" has open (CEO round).
+enum SettingsHouseholdSheet: String, Identifiable {
+    case kind, admin
+
+    var id: String { rawValue }
 }
 
 /// Which House rules sheet is open.

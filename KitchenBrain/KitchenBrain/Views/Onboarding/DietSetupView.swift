@@ -75,7 +75,7 @@ struct DietSetupView: View {
 
     private var bar: PilotNavVariant {
         switch mode {
-        case .firstRun(let onSkip, _): return .flow(step: 2, of: 3, onSkip: onSkip)
+        case .firstRun(let onSkip, _): return .flow(step: 2, of: FirstRunFlow.stepCount, onSkip: onSkip)
         case .editor(let onBack, _): return .back(SetupText.tableBack, middle: nil, onBack: onBack)
         }
     }

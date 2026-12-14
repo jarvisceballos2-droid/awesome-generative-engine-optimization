@@ -31,6 +31,8 @@ struct ChatView: View {
     private let session: ChatSession
 
     @Query(sort: \PantryItem.name) private var pantry: [PantryItem]
+    /// The shopping list: what the kitchen is missing (CEO round).
+    @Query(sort: \GroceryItem.addedOn) private var groceries: [GroceryItem]
     @AppStorage(Household.storageKey) private var household = Household()
     @Environment(\.dismiss) private var dismiss
     /// Counts sends, for Send's haptic.
@@ -86,18 +88,29 @@ struct ChatView: View {
 
     // MARK: Actions
 
+    /// What the chat is told about the kitchen: what's there (with brands) and what's missing (used up, on the
+    /// shopping list). How the table eats comes from `KitchenMemoryBox` in the chat's system prompt.
+    private var inventory: String {
+        let addendum = RecipesFinder.promptAddendum(
+            usedUp: pantry.filter { $0.quantity <= 0 }.map(\.describedName),
+            toBuy: groceries.filter { !$0.isChecked }
+                .map { ItemDetails.described(name: $0.name, brand: $0.brand, variety: $0.variety) }
+        )
+        return RecipesFinder.inventory(pantry.promptInventory, addendum: addendum)
+    }
+
     private func send() {
         guard canSend else { return }
         sends += 1
-        session.sendDraft(inventory: pantry.promptInventory, household: household)
+        session.sendDraft(inventory: inventory, household: household)
     }
 
     private func ask(_ starter: String) {
-        session.send(starter, inventory: pantry.promptInventory, household: household)
+        session.send(starter, inventory: inventory, household: household)
     }
 
     private func retry() {
-        session.retry(inventory: pantry.promptInventory, household: household)
+        session.retry(inventory: inventory, household: household)
     }
 
     /// A new answer is announced once it is complete, not while it streams (4.3 Accessibility).

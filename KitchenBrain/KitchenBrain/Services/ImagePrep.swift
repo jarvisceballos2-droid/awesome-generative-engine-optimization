@@ -49,6 +49,31 @@ enum ImagePrep {
         return UIImage(cgImage: image, scale: 1, orientation: .up)
     }
 
+    /// A frame from the video scan (already sized by `AVAssetImageGenerator.maximumSize`) as the JPEG that is sent
+    /// and cropped, quality 0.8.
+    static func jpegForUpload(frame: CGImage) -> Data? {
+        jpeg(frame, quality: 0.8)
+    }
+
+    /// `image` drawn into a small 8-bit grey buffer, its long edge at most `maxSide` pixels, for judging a video frame
+    /// (sharpness, sameness, light; `ScanFrameMath`). Nil when the context cannot be made.
+    static func grayFrame(_ image: CGImage, maxSide: Int) -> ScanGrayFrame? {
+        guard image.width > 0, image.height > 0, maxSide > 0 else { return nil }
+        let scale = min(1, Double(maxSide) / Double(max(image.width, image.height)))
+        let width = max(1, Int((Double(image.width) * scale).rounded()))
+        let height = max(1, Int((Double(image.height) * scale).rounded()))
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return drawn ? ScanGrayFrame(pixels: pixels, width: width, height: height) : nil
+    }
+
     /// `image` as JPEG data, written by CGImageDestination (no UIKit drawing).
     private static func jpeg(_ image: CGImage, quality: CGFloat) -> Data? {
         let output = NSMutableData()

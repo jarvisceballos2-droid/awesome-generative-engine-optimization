@@ -52,6 +52,26 @@ struct DemoKitchenAI: KitchenAIService {
         return Self.answerPrefix + Self.answer(to: question)
     }
 
+    // MARK: CEO round (samples only, labelled; DemoShoppingData.swift)
+
+    /// No frames → the labelled sample fridge with brands (`DemoShoppingData.videoScan`); real frames need a key
+    /// (KB-01: a sample is never shown as if it came from the cook's own video).
+    func scanVideoFrames(_ frames: [Data]) async throws -> ScanResult {
+        guard frames.isEmpty else { throw DemoAIError.needsKey }
+        return DemoShoppingData.videoScan
+    }
+
+    /// Built-in types and brands for cheese, eggs, milk, yogurt and bread; other names get empty lists. `isSample`.
+    func itemOptions(for name: String, shopping: ShoppingPrefs) async throws -> ItemOptions {
+        DemoShoppingData.itemOptions(for: name)
+    }
+
+    /// Typical shelf prices marked as samples (`isSample`, note "Sample prices, not checked today…"); unknown items
+    /// are "no price found". Never presented as checked.
+    func lookUpPrices(_ items: [PriceLookupItem], shopping: ShoppingPrefs) async throws -> PriceReport {
+        DemoShoppingData.prices(items, shopping: shopping)
+    }
+
     private static let answerPrefix = "Sample answer (no AI key yet): "
 
     private static func answer(to question: String) -> String {

@@ -23,6 +23,10 @@
 // (design-system 2.8): the winner lifts, the others dim, the plates fill one by one with a `.light` each, the photo
 // grows, and with Effects on and no Reduce Motion the table's reactions rise (`Celebration.pollDecided`). The pilot
 // plays the `.success` haptic and the seat sound itself. Effects off: a plain state change; Reduce Motion: fades.
+//
+// CEO round (package Plan): `canDecide` is false when the person using the phone is not the household's admin. Then
+// the footer only says "Only Mom can close the poll.", the More menu has no "Cancel poll", and rows do not move the
+// pick or make the cook's call; the winner still opens the recipe once the admin has closed the poll.
 
 import SwiftUI
 
@@ -32,6 +36,10 @@ struct PollResultsView: View {
     private let onPass: (UUID) -> Void
     private let onCook: (RecipeDraft) -> Void
     private let onClose: () -> Void
+    private let backTitle: String
+    /// Only the admin closes, cancels or overrides a poll.
+    private let canDecide: Bool
+    private let adminName: String
 
     /// When the cook slid the pilot ("pilot.pollSeatedAt.<id>"); nil until then.
     @State private var seatedAt: Date?
@@ -53,12 +61,16 @@ struct PollResultsView: View {
     /// `onPass(voterID)`: hand the phone to that voter (06b). `onCook(dish)`: the cook closed the poll and tapped to
     /// cook (x2). `onClose`: back to Tonight; the poll stays as it is.
     init(pollID: UUID, look: PollLook, onPass: @escaping (UUID) -> Void, onCook: @escaping (RecipeDraft) -> Void,
-         onClose: @escaping () -> Void) {
+         onClose: @escaping () -> Void, backTitle: String = RecipesText.tabTitle, canDecide: Bool = true,
+         adminName: String = "") {
         self.pollID = pollID
         self.look = look
         self.onPass = onPass
         self.onCook = onCook
         self.onClose = onClose
+        self.backTitle = backTitle
+        self.canDecide = canDecide
+        self.adminName = adminName.isEmpty ? look.cookName : adminName
         _seatedAt = State(initialValue: UserDefaults.standard.object(forKey: PollFlowRules.seatedKey(pollID)) as? Date)
     }
 
@@ -73,9 +85,11 @@ struct PollResultsView: View {
         let poll: DinnerPoll? = store.polls.first { $0.id == pollID }
         let stage: PollFlowStage = poll.map { PollResultsRules.shownStage($0, seatedAt: seatedAt, now: .now) } ?? .gone
         VStack(spacing: 0) {
-            PilotNavBar(.back("Tonight", middle: "Dinner poll", onBack: onClose)) {
+            PilotNavBar(.back(backTitle, middle: "Dinner poll", onBack: onClose)) {
                 if let poll {
-                    PollMoreMenu(poll: poll, dinnerText: dinnerText(poll, stage: stage)) { confirmingCancel = true }
+                    PollMoreMenu(poll: poll, dinnerText: dinnerText(poll, stage: stage), canCancel: canDecide) {
+                        confirmingCancel = true
+                    }
                 }
             }
             ScrollView {
@@ -186,6 +200,14 @@ struct PollResultsView: View {
     @ViewBuilder private func footer(_ poll: DinnerPoll, stage: PollFlowStage) -> some View {
         if stage == .waiting {
             PollPassFooter(poll: poll, look: look, onPass: onPass)
+        } else if !canDecide && stage != .closed {
+            PinnedFooter(lead: .metaLine) {
+                Text(HouseholdText.onlyAdminCloses(adminName))
+                    .pilotText(.meta)
+                    .foregroundStyle(PilotColor.ink2)
+                    .frame(maxWidth: .infinity)
+                    .multilineTextAlignment(.center)
+            }
         } else {
             callFooter(poll, closed: stage == .closed)
         }
@@ -220,7 +242,7 @@ struct PollResultsView: View {
 
     /// The slide (5.5): the engine's call or the cook's, the seat saved, then the close beat (design-system 2.8).
     private func seat() {
-        guard let poll = store.polls.first(where: { $0.id == pollID }) else { return }
+        guard canDecide, let poll = store.polls.first(where: { $0.id == pollID }) else { return }
         let now = Date()
         let action: PollCloseAction = PollResultsRules.closeAction(poll, picked: pickedID)
         let celebrate = PilotMotion.isFull(effectsOn: effectsOn, reduceMotion: reduceMotion)
@@ -258,7 +280,9 @@ struct PollResultsView: View {
     /// 06: another row becomes the pick (`.selection`). x2: the winner opens the recipe; another row is the cook's call.
     private func tapRow(_ option: PollOption) {
         guard let poll = store.polls.first(where: { $0.id == pollID }) else { return }
-        switch PollResultsRules.shownStage(poll, seatedAt: seatedAt, now: .now) {
+        let stage = PollResultsRules.shownStage(poll, seatedAt: seatedAt, now: .now)
+        guard canDecide || (stage == .closed && option.id == poll.winnerOptionID) else { return }
+        switch stage {
         case .results:
             guard option.id != PollResultsRules.shownPick(poll, picked: pickedID) else { return }
             let engine: UUID? = PollResultsRules.enginePick(poll)?.optionID

@@ -30,6 +30,8 @@ struct PollStartView: View {
     private let household: Household
     private let onStart: (UUID, PollLook) -> Void
     private let onClose: () -> Void
+    /// The back button's words: the tab the cover goes back to.
+    private let backTitle: String
 
     @State private var blocked: Blocked? = nil
     @State private var starting = false
@@ -39,22 +41,23 @@ struct PollStartView: View {
     /// `onStart(pollID, look)`: the poll is started, with its look (person colours, pictures) for the poll screens.
     /// `onClose`: back to Tonight, nothing started.
     init(dishes: [RecipeDraft], household: Household, onStart: @escaping (UUID, PollLook) -> Void,
-         onClose: @escaping () -> Void) {
+         onClose: @escaping () -> Void, backTitle: String = RecipesText.tabTitle) {
         self.dishes = dishes
         self.household = household
         self.onStart = onStart
         self.onClose = onClose
+        self.backTitle = backTitle
     }
 
     private var store: PollStore { injected ?? PollStore.shared }
 
     var body: some View {
         VStack(spacing: 0) {
-            PilotNavBar(.back("Tonight", middle: "Dinner poll", onBack: onClose))
+            PilotNavBar(.back(backTitle, middle: "Dinner poll", onBack: onClose))
             switch blocked {
             case .nobodyToAsk:
                 notPossible(title: "Nobody to ask yet.",
-                            message: "Add the people you cook for in Settings, then ask the table.")
+                            message: "Add the people you cook for in Plan \u{2192} Manage members, then start a poll.")
             case .notEnoughDinners:
                 notPossible(title: "Not enough dinners for a poll.",
                             message: "Fewer than two of tonight\u{2019}s ideas fit everyone. Pick one yourself, or try again after a scan.")
@@ -82,7 +85,8 @@ struct PollStartView: View {
         guard !starting, blocked == nil else { return }
         starting = true
         let voterIDs: [UUID] = PollStarter.voterIDs(household, asked: PollStarter.defaultAsked(household))
-        guard let cook = household.members.first, Set(voterIDs).count >= 2 else {
+        // CEO round: the household's admin runs the poll (the first member when nobody is marked admin).
+        guard let cook = household.admin, Set(voterIDs).count >= 2 else {
             blocked = .nobodyToAsk
             return
         }

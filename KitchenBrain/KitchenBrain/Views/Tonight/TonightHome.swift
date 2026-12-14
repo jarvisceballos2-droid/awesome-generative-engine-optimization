@@ -78,7 +78,7 @@ struct TonightHomeActions {
     var writeIdeas: () -> Void
 }
 
-// MARK: - The home (3.1)
+// MARK: - The home (3.1), now the top of the Recipes tab
 
 /// The page scrolls with the hero; the ask pill is pinned over it at 8 below the status bar (y 67).
 struct TonightHome: View {
@@ -92,12 +92,16 @@ struct TonightHome: View {
     var asking: Bool = false
     /// The pill-to-field morph's namespace (`TonightAskMorph`); nil with Effects off or Reduce Motion.
     var askSpace: Namespace.ID? = nil
+    /// The Recipes tab's sections under the ideas: the cookbook search and "For you" (`RecipesLibrarySections`).
+    /// nil draws the home as it was (screenshots, previews).
+    var library: AnyView? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(Effects.settingKey) private var effectsOn = true
 
     private static let topID = "tonight.top"
+    private static let libraryID = "tonight.library"
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -108,8 +112,10 @@ struct TonightHome: View {
                         if model.usingDemo { demoLine }
                         dishText
                         pilotAndTable
+                        if library != nil { cookbookEntry(proxy) }
                         railBlock(proxy)
                         writeBlock
+                        if let library { library.id(Self.libraryID) }
                         footnote
                     }
                     .padding(.bottom, PilotSpace.xl)
@@ -125,6 +131,32 @@ struct TonightHome: View {
             }
         }
         .background(PilotColor.canvas)
+    }
+
+    // MARK: The cookbook, near the top
+
+    /// "Search 1,509 recipes" just under tonight's pick, drawn like the cookbook's own field; a tap scrolls down to it.
+    private func cookbookEntry(_ proxy: ScrollViewProxy) -> some View {
+        Button {
+            withAnimation(PilotMotion.gated(.snappy(duration: 0.3), effectsOn: effectsOn, reduceMotion: reduceMotion)) {
+                proxy.scrollTo(Self.libraryID, anchor: .top)
+            }
+        } label: {
+            HStack(spacing: 8) {
+                PilotSymbol(.search).foregroundStyle(PilotColor.ink)
+                Text(RecipesText.searchPrompt)
+                    .pilotText(.body)
+                    .foregroundStyle(PilotColor.ink2)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: 52)
+        }
+        .buttonStyle(ShadeOnPressStyle(shape: AnyShape(PilotRadius.shape(PilotRadius.card))))
+        .accessibilityLabel(Text(RecipesText.searchLabel))
+        .padding(.horizontal, PilotLayout.margin)
+        .padding(.top, PilotSpace.xl)
     }
 
     // MARK: Motion

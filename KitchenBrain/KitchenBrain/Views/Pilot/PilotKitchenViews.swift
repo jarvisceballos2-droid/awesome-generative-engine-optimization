@@ -297,3 +297,100 @@ private struct KitchenGlyphTile: View {
         .accessibilityHidden(true)
     }
 }
+
+// MARK: - Segment bar (CEO round: Kitchen's Fridge · Freezer · Pantry)
+
+/// One row of equal segments on a surface capsule, 48 tall: the selected one is an ink capsule with white words, as a
+/// chip that is on. Each segment can carry a count after its title ("Fridge 12"). One selection haptic a change; the
+/// ink capsule slides with full motion, fades under Reduce Motion, and jumps with Effects off.
+///
+///     PilotSegmentBar(segments: places.map { .init(value: $0, title: $0.title, count: n[$0], spoken: "...") },
+///                     selection: $place)
+struct PilotSegmentBar<Value: Hashable>: View {
+    struct Segment: Identifiable {
+        let value: Value
+        let title: String
+        var count: Int? = nil
+        /// VoiceOver's label, like "Fridge, 12 things".
+        var spoken: String? = nil
+        var id: Value { value }
+    }
+
+    let segments: [Segment]
+    @Binding var selection: Value
+
+    @Namespace private var space
+    @AppStorage(Effects.settingKey) private var effectsOn = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: PilotSpace.xs) {
+            ForEach(segments) { segment in
+                button(segment)
+            }
+        }
+        .padding(PilotSpace.xs)
+        .background(Capsule().fill(PilotColor.surface))
+        .sensoryFeedback(trigger: selection) { _, _ in Effects.feedback(.selection) }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func button(_ segment: Segment) -> some View {
+        let on = segment.value == selection
+        return Button {
+            withAnimation(PilotMotion.gated(PilotMotion.select, effectsOn: effectsOn, reduceMotion: reduceMotion)) {
+                selection = segment.value
+            }
+        } label: {
+            HStack(spacing: PilotSpace.s6) {
+                Text(segment.title)
+                    .pilotText(on ? .tag : .chip)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if let count = segment.count {
+                    Text("\(count)")
+                        .pilotText(.meta)
+                        .monospacedDigit()
+                        .foregroundStyle(on ? PilotColor.onInk.opacity(0.72) : PilotColor.ink2)
+                }
+            }
+            .foregroundStyle(on ? PilotColor.onInk : PilotColor.ink)
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .background {
+                if on {
+                    Capsule()
+                        .fill(PilotColor.ink)
+                        .matchedGeometryEffect(id: "pilotSegment", in: space)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PilotStillPressStyle())
+        .accessibilityLabel(Text(segment.spoken ?? segment.title))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+// MARK: - Freshness words (CEO round: Kitchen's list rows)
+
+/// A list row's freshness at its trailing edge: a 6 pt dot in the meter's colour, then the status words ("Use today",
+/// "3 days left"), strong when it needs doing now. Nothing for an item with no date. The row reads the words itself,
+/// so this is hidden from VoiceOver.
+struct FreshnessWords: View {
+    let freshness: Freshness
+
+    var body: some View {
+        if let status = freshness.pilotStatus {
+            HStack(spacing: PilotSpace.s6) {
+                Circle()
+                    .fill(freshness.pilotFill)
+                    .frame(width: 6, height: 6)
+                Text(status.text)
+                    .pilotText(status.strong ? .metaStrong : .meta)
+                    .foregroundStyle(status.strong ? PilotColor.ink : PilotColor.ink2)
+                    .lineLimit(1)
+            }
+            .accessibilityHidden(true)
+        }
+    }
+}

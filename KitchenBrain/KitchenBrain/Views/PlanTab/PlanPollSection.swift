@@ -1,0 +1,155 @@
+// PlanPollSection.swift
+// Kitchen Brain, CEO round, package Plan: "Dinner polls" on the Plan tab. While today's poll is on, its row
+// (PollHomeCard: "2 of 4 have answered", then the winner) opens it; otherwise the admin can start one from the
+// dinners planned this week, the suggestions and the saved recipes (two or three of them), and everyone else is told
+// who starts polls and that a suggestion can go to a vote. The last few polls are listed under "Recent".
+//
+// The poll itself is the existing flow (PollFlowView): everyone votes on this phone, and only the admin can close it.
+
+import SwiftUI
+
+/// A dish that can go into a poll.
+struct PlanPollCandidate: Identifiable, Hashable {
+    let draft: RecipeDraft
+    /// "Planned for Thursday", "Lucy suggested it", "Italian".
+    let detail: String
+
+    var id: String { draft.title.lowercased() }
+}
+
+struct PlanPollSection: View {
+    let household: Household
+    let holderIsAdmin: Bool
+    let onStart: () -> Void
+    let onOpen: () -> Void
+
+    @Environment(PollStore.self) private var injected: PollStore?
+
+    private var store: PollStore { injected ?? PollStore.shared }
+
+    var body: some View {
+        let current: DinnerPoll? = store.current
+        let recent: [DinnerPoll] = Array(store.polls.filter { $0.id != current?.id }.prefix(3))
+        let adminName = HouseholdHolder.adminName(household)
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeader(HouseholdText.pollsHead, kind: .head)
+            Group {
+                if current != nil {
+                    PollHomeCard(onOpen: onOpen)
+                } else if holderIsAdmin {
+                    VStack(alignment: .leading, spacing: PilotSpace.s) {
+                        Button(HouseholdText.startPoll, action: onStart)
+                            .buttonStyle(.pilotSecondary)
+                            .disabled(PollPlanner.defaultVoters(household).count < 2)
+                        Text(PollPlanner.defaultVoters(household).count < 2
+                             ? HouseholdText.nobodyToAsk : HouseholdText.startPollDetail(adminName))
+                            .pilotText(.meta)
+                            .foregroundStyle(PilotColor.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    Text(HouseholdText.onlyAdminPolls(adminName))
+                        .pilotText(.meta)
+                        .foregroundStyle(PilotColor.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, PilotLayout.margin)
+            .padding(.top, PilotSpace.m)
+            if !recent.isEmpty {
+                VStack(alignment: .leading, spacing: PilotSpace.xs) {
+                    Text(HouseholdText.recentPolls).pilotText(.label).foregroundStyle(PilotColor.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(recent) { poll in
+                        Text(HouseholdText.pastPollLine(poll))
+                            .pilotText(.meta)
+                            .foregroundStyle(PilotColor.ink2)
+                    }
+                }
+                .padding(.horizontal, PilotLayout.margin)
+                .padding(.top, PilotSpace.l)
+            }
+        }
+    }
+}
+
+/// "Put to a vote": choice cards for the planned, suggested and saved dinners; two or three can be picked.
+struct PlanPollPickSheet: View {
+    let planned: [PlanPollCandidate]
+    let suggested: [PlanPollCandidate]
+    let saved: [PlanPollCandidate]
+    let onStart: ([RecipeDraft]) -> Void
+
+    @State private var picked: [String] = []
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let all = planned + suggested + saved
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    SectionHeader(HouseholdText.pickHead, kind: .head, detail: HouseholdText.pickDetail) {
+                        Button(HouseholdText.cancel) { dismiss() }.buttonStyle(.pilotQuiet())
+                    }
+                    if all.isEmpty {
+                        Text(HouseholdText.pickEmpty)
+                            .pilotText(.body)
+                            .foregroundStyle(PilotColor.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, PilotLayout.margin)
+                            .padding(.top, PilotSpace.l)
+                    }
+                    group(HouseholdText.pickPlanned, planned)
+                    group(HouseholdText.pickSuggested, suggested)
+                    group(HouseholdText.pickSaved, saved)
+                }
+                .padding(.top, 24)
+                .padding(.bottom, 24)
+            }
+            if !all.isEmpty {
+                PinnedFooter {
+                    Button(HouseholdText.pickButton(picked.count)) { start(all) }
+                        .buttonStyle(.pilotKey)
+                        .disabled(picked.count < 2)
+                }
+            }
+        }
+        .background(PilotColor.canvas.ignoresSafeArea())
+        .presentationDetents([.large])
+        .pilotSheet()
+    }
+
+    @ViewBuilder private func group(_ title: String, _ items: [PlanPollCandidate]) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: PilotSpace.s) {
+                Text(title).pilotText(.label).foregroundStyle(PilotColor.ink).accessibilityAddTraits(.isHeader)
+                ForEach(items) { item in
+                    ChoiceCard(item.draft.title, detail: item.detail, isSelected: picked.contains(item.id)) {
+                        toggle(item.id)
+                    }
+                    .disabled(!picked.contains(item.id) && picked.count >= HouseholdText.pickMax)
+                }
+            }
+            .padding(.horizontal, PilotLayout.margin)
+            .padding(.top, 20)
+        }
+    }
+
+    private func toggle(_ id: String) {
+        if let index = picked.firstIndex(of: id) {
+            picked.remove(at: index)
+        } else if picked.count < HouseholdText.pickMax {
+            picked.append(id)
+        }
+    }
+
+    private func start(_ all: [PlanPollCandidate]) {
+        var drafts: [RecipeDraft] = []
+        for id in picked {
+            if let item = all.first(where: { $0.id == id }) { drafts.append(item.draft) }
+        }
+        guard drafts.count >= 2 else { return }
+        onStart(drafts)
+        dismiss()
+    }
+}

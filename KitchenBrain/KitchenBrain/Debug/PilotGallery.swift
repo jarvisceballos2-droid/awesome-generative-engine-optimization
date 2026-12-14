@@ -349,7 +349,7 @@ private struct GalleryChromePage: View {
                 .padding(.bottom, 12)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            PilotTabBar(selection: .constant(.tonight))
+            PilotTabBar(selection: .constant(.kitchen))
         }
     }
 }

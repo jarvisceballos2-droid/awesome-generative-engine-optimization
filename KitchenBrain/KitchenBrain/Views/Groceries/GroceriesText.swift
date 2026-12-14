@@ -20,6 +20,8 @@ enum GroceriesText {
     static let runningLow = "Running low"
     static let inTheCart = "In the cart"
     static let remove = "Remove"
+    /// A row's menu and swipe: opens "Which cheese?" for that row.
+    static let pickTypeAndBrand = "Pick type and brand"
     static let undo = "Undo"
     static let emptyTitle = "Nothing to buy yet."
     static let emptyMessage = "Type above, add from the kitchen, or add what a recipe is missing."
@@ -48,6 +50,16 @@ enum GroceriesText {
         isOver(total: total, budget: budget)
             ? "About \(dollars(total)), over your \(dollars(budget)) week"
             : "About \(dollars(total)) of your \(dollars(budget)) week"
+    }
+
+    /// The line as the Groceries tab shows it, saying where the dollars come from. `checked`: today's price check
+    /// priced every item at one store ("Checked today: about $46 of your $90 week"). Otherwise the total is the
+    /// app's fixed price per kind of food, and the line says so ("Rough guess: about $42 of your $90 week"), so it is
+    /// never read as a real price.
+    static func budgetLine(total: Double, budget: Double, checked: Bool) -> String {
+        let line = budgetLine(total: total, budget: budget)
+        let lowered = line.prefix(1).lowercased() + line.dropFirst()
+        return (checked ? "Checked today: " : "Rough guess: ") + lowered
     }
 
     /// The meter's fill: min(total / budget, 1); empty with nothing to buy, full when there is no budget to measure by.
@@ -129,7 +141,8 @@ enum GroceriesText {
         return lines.joined(separator: "\n")
     }
 
-    /// The footer key: "Send 3 items" / "Send 1 item".
+    /// The old footer key, kept for the tests: "Send 3 items" / "Send 1 item". The footer now says
+    /// `ShoppingText.goingShopping` and "Share list" sits under it.
     static func sendTitle(_ count: Int) -> String {
         count == 1 ? "Send 1 item" : "Send \(count) items"
     }
@@ -158,11 +171,57 @@ enum GroceriesText {
         return word.isEmpty ? "Removed it." : "Removed \(word)."
     }
 
+    // MARK: - Already in the kitchen (CEO round)
+
+    static let youHaveThis = "You have this"
+    static let skip = "Skip"
+    static let addAnyway = "Add anyway"
+
+    /// The small tag on a list row whose item is already in the kitchen: "In your fridge", "In your freezer",
+    /// "In your pantry" (the counter shows under the pantry).
+    static func inKitchenTag(_ location: StorageLocation) -> String {
+        switch location.kitchenTab {
+        case .fridge: return "In your fridge"
+        case .freezer: return "In your freezer"
+        default: return "In your pantry"
+        }
+    }
+
+    /// What the kitchen has, as the "You have this" card says it: its type when known ("Large brown eggs"), else its
+    /// name, the brand in brackets, then how much is left: "Large brown eggs (Vital Farms), 6 left".
+    static func haveLine(name: String, brand: String, variety: String, quantityText: String) -> String {
+        let type = variety.trimmingCharacters(in: .whitespacesAndNewlines)
+        var line = type.isEmpty ? name.trimmingCharacters(in: .whitespacesAndNewlines) : type
+        let maker = brand.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !maker.isEmpty { line += " (\(maker))" }
+        let amount = quantityText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !amount.isEmpty { line += ", \(amount) left" }
+        return line
+    }
+
+    /// VoiceOver for the card: "You have this: Large brown eggs, 6 left. In your fridge."
+    static func haveLabel(line: String, tag: String) -> String {
+        "\(youHaveThis): \(line). \(tag)."
+    }
+
+    /// "Kept eggs off your list."
+    static func skippedToast(_ name: String) -> String {
+        let word = RecipeScreenText.sentenceName(name)
+        return word.isEmpty ? "Kept it off your list." : "Kept \(word) off your list."
+    }
+
+    /// A list row's second line: the brand and type, then the amount and note: "Vital Farms · Large brown eggs · 2".
+    static func rowDetail(brandLine: String, detail: String) -> String {
+        [brandLine, detail].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
+    }
+
     // MARK: - VoiceOver
 
-    /// A list row: "Olive oil, 2 cans".
-    static func rowLabel(name: String, detail: String) -> String {
-        detail.isEmpty ? name : "\(name), \(detail)"
+    /// A list row: "Olive oil, 2 cans"; with a kitchen tag, "Eggs, 2. In your fridge".
+    static func rowLabel(name: String, detail: String, tag: String? = nil) -> String {
+        let base = detail.isEmpty ? name : "\(name), \(detail)"
+        guard let tag, !tag.isEmpty else { return base }
+        return "\(base). \(tag)"
     }
 
     /// A running-low row's button: "Add kale to your list".

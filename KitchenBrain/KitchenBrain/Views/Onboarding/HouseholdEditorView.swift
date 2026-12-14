@@ -11,6 +11,7 @@
 // writes `members` into the household as it is stored then, so house rules changed elsewhere are kept. Tonight sees
 // the stored household change and replans itself. People can't be reordered, so the cook stays first, and the last
 // person can't be removed (KB-03).
+// CEO round: the Plan tab's "Manage members" (admin only) opens this editor too; new people take the household's kind.
 //
 // SetupPage hides the system navigation bar, and UIKit does not start its edge swipe back while the bar is hidden, so
 // both pages carry EditorSwipeBackProbe (design-system 5.4, open question 2; screens spec 1.3): a swipe from the left
@@ -70,7 +71,15 @@ struct HouseholdEditorView: View {
         guard persists else { return }
         var stored = Household.current()
         guard stored.members != household.members else { return }
-        stored.members = household.members
+        // CEO round: someone added here joins as the household's kind (family or roommate) and as a member; the
+        // admin stays who it was (removing the admin hands the role to the first person, `Household.adminID`).
+        let known = Set(stored.members.map(\.id))
+        var members = household.members
+        for index in members.indices where !known.contains(members[index].id) {
+            members[index].kind = stored.kind.defaultMemberKind
+            members[index].role = .member
+        }
+        stored.members = members
         Household.save(stored)
     }
 }

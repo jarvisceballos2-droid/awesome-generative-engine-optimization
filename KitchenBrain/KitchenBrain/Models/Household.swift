@@ -122,6 +122,52 @@ enum Diet: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// Who runs the household on the Plan tab. Exactly one member is the admin (e.g. Mom): the admin starts and closes
+/// polls, approves the shopping list and edits the table. Everyone else is a member.
+enum HouseholdRole: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case admin, member
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .admin: return "Admin"
+        case .member: return "Member"
+        }
+    }
+}
+
+/// How a person belongs to the household.
+enum MemberKind: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case family, roommate
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .family: return "Family"
+        case .roommate: return "Roommate"
+        }
+    }
+}
+
+/// What kind of household this is. Roommates split groceries and cook for themselves more often; a family shares one
+/// dinner. New members take the household's kind (`defaultMemberKind`).
+enum HouseholdKind: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case family, roommates
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .family: return "Family"
+        case .roommates: return "Roommates"
+        }
+    }
+
+    var defaultMemberKind: MemberKind { self == .roommates ? .roommate : .family }
+}
+
 struct HouseholdMember: Codable, Identifiable, Hashable, Sendable {
     var id: UUID
     var name: String
@@ -138,6 +184,10 @@ struct HouseholdMember: Codable, Identifiable, Hashable, Sendable {
     /// Keeps kosher or halal personally ("Only some of us"); the whole table is `HouseRules.kosher`/`halal`.
     var keepsKosher: Bool
     var keepsHalal: Bool
+    /// CEO round. Admin or member; `Household.adminID` keeps exactly one admin. Missing in older JSON = member.
+    var role: HouseholdRole = .member
+    /// Family or roommate. Missing in older JSON = family.
+    var kind: MemberKind = .family
 
     init(
         id: UUID = UUID(),
@@ -149,7 +199,9 @@ struct HouseholdMember: Codable, Identifiable, Hashable, Sendable {
         avoids: Set<Avoid> = [],
         dislikes: String = "",
         keepsKosher: Bool = false,
-        keepsHalal: Bool = false
+        keepsHalal: Bool = false,
+        role: HouseholdRole = .member,
+        kind: MemberKind = .family
     ) {
         self.id = id
         self.name = name
@@ -161,11 +213,15 @@ struct HouseholdMember: Codable, Identifiable, Hashable, Sendable {
         self.dislikes = dislikes
         self.keepsKosher = keepsKosher
         self.keepsHalal = keepsHalal
+        self.role = role
+        self.kind = kind
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, stage, eating, neverInclude, allergies, avoids, dislikes, keepsKosher, keepsHalal, diet
+        case id, name, stage, eating, neverInclude, allergies, avoids, dislikes, keepsKosher, keepsHalal, diet, role, kind
     }
+
+    var isAdmin: Bool { role == .admin }
 
     /// Reads v1 ({id, name, diet, allergies}) and v2 JSON. Every key is optional; unknown enum strings are skipped.
     init(from decoder: Decoder) throws {
@@ -193,6 +249,8 @@ struct HouseholdMember: Codable, Identifiable, Hashable, Sendable {
         dislikes = (try? container.decode(String.self, forKey: .dislikes)) ?? ""
         keepsKosher = (try? container.decode(Bool.self, forKey: .keepsKosher)) ?? false
         keepsHalal = (try? container.decode(Bool.self, forKey: .keepsHalal)) ?? false
+        role = (try? container.decode(String.self, forKey: .role)).flatMap { HouseholdRole(rawValue: $0) } ?? .member
+        kind = (try? container.decode(String.self, forKey: .kind)).flatMap { MemberKind(rawValue: $0) } ?? .family
     }
 
     /// Writes the v2 keys, plus "diet" (the closest legacy value) and "allergies", so an older build still decodes it.
@@ -210,6 +268,8 @@ struct HouseholdMember: Codable, Identifiable, Hashable, Sendable {
         try container.encode(keepsKosher, forKey: .keepsKosher)
         try container.encode(keepsHalal, forKey: .keepsHalal)
         try container.encode(diet, forKey: .diet)
+        try container.encode(role, forKey: .role)
+        try container.encode(kind, forKey: .kind)
     }
 
     /// Bridge for the pre-v2 Diet picker. Get: vegan/vegetarian/pescatarian from `eating`; otherwise glutenFree when
@@ -379,10 +439,45 @@ struct Household: Equatable, RawRepresentable, Sendable {
 
     var members: [HouseholdMember]
     var rules: HouseRules
+    /// CEO round: family or roommates. Missing in older JSON = family.
+    var kind: HouseholdKind = .family
 
-    init(members: [HouseholdMember] = [HouseholdMember(name: "Me")], rules: HouseRules = HouseRules()) {
+    init(members: [HouseholdMember] = [HouseholdMember(name: "Me")], rules: HouseRules = HouseRules(), kind: HouseholdKind = .family) {
         self.members = members
         self.rules = rules
+        self.kind = kind
+    }
+
+    // MARK: Admin (Plan tab)
+
+    /// The one admin: the first member marked admin, else the first member (on one phone that is the cook who set the
+    /// app up). Nil only for an empty member list, which `init?(rawValue:)` never produces.
+    var adminID: UUID? {
+        members.first(where: { $0.role == .admin })?.id ?? members.first?.id
+    }
+
+    var admin: HouseholdMember? {
+        adminID.flatMap { id in members.first { $0.id == id } }
+    }
+
+    func isAdmin(_ memberID: UUID?) -> Bool {
+        memberID != nil && memberID == adminID
+    }
+
+    /// Makes `memberID` the only admin; everyone else becomes a member. Does nothing for an unknown id.
+    mutating func makeAdmin(_ memberID: UUID) {
+        guard members.contains(where: { $0.id == memberID }) else { return }
+        for index in members.indices {
+            members[index].role = members[index].id == memberID ? .admin : .member
+        }
+    }
+
+    /// Sets the household kind and moves every member to its default member kind (family or roommate).
+    mutating func setKind(_ newKind: HouseholdKind) {
+        kind = newKind
+        for index in members.indices {
+            members[index].kind = newKind.defaultMemberKind
+        }
     }
 
     /// Reads v1 and v2 JSON; an empty or missing member list becomes [HouseholdMember(name: "Me")] (KB-03).
@@ -396,8 +491,15 @@ struct Household: Equatable, RawRepresentable, Sendable {
         for index in members.indices where members[index].name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             members[index].name = index == 0 ? "Me" : "Person \(index + 1)"
         }
+        // At most one admin survives a hand-edited or merged file: the first one listed.
+        if let first = members.firstIndex(where: { $0.role == .admin }) {
+            for index in members.indices where index != first && members[index].role == .admin {
+                members[index].role = .member
+            }
+        }
         self.members = members
         self.rules = stored.rules
+        self.kind = stored.kind
     }
 
     /// {"version": 2, "members": [...], "rules": {...}}.
@@ -406,13 +508,13 @@ struct Household: Equatable, RawRepresentable, Sendable {
         encoder.outputFormatting = [.sortedKeys]
         // A budget that is not a finite number must not make the whole household unsavable.
         encoder.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
-        guard let data = try? encoder.encode(HouseholdPayload(version: 2, members: members, rules: rules)) else { return "" }
+        guard let data = try? encoder.encode(HouseholdPayload(version: 2, members: members, rules: rules, kind: kind)) else { return "" }
         return String(decoding: data, as: UTF8.self)
     }
 
     /// Compares the values, not their JSON (the `RawRepresentable` default would encode both sides on every check).
     static func == (lhs: Household, rhs: Household) -> Bool {
-        lhs.members == rhs.members && lhs.rules == rhs.rules
+        lhs.members == rhs.members && lhs.rules == rhs.rules && lhs.kind == rhs.kind
     }
 
     static func current(_ defaults: UserDefaults = .standard) -> Household {
@@ -614,9 +716,10 @@ struct Household: Equatable, RawRepresentable, Sendable {
 private struct StoredHousehold: Decodable {
     var members: [HouseholdMember] = []
     var rules = HouseRules()
+    var kind: HouseholdKind = .family
 
     enum CodingKeys: String, CodingKey {
-        case members, rules
+        case members, rules, kind
     }
 
     init(from decoder: Decoder) throws {
@@ -631,6 +734,7 @@ private struct StoredHousehold: Decodable {
             }
         }
         rules = (try? container.decode(HouseRules.self, forKey: .rules)) ?? HouseRules()
+        kind = (try? container.decode(String.self, forKey: .kind)).flatMap { HouseholdKind(rawValue: $0) } ?? .family
     }
 }
 
@@ -638,6 +742,7 @@ private struct HouseholdPayload: Encodable {
     let version: Int
     let members: [HouseholdMember]
     let rules: HouseRules
+    let kind: HouseholdKind
 }
 
 /// Decodes any JSON value and keeps nothing: moves an unkeyed container past an element that did not decode.

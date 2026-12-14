@@ -1,5 +1,7 @@
 // TonightView.swift
-// Kitchen Brain, direction "Pilot": the Tonight tab (screens.md 3). Package V1.
+// Kitchen Brain, direction "Pilot": the top of the Recipes tab (was the Tonight tab, screens.md 3). Package V1; CEO
+// round: Kitchen opens first now, and this view lives in `RecipesTabView`. Under the ideas it hosts the cookbook search
+// and "For you" (`RecipesLibrarySections`), and its planner inputs tell the AI what is missing (used up, on the list).
 // TonightView keeps `init(selection:)` (the wave-2 contract) and is the home's brain: the planner, the kitchen, the
 // table, the router, the covers and the sheets. TonightHome (TonightHome.swift) draws what it works out; the facts,
 // pictures, words and the Ask seam are in the other Tonight*.swift files.
@@ -74,6 +76,8 @@ struct TonightView: View {
     @AppStorage(Effects.settingKey) private var effectsOn = true
 
     @Query(sort: \PantryItem.name) private var pantry: [PantryItem]
+    /// The shopping list: what the kitchen is missing, for the AI (`RecipesFinder.promptAddendum`).
+    @Query(sort: \GroceryItem.addedOn) private var groceries: [GroceryItem]
     @AppStorage(Household.storageKey) private var household = Household()
 
     /// Ideas for tonight. Lives as long as the tab, so nothing reloads when you come back.
@@ -109,6 +113,11 @@ struct TonightView: View {
     /// Ask's card facts, kept for the life of the tab (4.1 "Counts").
     @State private var askCache = AskCardCache()
     @State private var toast: PilotToastItem? = nil
+    /// Who is using the phone (`HouseholdSyncCenter.shared.currentMemberID`), read when the tab appears. Only the
+    /// household admin starts polls; anyone else's "ask the table" goes to the admin as suggestions.
+    @State private var holderID: UUID? = nil
+    /// Moves when a recipe closes (it may have been cooked or rated), so "For you" is worked out again.
+    @State private var libraryStamp = 0
     /// The ask pill and Ask's search field share a frame here (`TonightAskMorph`).
     @Namespace private var askSpace
 
@@ -183,8 +192,16 @@ struct TonightView: View {
             .sorted { ($0.daysUntilExpiry ?? .max) < ($1.daysUntilExpiry ?? .max) }
             .map(\.name)
         let history = MealHistory.shared
+        // What's there (`promptInventory`, with brands) and what's missing: used up, and on the shopping list. How the
+        // table eats goes in through the titles below and, for "cooks often", the addendum.
+        let addendum = RecipesFinder.promptAddendum(
+            usedUp: pantry.filter { $0.quantity <= 0 }.map(\.describedName),
+            toBuy: groceries.filter { !$0.isChecked }
+                .map { ItemDetails.described(name: $0.name, brand: $0.brand, variety: $0.variety) },
+            often: KitchenMemoryBox.shared.current.often
+        )
         return PlanInputs(
-            inventory: pantry.promptInventory,
+            inventory: RecipesFinder.inventory(pantry.promptInventory, addendum: addendum),
             pantryNames: pantry.map(\.name),
             expiringNames: expiring,
             household: household,
@@ -278,6 +295,7 @@ struct TonightView: View {
     private func tableRow(for phase: TonightHomeModel.Phase) -> TonightHomeModel.TableRow {
         guard started else { return .hidden }
         if PollStore.shared.current != nil { return .pollRow }
+        guard HouseholdHolder.isAdmin(holderID, in: household) else { return .hidden }
         guard PollPlanner.defaultVoters(household).count >= 2 else { return .hidden }
         switch phase {
         case .loading: return .askTheTable(enabled: false)
@@ -308,12 +326,21 @@ struct TonightView: View {
 
     private func home(_ model: TonightHomeModel) -> some View {
         TonightHome(model: model, images: images, actions: homeActions, cooking: $cooking, pilotID: pilotID,
-                    asking: ask != nil, askSpace: morphSpace)
+                    asking: ask != nil, askSpace: morphSpace, library: library)
             // Under Ask, the home is out of VoiceOver's way.
             .accessibilityHidden(ask != nil)
             .overlay { askLayer }
             .pilotToast($toast)
             .pilotRoot()
+    }
+
+    /// The Recipes tab's cookbook search and "For you", under the ideas.
+    private var library: AnyView {
+        AnyView(
+            RecipesLibrarySections(pantry: pantry, household: household, images: images,
+                                   avoid: tonightIdeas.map(\.title), stamp: libraryStamp,
+                                   onOpen: { draft in openRecipe(draft) })
+        )
     }
 
     /// Ask (05b, x6) over the home: AskView (TonightAskSlot.swift, AskView.swift). A new request is a new Ask.
@@ -384,6 +411,7 @@ struct TonightView: View {
                 guard let new, !new.isEmpty, new != old else { return nil }
                 return Effects.feedback(.error)
             }
+            .onAppear { holderID = HouseholdSyncCenter.shared.currentMemberID }
             .task { await firstAppearance() }
             .task(id: household) { await tableChanged() }
             .task(id: signature) { await kitchenChanged(signature) }
@@ -536,7 +564,7 @@ struct TonightView: View {
     /// Kitchen's use-first tap (6.1): Ask opens on that shortcut, and the request is used up.
     private func openPendingAsk(_ shortcut: AskShortcut) {
         router?.pendingAsk = nil
-        selection = .tonight
+        selection = .recipes
         openAsk(shortcut)
     }
 
@@ -562,16 +590,17 @@ struct TonightView: View {
         }
     }
 
-    /// A scan started from Tonight says what went in (7.4), as Kitchen does on its own tab. Only while Tonight is the
+    /// A scan started from Recipes says what went in (7.4), as Kitchen does on its own tab. Only while Recipes is the
     /// tab in front and nothing covers it: a recipe or the poll shows its own toast.
     private func scanAdded(_ note: Notification) {
-        guard (router?.tab ?? .tonight) == .tonight, recipe == nil, poll == nil else { return }
+        guard (router?.tab ?? .recipes) == .recipes, recipe == nil, poll == nil else { return }
         let count = ScanEvents.count(in: note)
         toast = PilotToastItem(text: count > 0 ? ScanText.addedToast(count) : ScanText.nothingNewToast)
     }
 
     /// The recipe closed: a fresh pilot at rest, with no animation.
     private func recipeClosed() {
+        libraryStamp += 1
         guard cooking else { return }
         var transaction = Transaction()
         transaction.disablesAnimations = true
@@ -639,16 +668,39 @@ struct TonightView: View {
         toast = PilotToastItem(text: TonightText.addedToast(count: added, names: names))
     }
 
-    /// One poll at a time: while one is on, the poll opens instead of a new one starting (5.1).
+    /// One poll at a time: while one is on, the poll opens instead of a new one starting (5.1). Only the household
+    /// admin starts a poll: for anyone else the first dishes go to the admin as suggestions (as on Plan).
     private func startPoll(_ dishes: [RecipeDraft]) {
-        poll = TonightPollLaunch(dishes: PollStore.shared.current == nil ? dishes : [])
+        if PollStore.shared.current != nil {
+            poll = TonightPollLaunch(dishes: [])
+            return
+        }
+        let holder = HouseholdSyncCenter.shared.currentMemberID
+        holderID = holder
+        guard HouseholdHolder.isAdmin(holder, in: household) else {
+            suggestToAdmin(dishes, by: holder)
+            return
+        }
+        poll = TonightPollLaunch(dishes: dishes)
+    }
+
+    /// Not the admin: up to three dishes land under "Suggestions" on Plan, for any day.
+    private func suggestToAdmin(_ dishes: [RecipeDraft], by holderID: UUID?) {
+        guard let member = HouseholdHolder.member(holderID, in: household), !dishes.isEmpty else { return }
+        for dish in dishes.prefix(3).reversed() {
+            PlanSuggestionStore.shared.add(PlanSuggestion(draft: dish, byID: member.id, byName: member.name, day: nil))
+        }
+        toast = PilotToastItem(text: HouseholdText.suggestedToast(HouseholdHolder.adminName(household)))
     }
 
     /// A poll reminder (5.7): open today's poll when it is the one the reminder named. The request is used up.
+    /// Only while the reminder routed to Recipes: once polls live in Plan (the root sends reminders to `.plan`), Plan
+    /// takes the request and this view leaves it alone.
     private func openPoll(fromReminder id: UUID) {
+        guard (router?.tab ?? .recipes) == .recipes else { return }
         router?.openPollID = nil
         guard PollStore.shared.current?.id == id else { return }
-        selection = .tonight
+        selection = .recipes
         poll = TonightPollLaunch(dishes: [])
     }
 

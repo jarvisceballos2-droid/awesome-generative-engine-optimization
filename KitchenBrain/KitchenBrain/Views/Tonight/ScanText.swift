@@ -40,6 +40,27 @@ enum ScanPhase: Equatable, Sendable {
         }
     }
 
+    /// The head for a video scan (CEO round): the same phases, about frames and shelves.
+    func head(video: Bool) -> String {
+        guard video else { return head }
+        switch self {
+        case .loadingPhoto: return "Opening the video"
+        case .preparing: return "Picking the clearest frames"
+        case .sending: return "Sending the frames"
+        case .reading: return "Reading your shelves"
+        case .stillReading: return "Still reading"
+        }
+    }
+
+    func meta(video: Bool) -> String {
+        guard video else { return meta }
+        switch self {
+        case .loadingPhoto, .preparing, .sending: return "About one sharp frame a second, nothing blurry."
+        case .reading: return "Naming what\u{2019}s there, with brands and types."
+        case .stillReading: return "You can stop and try again."
+        }
+    }
+
     /// The meter's value for this phase (7.2); a finished scan is 1.
     var meter: Double {
         switch self {
@@ -87,6 +108,74 @@ enum ScanTiming {
 
 /// Every string the scan shows. Labels have no full stop; sentences do.
 enum ScanText {
+    // CEO round: video (package SCAN)
+    static let modePhoto = "Photo"
+    static let modeVideo = "Video"
+    static let modeSpoken = "Capture"
+    static let videoHint = "Start at the top shelf and pan down slowly."
+    static let recordSpoken = "Start recording"
+    static let stopRecordingSpoken = "Stop recording"
+    static let recording = "Recording"
+    static let lightOff = "Light off"
+    static let lightOn = "Light on"
+    static let cueStart = "Start at the top shelf."
+    static let cuePan = "Now the next shelf, slowly."
+    static let cueHoldSteady = "Hold steady on the shelf"
+    static let cueSlowDown = "Slow down"
+    static let cueCanStop = "Stop when you\u{2019}ve covered every shelf."
+    static let unreadableVideoMeta = "That video couldn\u{2019}t be read. Try again, a little slower."
+    static let videoTooDark = "It looked dark in there. Turn on the light or open the door wider next time."
+    static let recordAgain = "Record again"
+    static let videoUnreadHead = "Couldn\u{2019}t read that video"
+    static let failedVideoHead = "Couldn\u{2019}t read those shelves"
+
+    /// "A few more seconds" when Stop comes before the shortest useful video.
+    static func cueKeepGoing(_ seconds: Int) -> String {
+        seconds == 1 ? "Keep going, 1 more second." : "Keep going, \(seconds) more seconds."
+    }
+
+    /// The last seconds before the recording stops on its own.
+    static func cueAlmostDone(_ seconds: Int) -> String {
+        seconds == 1 ? "Stopping in 1 second." : "Stopping in \(seconds) seconds."
+    }
+
+    /// VoiceOver: "Recording, 7 seconds".
+    static func recordingSpoken(_ seconds: Int) -> String {
+        seconds == 1 ? "Recording, 1 second" : "Recording, \(seconds) seconds"
+    }
+
+    /// "0:07 of 0:20" read as the timer's hint.
+    static let recordingLimitHint = "Stops on its own at 20 seconds."
+
+    // CEO round: the confirm step (package SCAN)
+    static let confirmMeta = "Check each one, fix anything wrong, then add."
+    static let checkThis = "Check this"
+    static let checked = "Checked"
+    static let addMissed = "Add something it missed"
+    static let noBrandYet = "Add brand or type"
+    static let checkHint = "Opens it to fix the name, type, brand or amount."
+    static let removeItem = "Remove from this scan"
+
+    /// "Found 9 things, 2 to check" / "Found 9 things".
+    static func confirmMeta(toCheck: Int) -> String {
+        switch toCheck {
+        case 0: return confirmMeta
+        case 1: return "1 needs a look. Tap it to fix, or add as it is."
+        default: return "\(toCheck) need a look. Tap one to fix it, or add as they are."
+        }
+    }
+
+    // CEO round: the editor's type and brand (package SCAN)
+    static let typeLabel = "Type"
+    static let typePlaceholder = "Like shredded mozzarella"
+    static let brandLabel = "Brand"
+    static let brandPlaceholder = "Like Tillamook"
+    static let showOptions = "Show common types and brands"
+    static let loadingOptions = "Looking up types and brands"
+    static let optionsFailed = "Couldn\u{2019}t load types and brands. Type them in instead."
+    static let optionsSample = "Sample suggestions. Add an AI key in Settings for any food."
+    static let noOptions = "No suggestions for this one. Type it in."
+
     // 7.1 Camera
     static let cameraHint = "The fridge, a receipt or your shopping."
     static let photos = "Photos"

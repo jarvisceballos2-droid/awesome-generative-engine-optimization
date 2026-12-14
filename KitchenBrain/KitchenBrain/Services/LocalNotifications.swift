@@ -142,7 +142,7 @@ final class TimerNotifications: NSObject, UNUserNotificationCenterDelegate {
     static let shared = TimerNotifications()
 
     /// Posted on the main actor when a poll reminder is tapped, after `pendingPollID` is set. ContentView moves the id
-    /// into its router (`openPollID`) and shows Tonight, which opens the poll.
+    /// into its router (`openPollID`) and shows Plan, which opens the poll.
     static let openPoll = Notification.Name("kitchenbrain.openPoll")
 
     /// The poll whose reminder was tapped, until ContentView takes it (on appear, or on `openPoll`).

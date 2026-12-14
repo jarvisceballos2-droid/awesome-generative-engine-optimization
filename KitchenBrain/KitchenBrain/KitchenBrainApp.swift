@@ -20,6 +20,9 @@ struct KitchenBrainApp: App {
         if let notice = Household.protectUnreadableStorage() {
             StoreNotice.record(notice)
         }
+        // Polls go wherever the household store sends them (this phone today, iCloud later). Only a closure is set:
+        // PollStore itself is still first read in a `.task` (PERF-06).
+        PollStore.transportSource = { HouseholdSyncCenter.shared.pollTransport }
         RecipeLibrary.preload()
         TimerNotifications.install()
 

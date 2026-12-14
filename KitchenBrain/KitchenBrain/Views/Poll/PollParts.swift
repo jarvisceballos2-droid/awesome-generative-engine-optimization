@@ -89,8 +89,8 @@ struct PollLook {
         return PollLook(household: household, tints: tints, arts: arts, photos: photos)
     }
 
-    /// The cook: the first member (screens spec 1.7), who is never asked.
-    var cookID: UUID? { household.members.first?.id }
+    /// The cook: the household's admin (CEO round; the first member when nobody is marked admin), who is never asked.
+    var cookID: UUID? { household.adminID }
 
     var cookName: String {
         guard let cookID else { return "The cook" }
@@ -148,6 +148,8 @@ struct PollAnswerTarget: Identifiable, Equatable {
 struct PollMoreMenu: View {
     let poll: DinnerPoll
     var dinnerText: String? = nil
+    /// CEO round: false when the person using the phone is not the admin (only the admin cancels a poll).
+    var canCancel: Bool = true
     let onCancel: () -> Void
 
     var body: some View {
@@ -156,7 +158,9 @@ struct PollMoreMenu: View {
                 ShareLink(item: dinnerText) { Text("Send the dinner by text") }
             }
             ShareLink(item: PollMessages.invite(poll)) { Text("Send the question by text") }
-            Button("Cancel poll", role: .destructive, action: onCancel)
+            if canCancel {
+                Button("Cancel poll", role: .destructive, action: onCancel)
+            }
         } label: {
             PilotSymbol(.more)
                 .frame(width: PilotLayout.minTarget, height: PilotLayout.minTarget)

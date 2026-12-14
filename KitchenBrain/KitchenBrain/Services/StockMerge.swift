@@ -28,6 +28,13 @@ struct StockIncoming: Hashable, Sendable {
     var photoFileName: String? = nil
     /// Written only when the item becomes a new row ("Sample" for sample data); never changes an existing row.
     var notes: String? = nil
+    // CEO round. Brand and type fill a matching row only where it has none; the rest go on new rows only.
+    var brand: String = ""
+    var variety: String = ""
+    /// False for scanned items the cook has not checked ("Is this right?"). A matching row keeps its own state.
+    var confirmed: Bool = true
+    var caloriesPer100g: Double? = nil
+    var caloriesPerUnit: Double? = nil
 }
 
 enum StockMerge {

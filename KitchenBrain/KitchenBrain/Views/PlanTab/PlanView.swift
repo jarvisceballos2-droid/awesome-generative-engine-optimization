@@ -5,6 +5,12 @@
 // saved), and a full week celebrates once (spec (f6)). Rows read stored fields only (KB-15): the short title, the
 // kind and the time; the tiles come from the stored ingredients, decoded off the main thread.
 // The words are in PlanText.swift (Foundation only, tested on Linux).
+//
+// CEO round (package Plan): the Plan tab is where the group lives. Top to bottom: the household (members, the admin,
+// who is using this phone, Manage members, Invite), this week, suggestions, this week's ingredients checked against the
+// kitchen, dinner polls, then Saved. Only the admin changes the plan (plan, swap, unplan) and starts polls; anyone else
+// who picks a dinner for a day sends it to the admin as a suggestion. Who is using the phone comes from
+// `HouseholdSyncCenter.shared` (this phone today, iCloud later). Group words are in HouseholdText.swift.
 
 import SwiftData
 import SwiftUI
@@ -35,6 +41,22 @@ struct PlanView: View {
     /// Counts plans made from the day sheet, for the `.selection` haptic (9.2).
     @State private var picks = 0
 
+    // CEO round: the group.
+    @AppStorage(Household.storageKey) private var household = Household()
+    @Query(sort: \PantryItem.name) private var pantry: [PantryItem]
+    @Query(filter: #Predicate<GroceryItem> { $0.isChecked == false }, sort: \GroceryItem.addedOn) private var groceries: [GroceryItem]
+    /// Who is using the phone (`HouseholdSyncCenter.shared.currentMemberID`), read when the tab appears.
+    @State private var holderID: UUID? = nil
+    @State private var groupSheet: PlanGroupSheet? = nil
+    @State private var pollLaunch: PlanPollLaunch? = nil
+    /// Dishes picked for a poll; the poll cover opens once the pick sheet has gone.
+    @State private var pendingPollDishes: [RecipeDraft]? = nil
+    @State private var cookAfterPoll: RecipeDraft? = nil
+    @State private var pollCancelled = false
+    /// This week's ingredients against the kitchen and the list, worked out off the main thread.
+    @State private var needs = WeekNeeds()
+    private var suggestions: PlanSuggestionStore { PlanSuggestionStore.shared }
+
     init() {}
 
     var body: some View {
@@ -42,6 +64,7 @@ struct PlanView: View {
         let rail = railRecipes(week)
         let artIDs = (planned + saved).map(\.persistentModelID)
         let photoNames = photoWants
+        let needsKey = needsInput(week)
         return VStack(spacing: 0) {
             PilotNavBar(.root(title: PlanText.title)) {
                 PilotIconButton(.settings, label: PlanText.settings) { router?.showsSettings = true }
@@ -61,10 +84,26 @@ struct PlanView: View {
         .fullScreenCover(item: $opened) { opening in
             RecipeDetailView(draft: opening.draft, saved: opening.recipe, onCooked: { item in toast = item })
         }
+        .sheet(item: $groupSheet, onDismiss: groupSheetClosed) { which in groupSheetView(which, week: week) }
+        .background {
+            Color.clear
+                .fullScreenCover(item: $pollLaunch, onDismiss: pollClosed) { launch in
+                    PollFlowView(dishes: launch.dishes, onCook: { dish in
+                        cookAfterPoll = dish
+                        pollLaunch = nil
+                    }, onCancel: { pollCancelled = true }, backTitle: HouseholdText.backToPlan)
+                }
+        }
+        .task(id: needsKey) { await loadNeeds(needsKey) }
+        .onChange(of: router?.openPollID, initial: true) { _, _ in takePollRequest() }
+        .onChange(of: router?.tab) { _, _ in takePollRequest() }
         .sensoryFeedback(trigger: picks) { _, _ in Effects.feedback(.selection) }
         .task(id: artIDs) { await loadArts() }
         .task(id: photoNames) { await loadPhotos(photoNames) }
-        .onAppear { now = Date() }
+        .onAppear {
+            now = Date()
+            holderID = HouseholdSyncCenter.shared.currentMemberID
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { now = Date() }
         }
@@ -75,17 +114,43 @@ struct PlanView: View {
 
     /// The count at 8 under the title row, the days at +12 (8 apart), "Saved" at +32, 24 at the end.
     private func weekContent(_ week: PlanWeek, rail: [Recipe]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(PlanText.countLine(planned: week.plannedCount))
-                .pilotText(.meta)
-                .foregroundStyle(PilotColor.ink2)
-                .padding(.horizontal, PilotLayout.margin)
+        let holder = HouseholdHolder.member(holderID, in: household)
+        let isAdmin = holderIsAdmin
+        return VStack(alignment: .leading, spacing: 0) {
+            PlanHouseholdSection(household: household, holder: holder, holderIsAdmin: isAdmin,
+                                 onSwitch: { groupSheet = .holder },
+                                 onManage: { groupSheet = .manage },
+                                 onInvite: { groupSheet = .invite })
+            SectionHeader(HouseholdText.weekHead, kind: .head, detail: PlanText.countLine(planned: week.plannedCount))
+                .padding(.top, PilotSpace.xxl)
+            if !isAdmin {
+                Text(HouseholdText.memberWeekNote(HouseholdHolder.adminName(household)))
+                    .pilotText(.meta)
+                    .foregroundStyle(PilotColor.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, PilotLayout.margin)
+                    .padding(.top, PilotSpace.xs)
+            }
             VStack(spacing: PilotSpace.s) {
                 ForEach(week.entries) { entry in
                     dayRow(entry)
                 }
             }
             .padding(.top, PilotSpace.m)
+            if !suggestions.items.isEmpty {
+                PlanSuggestionsSection(suggestions: suggestions.items, household: household, holderID: holder?.id,
+                                       holderIsAdmin: isAdmin, now: now,
+                                       onPlan: { accept($0) }, onRemove: { dismissSuggestion($0) })
+                    .padding(.top, PilotSpace.xxl)
+            }
+            if week.plannedCount > 0 && !needs.isEmpty {
+                PlanWeekNeedsSection(needs: needs) { addNeedsToGroceries() }
+                    .padding(.top, PilotSpace.xxl)
+            }
+            PlanPollSection(household: household, holderIsAdmin: isAdmin,
+                            onStart: { groupSheet = .pollPick },
+                            onOpen: { pollLaunch = PlanPollLaunch(dishes: []) })
+                .padding(.top, PilotSpace.xxl)
             if !rail.isEmpty {
                 savedRail(rail)
                     .padding(.top, PilotSpace.xxl)
@@ -101,9 +166,10 @@ struct PlanView: View {
         if let recipe = entry.recipe {
             PlanPlannedRow(title: DishText.split(recipe.title).short, detail: dayLine, media: media(for: recipe),
                            placeholder: placeholder(for: recipe),
+                           swapLabel: holderIsAdmin ? PlanText.swap : HouseholdText.suggestAnother,
                            onOpen: { open(recipe) },
                            onSwap: { sheetDay = PlanSheetDay(date: entry.date, currentID: recipe.persistentModelID) },
-                           onUnplan: { unplan(recipe) })
+                           onUnplan: holderIsAdmin ? { unplan(recipe) } : nil)
         } else {
             PlanEmptyDayRow(detail: dayLine, label: PlanText.emptyDayLabel(entry.date, now: now)) {
                 sheetDay = PlanSheetDay(date: entry.date, currentID: nil)
@@ -160,6 +226,10 @@ struct PlanView: View {
     /// Then the `.selection` haptic and "Planned for <weekday>.", or, the first time this week every day is planned,
     /// the `.success` haptic and "Your week is planned." (spec (f6)).
     private func plan(_ pick: PlanPick, on day: Date) {
+        guard holderIsAdmin else {
+            suggest(pick, on: day)
+            return
+        }
         let calendar = Calendar.current
         let start = calendar.startOfDay(for: day)
         var plannedDays: [Date] = [start]
@@ -210,6 +280,171 @@ struct PlanView: View {
         toast = PilotToastItem(text: RecipeScreenText.unplannedToast(title: title))
     }
 
+    // MARK: - The group (CEO round)
+
+    /// True when the person using the phone is the household's admin (nobody chosen yet = the admin).
+    private var holderIsAdmin: Bool { HouseholdHolder.isAdmin(holderID, in: household) }
+
+    @ViewBuilder private func groupSheetView(_ which: PlanGroupSheet, week: PlanWeek) -> some View {
+        switch which {
+        case .holder:
+            HouseholdMemberPickSheet(head: HouseholdText.holderHead, detail: HouseholdText.holderDetail,
+                                     household: household,
+                                     selected: HouseholdHolder.member(holderID, in: household)?.id) { id in
+                HouseholdSyncCenter.shared.currentMemberID = id
+                holderID = id
+            }
+        case .manage:
+            HouseholdEditorView()
+                .presentationDetents([.large])
+                .pilotSheet()
+        case .invite:
+            HouseholdInviteSheet()
+        case .pollPick:
+            PlanPollPickSheet(planned: plannedCandidates(week), suggested: suggestedCandidates(),
+                              saved: savedCandidates(week)) { dishes in
+                pendingPollDishes = dishes
+            }
+        }
+    }
+
+    /// The poll opens once the pick sheet is gone (a cover cannot open over a closing sheet).
+    private func groupSheetClosed() {
+        holderID = HouseholdSyncCenter.shared.currentMemberID
+        guard let dishes = pendingPollDishes else { return }
+        pendingPollDishes = nil
+        pollLaunch = PlanPollLaunch(dishes: PollStore.shared.current == nil ? dishes : [])
+    }
+
+    /// The poll closed on a dish: open its recipe; or say the poll was cancelled.
+    private func pollClosed() {
+        if pollCancelled {
+            pollCancelled = false
+            toast = PilotToastItem(text: PollFlowRules.cancelledToast)
+        }
+        guard let dish = cookAfterPoll else { return }
+        cookAfterPoll = nil
+        let match = (planned + saved).first { $0.title.caseInsensitiveCompare(dish.title) == .orderedSame }
+        opened = PlanOpened(recipe: match, draft: dish)
+    }
+
+    /// A poll reminder routed to Plan: open today's poll when it is the one the reminder named. The request is used up.
+    private func takePollRequest() {
+        guard let router, router.tab == .plan, let id = router.openPollID else { return }
+        router.openPollID = nil
+        guard PollStore.shared.current?.id == id, pollLaunch == nil else { return }
+        groupSheet = nil
+        sheetDay = nil
+        opened = nil
+        pollLaunch = PlanPollLaunch(dishes: [])
+    }
+
+    /// Not the admin: the pick goes to the admin as a suggestion for that day.
+    private func suggest(_ pick: PlanPick, on day: Date) {
+        guard let holder = HouseholdHolder.member(holderID, in: household) else { return }
+        let draft: RecipeDraft
+        var fromSaved = false
+        switch pick {
+        case .saved(let recipe):
+            draft = recipe.draft
+            fromSaved = true
+        case .cookbook(let chosen):
+            draft = chosen
+        }
+        suggestions.add(PlanSuggestion(draft: draft, fromSaved: fromSaved, byID: holder.id, byName: holder.name,
+                                       day: Calendar.current.startOfDay(for: day)))
+        sheetDay = nil
+        picks += 1
+        toast = PilotToastItem(text: HouseholdText.suggestedToast(HouseholdHolder.adminName(household)))
+    }
+
+    /// The admin plans a suggestion: on its day when that is still this week, else on the first open day (today when
+    /// the week is full). A suggestion from the saved recipes moves that recipe instead of adding a copy.
+    private func accept(_ suggestion: PlanSuggestion) {
+        guard holderIsAdmin else { return }
+        let calendar = Calendar.current
+        let days = RecipeScreenText.weekDays(from: now)
+        let week = PlanWeek(days: days, planned: planned)
+        var day: Date
+        if let wanted = suggestion.day, PlanText.dayIndex(of: wanted, in: days, calendar: calendar) != nil {
+            day = wanted
+        } else {
+            day = week.entries.first { $0.recipe == nil }?.date ?? calendar.startOfDay(for: now)
+        }
+        day = calendar.startOfDay(for: day)
+        let pick: PlanPick
+        if suggestion.fromSaved,
+           let recipe = saved.first(where: { $0.title.caseInsensitiveCompare(suggestion.draft.title) == .orderedSame }) {
+            pick = .saved(recipe)
+        } else {
+            pick = .cookbook(suggestion.draft)
+        }
+        suggestions.remove(suggestion.id)
+        plan(pick, on: day)
+    }
+
+    private func dismissSuggestion(_ suggestion: PlanSuggestion) {
+        suggestions.remove(suggestion.id)
+        toast = PilotToastItem(text: HouseholdText.dismissedToast)
+    }
+
+    // MARK: Poll candidates
+
+    private func plannedCandidates(_ week: PlanWeek) -> [PlanPollCandidate] {
+        week.entries.compactMap { entry in
+            guard let recipe = entry.recipe else { return nil }
+            return PlanPollCandidate(draft: recipe.draft, detail: PlanText.plannedOn(entry.date, now: now))
+        }
+    }
+
+    private func suggestedCandidates() -> [PlanPollCandidate] {
+        suggestions.items.map { item in
+            PlanPollCandidate(draft: item.draft, detail: HouseholdText.suggestedBy(item.byName, dayWords: nil))
+        }
+    }
+
+    private func savedCandidates(_ week: PlanWeek) -> [PlanPollCandidate] {
+        railRecipes(week).map { recipe in
+            PlanPollCandidate(draft: recipe.draft,
+                              detail: PlanText.kindLabel(cuisine: recipe.cuisine, style: recipe.style))
+        }
+    }
+
+    // MARK: This week's ingredients
+
+    /// What the check reads, copied on the main actor: the week's stored ingredients, the kitchen and the list.
+    private func needsInput(_ week: PlanWeek) -> PlanNeedsInput {
+        PlanNeedsInput(ingredients: week.entries.compactMap { $0.recipe?.ingredientsData },
+                       kitchen: pantry.map { KitchenHave.Candidate(name: $0.name, variety: $0.variety, quantity: $0.quantity) },
+                       list: groceries.map(\.name))
+    }
+
+    private func loadNeeds(_ input: PlanNeedsInput) async {
+        let made = await Task.detached(priority: .utility) { () -> WeekNeeds in
+            let decoder = JSONDecoder()
+            var all: [(name: String, isStaple: Bool)] = []
+            for data in input.ingredients {
+                let stored = (try? decoder.decode([RecipeIngredient].self, from: data)) ?? []
+                all += stored.map { (name: $0.name, isStaple: $0.isStaple) }
+            }
+            return WeekNeeds.make(ingredients: all, kitchen: input.kitchen, list: input.list)
+        }.value
+        guard !Task.isCancelled else { return }
+        needs = made
+    }
+
+    /// Only the "To buy" lines go on the list: anything already in the kitchen or on the list is left off.
+    private func addNeedsToGroceries() {
+        let names = needs.toBuy
+        guard !names.isEmpty else { return }
+        for name in names {
+            context.insert(GroceryItem(name: name))
+        }
+        try? context.save()
+        picks += 1
+        toast = PilotToastItem(text: HouseholdText.addedToast(names.count))
+    }
+
     // MARK: - Tiles and photos
 
     /// Every recipe Plan can show (planned or saved), once each, as stored fields.
@@ -250,6 +485,27 @@ struct PlanView: View {
     }
 }
 
+// MARK: - The group's sheets and covers
+
+private enum PlanGroupSheet: String, Identifiable {
+    case holder, manage, invite, pollPick
+
+    var id: String { rawValue }
+}
+
+/// The poll cover. `dishes` empty opens today's poll (the PollFlowView contract).
+private struct PlanPollLaunch: Identifiable {
+    let id = UUID()
+    let dishes: [RecipeDraft]
+}
+
+/// This week's ingredients check, as plain values (Hashable, so it reruns only when something changed).
+private struct PlanNeedsInput: Hashable, Sendable {
+    let ingredients: [Data]
+    let kitchen: [KitchenHave.Candidate]
+    let list: [String]
+}
+
 // MARK: - The week
 
 /// One of the seven days and its dish.
@@ -280,7 +536,8 @@ private struct PlanWeek {
 
 /// The recipe a row opened: the model (for `saved:`) and its draft, made once on the tap.
 private struct PlanOpened: Identifiable {
-    let recipe: Recipe
+    /// Nil for a dish that came from a poll and is not saved.
+    let recipe: Recipe?
     let draft: RecipeDraft
 
     var id: UUID { draft.id }
@@ -317,19 +574,28 @@ private struct PlanPlannedRow: View {
     let detail: String
     let media: DishMedia
     var placeholder: Color = PilotColor.surface
+    /// "Swap" for the admin, "Suggest another dinner" for everyone else.
+    var swapLabel: String = PlanText.swap
     let onOpen: () -> Void
     let onSwap: () -> Void
-    let onUnplan: () -> Void
+    /// Nil when the person using the phone is not the admin (only the admin changes the plan).
+    let onUnplan: (() -> Void)?
 
     var body: some View {
         DishRow(title: title, detail: detail, media: media, style: .plain, placeholder: placeholder, action: onOpen)
             .contextMenu {
                 Button(PlanText.open, action: onOpen)
-                Button(PlanText.swap, action: onSwap)
-                Button(PlanText.unplan, action: onUnplan)
+                Button(swapLabel, action: onSwap)
+                if let onUnplan {
+                    Button(PlanText.unplan, action: onUnplan)
+                }
             }
-            .accessibilityAction(named: Text(PlanText.swap), onSwap)
-            .accessibilityAction(named: Text(PlanText.unplan), onUnplan)
+            .accessibilityActions {
+                Button(swapLabel, action: onSwap)
+                if let onUnplan {
+                    Button(PlanText.unplan, action: onUnplan)
+                }
+            }
     }
 }
 

@@ -36,7 +36,18 @@ final class PollStore {
     }
 
     private let file: JSONFile<[DinnerPoll]>
-    private let transport: PollTransport
+    /// The transport passed to `init` (tests), else nil: then `transportSource` decides at each send.
+    private let fixedTransport: PollTransport?
+
+    /// Where polls and votes go when no transport was passed in, read at each send. KitchenBrainApp points it at
+    /// `HouseholdSyncCenter.shared.pollTransport` at launch, so swapping the household store (iCloud later) swaps the
+    /// poll transport with it. Nil (tests, previews): this phone only.
+    static var transportSource: (@MainActor () -> PollTransport)? = nil
+    private static let localTransport = LocalPollTransport()
+
+    private var transport: PollTransport {
+        fixedTransport ?? Self.transportSource?() ?? Self.localTransport
+    }
     /// False after `.notReadableYet` until a later load succeeds (spec (c4) "Not readable yet"): nothing is written
     /// while it is false, so a file that is only locked is never overwritten.
     @ObservationIgnored private var canSave = true
@@ -51,7 +62,7 @@ final class PollStore {
     /// `.notReadableYet`: spec (c4) "Not readable yet", notice "Your dinner polls couldn't be opened yet. Nothing was changed."
     init(file: JSONFile<[DinnerPoll]>? = nil, transport: PollTransport? = nil) {
         self.file = file ?? JSONFile(url: AppFolders.support.appendingPathComponent("Polls.json"))
-        self.transport = transport ?? LocalPollTransport()
+        self.fixedTransport = transport
         switch self.file.load() {
         case .missing:
             polls = []

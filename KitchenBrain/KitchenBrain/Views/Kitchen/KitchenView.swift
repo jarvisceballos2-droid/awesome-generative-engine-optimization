@@ -1,19 +1,23 @@
 // KitchenView.swift
-// Kitchen Brain, direction "Pilot": the Kitchen tab, 07 (screens spec 6.1), and the empty kitchen, x4 (6.2).
-// Package V2. Replaces the list-based Kitchen and its `UseSoonCard`; `KitchenView()` keeps its init (wave 2).
+// Kitchen Brain: the Kitchen tab, the first thing the app shows and the heart of it (CEO round; before that screens
+// spec 6.1 and 6.2, package V2). `KitchenView()` keeps its init (wave 2) and `KitchenView(shotScan:)` its shots.
 //
-// - The root title row: the gear opens Settings and "Scan" opens the scan, both through the router (1.4, 1.5).
-// - Then, from the kitchen's `@Query`: the last-scan strip, "Use the kale today." and its items (a tap opens Ask on
-//   that item), "Past its date" with "Still good" and "Toss" (KB-11), the fridge and freezer rails and the cupboard.
-//   Any other item opens the item editor (6.3); every item has "Add to groceries", "Edit" and "Remove".
-// - "Remove" and "Toss" delete the row at once with an Undo toast. Its photo file is deleted only when that toast
-//   closes without Undo, off the main thread.
+// - The root title row: "Kitchen" and the gear (Settings, through the router).
+// - KitchenWelcomeHeader: the open-fridge photo, "Welcome to the home of your kitchen.", the status line
+//   ("32 things · 3 to use soon") and the black key "Scan the fridge" (the scan, through the router).
+// - "Is this right? · 6 to check" (the confirm step) as one row for what a scan added and nobody has checked; it opens
+//   a sheet with the last-scan strip and every item. The welcome header shrinks to a band once the kitchen has items,
+//   and shows the last scan's photo when there is one.
+// - "Use the kale today." (a tap opens Ask on that item, in Recipes) and "Past its date" with "Still good" and "Toss".
+// - Pinned while it scrolls: Fridge · Freezer · Pantry and the "Type what's missing" field. Return adds what is typed
+//   at once to the place on screen ("2 lb chicken thighs"); a generic item ("cheese", "eggs") opens "Which cheese?"
+//   (KitchenOptionsSheet) first, so what is saved is specific. While something is typed, the list below is searched;
+//   when it already matches items, Return only closes the keyboard and the add row reads "Add another milk".
+// - The place's list, grouped by category, then "The scan missed something?".
+// - Any item opens the item editor; every item has "Add to groceries", "Edit" and "Remove". "Remove" and "Toss" delete
+//   the row at once with an Undo toast; its photo file is deleted only when that toast closes without Undo.
 // - Every change is at most one fetch and one save (PERF-12). Crops and the last-scan photo are read off the main
 //   thread (KitchenCrops, LastScan.photo).
-// - With nothing in the kitchen: x4, "Scan the fridge" (the scan) or "Type it in" (the editor).
-//
-// No haptic or sound: Kitchen's keys, presses, toasts and sheets have none (design-system 2.11). Motion is the V0
-// components' own (toasts, meters, presses), each behind the PilotMotion gates.
 
 import Combine
 import SwiftData
@@ -25,6 +29,7 @@ struct KitchenView: View {
 
     @Environment(\.modelContext) private var context
     @Environment(PilotRouter.self) private var router: PilotRouter?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var toast: PilotToastItem?
     @State private var sheet: KitchenSheet?
@@ -33,6 +38,11 @@ struct KitchenView: View {
     @State private var stripReads = 0
     /// Rows removed while their Undo toast is up, by the toast's id.
     @State private var removals: [UUID: KitchenStore.Removed] = [:]
+    /// The place on screen, kept between launches.
+    @AppStorage("kitchen.place") private var placeRaw = StorageLocation.fridge.rawValue
+    /// The "Type what's missing" field.
+    @State private var typed = ""
+    @FocusState private var fieldFocused: Bool
 
     /// Screenshot shots only: the strip's photo in place of the saved one.
     private let fixedScan: LastScanPhoto?
@@ -56,17 +66,13 @@ struct KitchenView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            KitchenTitleRow(showsScan: !pantry.isEmpty, onSettings: openSettings, onScan: openScan)
-            if pantry.isEmpty {
-                KitchenEmptyState(onScan: openScan, onType: { sheet = .add }, onSettings: openSettings)
-            } else {
-                shelves
-            }
+            KitchenTitleRow(showsScan: false, onSettings: openSettings, onScan: openScan)
+            home
         }
         .background(PilotColor.canvas.ignoresSafeArea())
         .pilotToast($toast)
         .sheet(item: $sheet) { target in
-            editor(for: target)
+            sheetView(for: target)
         }
         .onChange(of: toast?.id) { closed, _ in
             settle(closed)
@@ -82,16 +88,146 @@ struct KitchenView: View {
 
     // MARK: - Content
 
-    private var shelves: some View {
+    private var place: StorageLocation {
+        (StorageLocation(rawValue: placeRaw) ?? .fridge).kitchenTab
+    }
+
+    private var placeBinding: Binding<StorageLocation> {
+        Binding(get: { place }, set: { placeRaw = $0.kitchenTab.rawValue })
+    }
+
+    private var unconfirmed: [PantryItem] {
+        pantry.filter { !$0.confirmed }
+    }
+
+    private var home: some View {
         let groups = KitchenGroups(pantry)
         let lead = useFirstLead(groups.useFirst.first)
-        let shown = stripContent
         let actions = itemActions
+        let checking = unconfirmed
+        let status = KitchenHomeText.status(count: pantry.count, useSoon: groups.useFirst.count,
+                                            pastDate: groups.pastDate.count, toCheck: checking.count)
+        let rows = typeSize >= .xxxLarge
+        let shown = stripContent
         return GeometryReader { geo in
-            ScrollView {
-                KitchenShelves(groups: groups, strip: shown, lead: lead, width: geo.size.width, actions: actions,
-                               onStillGood: { stillGood($0) }, onToss: { remove($0, tossed: true) })
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: PilotSpace.xl, pinnedViews: [.sectionHeaders]) {
+                        KitchenWelcomeHeader(status: status, compact: !pantry.isEmpty, photo: shown?.image,
+                                             onScan: openScan)
+                            .padding(.top, PilotLayout.rootContentTop)
+                        if !checking.isEmpty {
+                            KitchenConfirmRow(count: checking.count) { sheet = .confirm }
+                        }
+                        if let lead, !groups.useFirst.isEmpty {
+                            KitchenUseFirstBlock(entries: groups.useFirst, head: lead.head, meta: lead.meta,
+                                                 columnWidth: columnWidth(geo.size.width), rows: rows,
+                                                 actions: actions)
+                        }
+                        if !groups.pastDate.isEmpty {
+                            KitchenPastDateSection(entries: groups.pastDate, actions: actions,
+                                                   onStillGood: { stillGood($0) },
+                                                   onToss: { remove($0, tossed: true) })
+                        }
+                        Section {
+                            placeList(actions: actions)
+                            KitchenMissedCard { focusField(proxy) }
+                                .padding(.top, PilotSpace.s)
+                        } header: {
+                            listBar
+                                .id(KitchenView.listBarID)
+                        }
+                    }
+                    .padding(.bottom, PilotSpace.xl)
+                }
+                .scrollDismissesKeyboard(.interactively)
             }
+        }
+    }
+
+    private static let listBarID = "kitchen.listBar"
+
+    /// Three columns and two 12 pt gaps across the content width (6.1).
+    private func columnWidth(_ width: CGFloat) -> CGFloat {
+        max(72, (width - 2 * PilotLayout.margin - 2 * PilotLayout.railGap) / 3)
+    }
+
+    private var listBar: some View {
+        let counts = Dictionary(grouping: pantry, by: \.kitchenTab).mapValues(\.count)
+        let segments = StorageLocation.kitchenTabs.map { tab in
+            PilotSegmentBar<StorageLocation>.Segment(
+                value: tab, title: KitchenHomeText.tabTitle(tab), count: counts[tab] ?? 0,
+                spoken: KitchenHomeText.spokenTab(tab, count: counts[tab] ?? 0))
+        }
+        let pick = KitchenPick.typed(typed, in: place)
+        let query = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Typing "milk" to see whether there is milk: the list shows it, and Return only closes the keyboard.
+        let hasMatches = !query.isEmpty && pantry.contains {
+            KitchenListRules.matches(name: $0.name, brand: $0.brand, variety: $0.variety, query: query)
+        }
+        return KitchenListBar(
+            segments: segments,
+            place: placeBinding,
+            text: $typed,
+            focus: $fieldFocused,
+            addTitle: pick.map { hasMatches ? KitchenHomeText.addAnother($0.name) : KitchenHomeText.addRow(query) },
+            addDetail: KitchenHomeText.addRowDetail(place, picksType: pick.map { KitchenCatalog.isGeneric($0.name) } ?? false),
+            onAdd: addTyped,
+            onSubmit: hasMatches ? { fieldFocused = false } : nil
+        )
+    }
+
+    /// The place's items, searched by what is typed, grouped by category in aisle order; each group soonest date
+    /// first, then by name. With nothing to show: a note, and while searching, where else it is.
+    @ViewBuilder private func placeList(actions: KitchenItemActions) -> some View {
+        let here = pantry.filter { $0.kitchenTab == place }
+        let query = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let found = query.isEmpty ? here : here.filter {
+            KitchenListRules.matches(name: $0.name, brand: $0.brand, variety: $0.variety, query: query)
+        }
+        let groups = found.groupedByCategory(\.category)
+        if found.isEmpty {
+            if query.isEmpty {
+                KitchenListNote(text: KitchenHomeText.emptyTab(place))
+            } else {
+                ForEach(elsewhere(query), id: \.place) { other in
+                    Text(KitchenHomeText.alsoIn(other.place, names: other.names))
+                        .pilotText(.meta)
+                        .foregroundStyle(PilotColor.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, PilotLayout.margin)
+                }
+            }
+        } else {
+            ForEach(groups) { group in
+                KitchenCategoryGroup(category: group.category, entries: entries(group.items), actions: actions)
+            }
+        }
+    }
+
+    /// A group's rows: soonest date first, undated last, then by name. A list tap edits (no Ask from the list).
+    private func entries(_ items: [PantryItem]) -> [KitchenEntry] {
+        let dated = items.map { (item: $0, days: $0.daysUntilExpiry) }
+        return dated
+            .sorted { a, b in
+                switch (a.days, b.days) {
+                case let (x?, y?) where x != y: return x < y
+                case (.some, nil): return true
+                case (nil, .some): return false
+                default: return KitchenText.folded(a.item.name) < KitchenText.folded(b.item.name)
+                }
+            }
+            .map { KitchenEntry($0.item, days: $0.days, useFirst: false, lit: false) }
+    }
+
+    /// While searching: matches in the other places, by place.
+    private func elsewhere(_ query: String) -> [KitchenElsewhere] {
+        StorageLocation.kitchenTabs.filter { $0 != place }.compactMap { other in
+            let names = pantry
+                .filter { $0.kitchenTab == other }
+                .filter { KitchenListRules.matches(name: $0.name, brand: $0.brand, variety: $0.variety, query: query) }
+                .map(\.name)
+            return names.isEmpty ? nil : KitchenElsewhere(place: other, names: Array(names.prefix(4)))
         }
     }
 
@@ -106,7 +242,7 @@ struct KitchenView: View {
     }
 
     /// The head and meta from the first, soonest use-first item (6.1). The meta names tonight's dish when it uses
-    /// the item (`router.tonightPick`, which Tonight keeps): by name (`usesExpiring`) or standing in for one of its
+    /// the item (`router.tonightPick`, which Recipes keeps): by name (`usesExpiring`) or standing in for one of its
     /// ingredients (the kale for the stew's spinach).
     private func useFirstLead(_ first: KitchenEntry?) -> KitchenLead? {
         guard let first else { return nil }
@@ -138,7 +274,7 @@ struct KitchenView: View {
         }
     }
 
-    @ViewBuilder private func editor(for target: KitchenSheet) -> some View {
+    @ViewBuilder private func sheetView(for target: KitchenSheet) -> some View {
         switch target {
         case .add:
             PantryItemEditor(item: nil, onAdded: { name in
@@ -148,7 +284,61 @@ struct KitchenView: View {
             PantryItemEditor(item: item, onAdded: nil, onRemove: { gone in
                 remove(gone, tossed: false)
             })
+        case let .options(pick):
+            KitchenOptionsSheet(pick: pick, mode: .add(onAdded: { added in
+                toast = PilotToastItem(text: KitchenHomeText.added(added.name, to: added.location))
+            }))
+        case .confirm:
+            KitchenConfirmSheet(items: unconfirmed, strip: stripContent, onYes: { confirm($0) },
+                                onFix: { sheet = .edit($0) }, onAll: confirmAll)
         }
+    }
+
+    // MARK: - Adding and checking
+
+    /// Return in the field, or the add row: a generic item opens "Which cheese?"; anything else goes in the place on
+    /// screen at once (merged with a row of the same name and unit, one fetch, one save), and the caret stays for the
+    /// next one.
+    private func addTyped() {
+        guard let pick = KitchenPick.typed(typed, in: place) else { return }
+        typed = ""
+        if KitchenCatalog.isGeneric(pick.name) {
+            fieldFocused = false
+            sheet = .options(pick)
+            return
+        }
+        let incoming = StockIncoming(name: pick.name, quantity: pick.quantity, unit: pick.unit,
+                                     category: pick.category, location: pick.location,
+                                     shelfLifeDays: pick.shelfLifeDays)
+        KitchenStore.stock([incoming], mode: .add, in: context)
+        toast = PilotToastItem(text: KitchenHomeText.added(pick.name, to: pick.location))
+        // Return ends editing first; the caret comes back on the next turn, ready for the next thing.
+        Task { @MainActor in fieldFocused = true }
+    }
+
+    /// "The scan missed something?": the bar to the top and the caret in the field.
+    private func focusField(_ proxy: ScrollViewProxy) {
+        withAnimation(PilotMotion.select) {
+            proxy.scrollTo(KitchenView.listBarID, anchor: .top)
+        }
+        fieldFocused = true
+    }
+
+    private func confirm(_ item: PantryItem) {
+        item.confirmed = true
+        try? context.save()
+        if unconfirmed.isEmpty, case .confirm = sheet { sheet = nil }
+    }
+
+    private func confirmAll() {
+        let items = unconfirmed
+        guard !items.isEmpty else { return }
+        for item in items {
+            item.confirmed = true
+        }
+        try? context.save()
+        if case .confirm = sheet { sheet = nil }
+        toast = PilotToastItem(text: KitchenHomeText.confirmedToast(items.count))
     }
 
     // MARK: - Actions
@@ -167,7 +357,7 @@ struct KitchenView: View {
     private func open(_ entry: KitchenEntry) {
         if entry.useFirst, let router {
             router.pendingAsk = .useUp(entry.name)
-            router.tab = .tonight
+            router.tab = .recipes
         } else {
             sheet = .edit(entry.item)
         }
@@ -184,7 +374,7 @@ struct KitchenView: View {
             toast = PilotToastItem(text: KitchenText.alreadyOnList)
             return
         }
-        context.insert(GroceryItem(name: name, category: item.category))
+        context.insert(GroceryItem(name: name, category: item.category, brand: item.brand, variety: item.variety))
         try? context.save()
         toast = PilotToastItem(text: KitchenText.addedToList(name))
     }
@@ -195,7 +385,11 @@ struct KitchenView: View {
         let gone = KitchenStore.Removed(name: item.name, quantity: item.quantity, unit: item.unit,
                                         categoryRaw: item.categoryRaw, locationRaw: item.locationRaw,
                                         expiresOn: item.expiresOn, addedOn: item.addedOn, notes: item.notes,
-                                        photoFileName: item.photoFileName)
+                                        photoFileName: item.photoFileName,
+                                        brand: item.brand, variety: item.variety,
+                                        caloriesPer100g: item.caloriesPer100g, caloriesPerUnit: item.caloriesPerUnit,
+                                        lastPrice: item.lastPrice, lastPriceStore: item.lastPriceStore,
+                                        confirmed: item.confirmed)
         context.delete(item)
         try? context.save()
         var next = PilotToastItem(text: tossed ? KitchenText.tossed(gone.name) : KitchenText.removed(gone.name),
@@ -206,7 +400,8 @@ struct KitchenView: View {
         toast = next
     }
 
-    /// Undo: the row back (`KitchenStore.restore` skips one already there), and the toast closes.
+    /// Undo: the row back (`KitchenStore.restore` skips one already there) with its brand, type, calories, price and
+    /// checked state, and the toast closes.
     private func undo(_ id: UUID) {
         guard let gone = removals.removeValue(forKey: id) else { return }
         KitchenStore.restore([gone], in: context)
@@ -218,7 +413,8 @@ struct KitchenView: View {
     /// A toast closed, or another replaced it. If it was a removal's and Undo was not tapped, the row's photo file is
     /// deleted now, off the main thread, unless a row uses it again.
     private func settle(_ closed: UUID?) {
-        guard let closed, let gone = removals.removeValue(forKey: closed),
+        guard let closed else { return }
+        guard let gone = removals.removeValue(forKey: closed),
               let file = gone.photoFileName, !file.isEmpty else { return }
         guard !pantry.contains(where: { $0.photoFileName == file }) else { return }
         KitchenCrops.shared.forget(file)
@@ -271,13 +467,25 @@ struct KitchenView: View {
 enum KitchenSheet: Identifiable {
     case add
     case edit(PantryItem)
+    /// "Which cheese?" for a generic item typed in.
+    case options(KitchenPick)
+    /// "Is this right?": every item a scan added that nobody has checked.
+    case confirm
 
-    var id: ObjectIdentifier? {
+    var id: String {
         switch self {
-        case .add: return nil
-        case let .edit(item): return ObjectIdentifier(item)
+        case .add: return "add"
+        case let .edit(item): return "edit-\(ObjectIdentifier(item).hashValue)"
+        case let .options(pick): return "options-\(pick.name.lowercased())"
+        case .confirm: return "confirm"
         }
     }
+}
+
+/// While searching: what matched in another place.
+struct KitchenElsewhere {
+    let place: StorageLocation
+    let names: [String]
 }
 
 /// The last-scan strip (6.1 DECISION). The scan writes its record: "pilot.lastScanAt" and LastScan.jpg.

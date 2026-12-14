@@ -67,6 +67,9 @@ struct RecipeDetailView: View {
     /// Handed up by cooking mode once "We cooked this" is done.
     @State private var finishedToast: PilotToastItem? = nil
     @State private var toast: PilotToastItem? = nil
+    /// Who is using the phone (`HouseholdSyncCenter.shared.currentMemberID`), read when the recipe appears. Only the
+    /// household admin changes the plan; anyone else's day goes to the admin as a suggestion.
+    @State private var holderID: UUID? = nil
 
     private static let space = NamedCoordinateSpace.named("recipe.page")
     private static let whoAnchor = "recipe.who"
@@ -86,6 +89,7 @@ struct RecipeDetailView: View {
             .onReceive(NotificationCenter.default.publisher(for: ScanEvents.didAdd).receive(on: RunLoop.main)) { note in
                 scanAdded(note)
             }
+            .onAppear { holderID = HouseholdSyncCenter.shared.currentMemberID }
             .task(id: photoName) { await loadPhoto() }
             .task(id: draft.title) { await loadServes() }
             .task(id: cropWants) { await loadCrops() }
@@ -491,7 +495,8 @@ struct RecipeDetailView: View {
 
     private var daySheet: some View {
         RecipeDaySheet(title: DishText.split(draft.title).short, planned: savedCopy?.plannedFor,
-                       onChoose: { day in plan(day) }, onUnplan: { unplan() })
+                       onChoose: { day in holderIsAdmin ? plan(day) : suggest(day) }, onUnplan: { unplan() },
+                       suggestTo: holderIsAdmin ? nil : HouseholdHolder.adminName(household))
     }
 
     @ViewBuilder private func coverView(_ which: RecipeCover) -> some View {
@@ -665,9 +670,22 @@ struct RecipeDetailView: View {
         toast = PilotToastItem(text: RecipeScreenText.savedToast)
     }
 
+    private var holderIsAdmin: Bool { HouseholdHolder.isAdmin(holderID, in: household) }
+
+    /// Not the admin: the dish goes to the admin as a suggestion for that day (as Plan does), and the plan is left
+    /// as it is.
+    private func suggest(_ day: Date) {
+        guard let holder = HouseholdHolder.member(holderID, in: household) else { return }
+        PlanSuggestionStore.shared.add(PlanSuggestion(draft: model.current, fromSaved: savedCopy != nil,
+                                                      byID: holder.id, byName: holder.name,
+                                                      day: Calendar.current.startOfDay(for: day)))
+        toast = PilotToastItem(text: HouseholdText.suggestedToast(HouseholdHolder.adminName(household)))
+    }
+
     /// One dinner a day: the day's other plan comes off (deleted when it is not saved). A full week celebrates once
-    /// (spec (f6), as Plan does).
+    /// (spec (f6), as Plan does). Only the household admin plans.
     private func plan(_ day: Date) {
+        guard holderIsAdmin else { return suggest(day) }
         let calendar = Calendar.current
         let start = calendar.startOfDay(for: day)
         let recipe: Recipe
@@ -702,7 +720,7 @@ struct RecipeDetailView: View {
 
     /// "Take it off the plan": a recipe that is neither saved nor planned is deleted (as Plan does, 9.1).
     private func unplan() {
-        guard let copy = savedCopy, copy.plannedFor != nil else { return }
+        guard holderIsAdmin, let copy = savedCopy, copy.plannedFor != nil else { return }
         copy.plannedFor = nil
         if !copy.isFavorite {
             context.delete(copy)

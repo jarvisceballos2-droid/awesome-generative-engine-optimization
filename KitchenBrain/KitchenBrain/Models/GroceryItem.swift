@@ -11,6 +11,10 @@ final class GroceryItem {
     var isChecked: Bool
     var note: String
     var addedOn: Date
+    /// CEO round, defaulted for lightweight migration. The brand wanted ("Kerrygold"); "" = any brand.
+    var brand: String = ""
+    /// The exact type wanted ("Large cage-free brown eggs"); "" = any type.
+    var variety: String = ""
 
     init(
         name: String,
@@ -18,7 +22,9 @@ final class GroceryItem {
         unit: String = "",
         category: FoodCategory? = nil,
         note: String = "",
-        addedOn: Date = .now
+        addedOn: Date = .now,
+        brand: String = "",
+        variety: String = ""
     ) {
         self.name = name
         self.quantity = quantity
@@ -27,6 +33,8 @@ final class GroceryItem {
         self.isChecked = false
         self.note = note
         self.addedOn = addedOn
+        self.brand = brand
+        self.variety = variety
     }
 
     var category: FoodCategory {
@@ -43,5 +51,17 @@ final class GroceryItem {
             parts.append(note)
         }
         return parts.joined(separator: " · ")
+    }
+
+    /// "Kerrygold · Salted butter", or "" when any brand and type will do.
+    var brandLine: String { ItemDetails.line(brand: brand, variety: variety) }
+
+    /// The kitchen item that already covers this line ("eggs" vs "Large brown eggs"), or nil. Uses
+    /// `KitchenHave.match`, so the Groceries and Plan tabs agree on what "already have" means.
+    func alreadyHave(in kitchen: [PantryItem]) -> PantryItem? {
+        guard let index = KitchenHave.matchIndex(for: name, variety: variety, in: kitchen.map { KitchenHave.Candidate(name: $0.name, variety: $0.variety, quantity: $0.quantity) }) else {
+            return nil
+        }
+        return kitchen[index]
     }
 }

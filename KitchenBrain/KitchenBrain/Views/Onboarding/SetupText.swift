@@ -129,7 +129,8 @@ enum SetupText {
     static let lovesHead = "What does your table love?"
     static let lovesDetail = "Pick a few. I\u{2019}ll still slip in something new."
     static let surpriseUs = "Surprise us"
-    static let finishKey = "See tonight\u{2019}s dinner"
+    /// CEO round: the setup ends on the Kitchen tab, the first thing the app shows.
+    static let finishKey = "Open my kitchen"
 }
 
 extension EatingStyle {

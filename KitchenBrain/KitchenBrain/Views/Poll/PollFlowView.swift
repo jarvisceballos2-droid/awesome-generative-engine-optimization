@@ -17,6 +17,11 @@
 // cancelled, cooked, or no longer today's (5.7). Person colours and pictures are worked out once per poll (PollLook).
 // "Cancel poll" (5.2) also calls `onCancel` as the cover goes, so the presenter can show the toast "Poll cancelled."
 // (`PollFlowRules.cancelledToast`) on Tonight; `init(dishes:onCook:)` leaves it out.
+//
+// CEO round (package Plan): polls open from Recipes and from Plan, so the back button names where it goes back to
+// (`backTitle`, "Recipes" by default). Who is using the phone comes from `HouseholdSyncCenter.shared`: the admin gets
+// the cook's screen as before; anyone else who still has to answer an open poll goes straight to their own vote (06b),
+// and otherwise sees the results without the admin's controls (only the admin closes or cancels a poll).
 
 import SwiftUI
 
@@ -24,11 +29,14 @@ struct PollFlowView: View {
     private let dishes: [RecipeDraft]
     private let onCook: (RecipeDraft) -> Void
     private let onCancel: () -> Void
+    private let backTitle: String
 
     @State private var pollID: UUID? = nil
     @State private var look: PollLook? = nil
     @State private var vote: PollVoteStart? = nil
     @State private var nothingToOpen = false
+    /// Who is using the phone, read once when the cover opens.
+    @State private var holderID: UUID? = nil
     @AppStorage(Household.storageKey) private var household = Household()
     @Environment(\.dismiss) private var dismiss
     @Environment(PollStore.self) private var injected: PollStore?
@@ -39,9 +47,27 @@ struct PollFlowView: View {
 
     /// `onCancel`: the cook cancelled the poll ("Cancel poll", 5.2); called once, as the cover closes itself.
     init(dishes: [RecipeDraft], onCook: @escaping (RecipeDraft) -> Void, onCancel: @escaping () -> Void) {
+        self.init(dishes: dishes, onCook: onCook, onCancel: onCancel, backTitle: RecipesText.tabTitle)
+    }
+
+    /// `backTitle`: the tab the cover goes back to ("Recipes", "Plan").
+    init(dishes: [RecipeDraft], onCook: @escaping (RecipeDraft) -> Void, onCancel: @escaping () -> Void,
+         backTitle: String) {
         self.dishes = dishes
         self.onCook = onCook
         self.onCancel = onCancel
+        self.backTitle = backTitle
+    }
+
+    /// The person using the phone (the admin when nobody is chosen).
+    private var holderIsAdmin: Bool { HouseholdHolder.isAdmin(holderID, in: household) }
+
+    /// Not the admin, the poll is open and this person still has to answer: their own vote.
+    private func ownVoter(_ pollID: UUID) -> UUID? {
+        guard !holderIsAdmin, let holder = HouseholdHolder.member(holderID, in: household),
+              let poll = store.polls.first(where: { $0.id == pollID }), poll.status == .open,
+              PollVoteRules.waiting(poll).contains(holder.id) else { return nil }
+        return holder.id
     }
 
     private var store: PollStore { injected ?? PollStore.shared }
@@ -50,11 +76,16 @@ struct PollFlowView: View {
         let gone: Bool = isGone
         ZStack {
             if let pollID, let look {
-                PollResultsView(pollID: pollID, look: look, onPass: { voterID in pass(to: voterID) },
-                                onCook: onCook, onClose: { close() })
+                if let voter = ownVoter(pollID) {
+                    PollVoteView(pollID: pollID, voterID: voter, look: look) { close() }
+                } else {
+                    PollResultsView(pollID: pollID, look: look, onPass: { voterID in pass(to: voterID) },
+                                    onCook: onCook, onClose: { close() }, backTitle: backTitle,
+                                    canDecide: holderIsAdmin, adminName: HouseholdHolder.adminName(household))
+                }
             } else if !dishes.isEmpty {
                 PollStartView(dishes: dishes, household: household, onStart: { id, made in started(id, look: made) },
-                              onClose: { close() })
+                              onClose: { close() }, backTitle: backTitle)
             } else if nothingToOpen {
                 noPoll
             } else {
@@ -64,6 +95,7 @@ struct PollFlowView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PilotColor.canvas)
         .pilotSheet(showsIndicator: false)
+        .onAppear { holderID = HouseholdSyncCenter.shared.currentMemberID }
         .task { await openToday() }
         .onChange(of: gone) { _, isGone in
             guard isGone else { return }
@@ -78,10 +110,10 @@ struct PollFlowView: View {
     /// Opened on a poll that is no longer there (it ended at midnight, or was closed meanwhile).
     private var noPoll: some View {
         VStack(spacing: 0) {
-            PilotNavBar(.back("Tonight", middle: "Dinner poll", onBack: { close() }))
+            PilotNavBar(.back(backTitle, middle: "Dinner poll", onBack: { close() }))
             ScrollView {
                 PilotEmptyState(title: "No dinner poll right now.",
-                                message: "Start one with \u{201C}Ask the table\u{201D} on Tonight.",
+                                message: "Start one from the Plan tab, or with \u{201C}Ask the table\u{201D} in Recipes.",
                                 primary: PilotEmptyState<EmptyView>.Action("Close", action: { close() }))
             }
         }
