@@ -1,6 +1,6 @@
 // TonightMedia.swift
 // Kitchen Brain, direction "Pilot": the pictures the Tonight home shows (screens.md 3.2, 3.6, 3.7). Package V1.
-// The four bundled dish photos are loaded off the main thread by V0a's DishPhotoLoader (DishMediaView then scales them
+// The bundled dish photos are loaded off the main thread by V0a's DishPhotoLoader (DishMediaView then scales them
 // to their frame, also off the main thread). The kitchen's item crops are read and decoded off the main thread here.
 // Both are kept for the life of the tab; views read them from `TonightImages` and draw something else until a picture
 // is there.
@@ -78,13 +78,25 @@ final class TonightImages {
         return missingCrops.contains(request) ? nil : AskMedia.surface
     }
 
-    /// Loads the bundled dish photos, once each.
+    /// Loads the bundled dish photos, once each. There are about a hundred, so the hero's goes ahead of the queue
+    /// through `loadPhoto(for:)`.
     func loadPhotos() async {
-        for name in DishPhotos.photoAssets.sorted() where photos[name] == nil && !asked.contains("photo:" + name) {
-            asked.insert("photo:" + name)
-            if let image = await DishPhotoLoader.image(named: name) {
-                photos[name] = image
-            }
+        for name in DishPhotos.photoAssets.sorted() {
+            await loadPhoto(named: name)
+        }
+    }
+
+    /// Loads one dish's bundled photo now, if it has one and it was not asked for yet (Tonight's hero, 3.6).
+    func loadPhoto(for title: String) async {
+        guard let name = TonightPhotos.asset(for: title) else { return }
+        await loadPhoto(named: name)
+    }
+
+    private func loadPhoto(named name: String) async {
+        guard photos[name] == nil, !asked.contains("photo:" + name) else { return }
+        asked.insert("photo:" + name)
+        if let image = await DishPhotoLoader.image(named: name) {
+            photos[name] = image
         }
     }
 

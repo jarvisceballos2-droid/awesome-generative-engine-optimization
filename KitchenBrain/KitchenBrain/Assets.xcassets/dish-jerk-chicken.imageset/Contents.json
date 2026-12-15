@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-jerk-chicken.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

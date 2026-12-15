@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-locro-de-papa.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

@@ -8,7 +8,7 @@
 // DishMedia, DishMediaView, FocalImage, DishTile and DishTileArt are the Components-API sketch's. One change: a photo
 // is never drawn full size. DishMediaView hands it to DishPhotoFill, which scales it down to the frame's pixel size off
 // the main thread (DishPhotoLoader, spec h6 and PERF-08) and fades it in over the placeholder. The old DishPhoto
-// (Views/Shared/Components.swift) loads the four bundled dish photos the same way.
+// (Views/Shared/Components.swift) loads the bundled dish photos the same way.
 
 import Foundation
 import SwiftUI

@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-chicken-tikka-masala.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

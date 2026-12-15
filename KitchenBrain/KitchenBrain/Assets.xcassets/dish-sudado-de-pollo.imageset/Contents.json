@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-sudado-de-pollo.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

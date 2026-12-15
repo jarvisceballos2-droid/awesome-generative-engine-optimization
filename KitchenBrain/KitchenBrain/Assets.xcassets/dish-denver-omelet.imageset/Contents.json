@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-denver-omelet.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

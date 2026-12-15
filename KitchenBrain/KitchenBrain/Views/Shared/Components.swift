@@ -110,7 +110,7 @@ struct ScreenHeader<Trailing: View>: View {
 
 // MARK: - Photos and people
 
-/// A dish picture filling its frame: one of the four bundled photos (DishPhotos), scaled down to the frame off the
+/// A dish picture filling its frame: its bundled photo (DishPhotos), scaled down to the frame off the
 /// main thread and faded in over the dish's tint (spec h6, PERF-08), or else the dish's Pilot tile (3.13: never a
 /// grey box, never words). Size and clip it at the call site.
 /// Only the title is known here, so the tile is `DishMotif.forDish(title:)` in the motif's own tint (motifs-extra,

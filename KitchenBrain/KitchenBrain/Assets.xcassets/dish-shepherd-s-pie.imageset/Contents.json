@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-shepherd-s-pie.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

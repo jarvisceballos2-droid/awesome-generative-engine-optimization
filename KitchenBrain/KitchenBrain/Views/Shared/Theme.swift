@@ -72,25 +72,14 @@ extension Color {
     }
 }
 
-/// Food photos bundled for the demo. Recipes without one get their Pilot dish tile (DishPhoto, DishTile).
+/// Food photos bundled with the cookbook (DishPhotoTable). Recipes without one get their Pilot dish tile (DishPhoto, DishTile).
 enum DishPhotos {
-    /// The four bundled photos. DishPhoto checks this set instead of asking UIImage(named:) in its body (spec h6).
-    static let photoAssets: Set<String> = ["dish-zaatar-chicken", "dish-chickpea-stew", "dish-beef-broccoli", "dish-grain-bowl"]
+    /// Every bundled photo's asset name. DishPhoto checks this set instead of asking UIImage(named:) in its body (spec h6).
+    static let photoAssets: Set<String> = Set(DishPhotoTable.table.values)
 
-    /// Photos exist only for four dishes, so they're matched by exact title; a near match (say, the za'atar chicken
-    /// photo on chicken tikka) would show the wrong food (KB-24).
+    /// Photos are matched by exact cookbook title (case aside), never by a near match: the za'atar chicken photo on
+    /// chicken tikka would show the wrong food (KB-24).
     static func asset(for title: String) -> String? {
-        switch title.lowercased() {
-        case "za'atar chicken & crushed potatoes":
-            return "dish-zaatar-chicken"
-        case "spinach & chickpea stew":
-            return "dish-chickpea-stew"
-        case "beef & broccoli":
-            return "dish-beef-broccoli"
-        case "mediterranean grain bowls":
-            return "dish-grain-bowl"
-        default:
-            return nil
-        }
+        DishPhotoTable.table[title.lowercased()]
     }
 }

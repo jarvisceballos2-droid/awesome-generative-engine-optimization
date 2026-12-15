@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-matzo-ball-soup.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

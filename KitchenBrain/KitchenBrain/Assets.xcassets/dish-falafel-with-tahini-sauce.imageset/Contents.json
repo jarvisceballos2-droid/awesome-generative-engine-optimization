@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-falafel-with-tahini-sauce.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

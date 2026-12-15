@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-black-bean-pepper-tacos.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-pad-thai-with-shrimp.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

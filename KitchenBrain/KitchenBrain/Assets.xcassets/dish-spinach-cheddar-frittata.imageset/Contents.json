@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-spinach-cheddar-frittata.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

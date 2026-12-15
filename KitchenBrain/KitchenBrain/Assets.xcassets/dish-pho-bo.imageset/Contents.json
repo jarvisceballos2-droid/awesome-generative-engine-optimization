@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-pho-bo.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

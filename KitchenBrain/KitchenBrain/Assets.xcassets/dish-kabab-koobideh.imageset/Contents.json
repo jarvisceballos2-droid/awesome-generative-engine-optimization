@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-kabab-koobideh.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

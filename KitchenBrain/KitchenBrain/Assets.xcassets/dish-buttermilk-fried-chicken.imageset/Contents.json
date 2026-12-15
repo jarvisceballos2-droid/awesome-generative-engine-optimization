@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-buttermilk-fried-chicken.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

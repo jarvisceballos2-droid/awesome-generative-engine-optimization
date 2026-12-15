@@ -413,6 +413,7 @@ struct TonightView: View {
             }
             .onAppear { holderID = HouseholdSyncCenter.shared.currentMemberID }
             .task { await firstAppearance() }
+            .task(id: hero?.title) { if let title = hero?.title { await images.loadPhoto(for: title) } }
             .task(id: household) { await tableChanged() }
             .task(id: signature) { await kitchenChanged(signature) }
             .task(id: crops) { await images.loadCrops(crops) }

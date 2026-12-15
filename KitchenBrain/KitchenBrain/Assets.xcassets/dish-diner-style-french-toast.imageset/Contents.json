@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-diner-style-french-toast.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

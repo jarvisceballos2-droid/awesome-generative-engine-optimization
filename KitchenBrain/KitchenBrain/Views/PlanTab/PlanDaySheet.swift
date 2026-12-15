@@ -258,7 +258,7 @@ struct PlanDaySheet: View {
         results = rows
     }
 
-    /// The bundled photos the rows can show (four dishes have one).
+    /// The bundled photos the rows can show (DishPhotos; exact cookbook titles only).
     private var photoWants: [String] {
         var names = Set<String>()
         for recipe in saved {

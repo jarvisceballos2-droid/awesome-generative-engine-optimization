@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-nasi-goreng-with-fried-egg.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

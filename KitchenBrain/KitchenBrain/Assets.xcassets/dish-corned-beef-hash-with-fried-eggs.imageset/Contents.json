@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-corned-beef-hash-with-fried-eggs.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

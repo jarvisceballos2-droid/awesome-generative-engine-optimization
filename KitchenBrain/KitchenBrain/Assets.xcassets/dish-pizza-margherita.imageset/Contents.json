@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "dish-pizza-margherita.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}
