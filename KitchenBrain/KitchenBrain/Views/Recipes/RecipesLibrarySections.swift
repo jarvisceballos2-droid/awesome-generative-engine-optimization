@@ -230,8 +230,8 @@ struct RecipesLibrarySections: View {
     }
 }
 
-/// The cookbook's field: the Pilot search field's look (surface, 52 tall, radius 16, ink caret), inline in the page,
-/// so it has no Cancel. With text, the clear glyph.
+/// The cookbook's field: the Pilot search field's look (surface, 52 tall, radius 16, ink caret; Yolk radius 14),
+/// inline in the page, so it has no Cancel. With text, the clear glyph.
 private struct RecipesSearchField: View {
     @Binding var text: String
     var focus: FocusState<Bool>.Binding
@@ -257,7 +257,9 @@ private struct RecipesSearchField: View {
         .padding(.trailing, text.isEmpty ? 14 : 0)
         .frame(minHeight: 52)
         .background {
-            PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface)
+            // Yolk's field (.field): surface, radius 14; Pilot's: surface, the card radius.
+            PilotSurface(shape: AnyShape(PilotRadius.shape(KBDesign.isYolk ? PilotRadius.key : PilotRadius.card)),
+                         color: PilotColor.surface)
                 .onTapGesture { focus.wrappedValue = true }
         }
     }

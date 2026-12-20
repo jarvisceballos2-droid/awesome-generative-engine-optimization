@@ -26,13 +26,13 @@ struct PlanHouseholdSection: View {
         let adminID = household.adminID
         VStack(alignment: .leading, spacing: 0) {
             SectionHeader(HouseholdText.householdHead, kind: .head, detail: HouseholdText.kindLine(household))
-            PilotFlowLayout(spacing: 6, lineSpacing: 6) {
+            PilotFlowLayout(spacing: KBDesign.isYolk ? 10 : 6, lineSpacing: KBDesign.isYolk ? 10 : 6) {
                 ForEach(members) { member in
                     PlanMemberTag(name: member.name, tint: tints[member.id] ?? .honey, isAdmin: member.id == adminID)
                 }
             }
-            .padding(.horizontal, PilotLayout.margin)
-            .padding(.top, PilotSpace.m)
+            .padding(.horizontal, PilotLayout.margin + (KBDesign.isYolk ? 3 : 0))     // Yolk: room for the halo
+            .padding(.top, KBDesign.isYolk ? PilotSpace.l : PilotSpace.m)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(members.map { HouseholdText.memberLabel($0, isAdmin: $0.id == adminID) }
                 .joined(separator: ", ")))
@@ -68,6 +68,42 @@ struct PlanMemberTag: View {
     let isAdmin: Bool
 
     var body: some View {
+        if KBDesign.isYolk {
+            yolkTag
+        } else {
+            pilotTag
+        }
+    }
+
+    /// Yolk (31-plan-top, yolk.css .who-pill.who-lg): 40 tall, radius 8, the food colour with a white 700 17 name in
+    /// a 2.5 pt canvas halo and a soft shadow; the admin's "Admin" is a small white-outlined tag after the name.
+    private var yolkTag: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return HStack(spacing: 10) {
+            Text(name).pilotText(.label).lineLimit(1)
+            if isAdmin {
+                Text(HouseholdText.admin)
+                    .font(.pilot(.medium, size: 13, relativeTo: .footnote))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 1)
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.7), lineWidth: 1))
+            }
+        }
+        .foregroundStyle(tint.deep)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 40)
+        .background {
+            shape.fill(tint.tint)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 9.25, style: .continuous)
+                        .stroke(PilotColor.canvas, lineWidth: 2.5).padding(-1.25)
+                }
+                .shadow(color: YolkPalette.shadowInk.opacity(0.08), radius: 3, x: 0, y: 2)
+        }
+    }
+
+    private var pilotTag: some View {
         HStack(spacing: 6) {
             Text(name).pilotText(.tag).lineLimit(1)
             if isAdmin {

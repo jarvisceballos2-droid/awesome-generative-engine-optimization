@@ -191,23 +191,36 @@ private struct PersonDisc: View {
 /// pressed. Disabled: surface 2 with an ink 2 label. Figtree 600 17/22, or the small key's 600 15/20 under 50 pt (50 is
 /// halfway between the 44 and 56 pt keys). `height` is the least height, so larger text grows the key instead of
 /// cutting it; radius 16 (12 under 50 pt).
+///
+/// Yolk: a dark fill is the Yolk Key itself (PilotButtonStyle's key: radius 14, graphite face on the black lip), small
+/// under 50 pt; a light fill stays the flat face over a photo.
 struct FilledPillStyle: ButtonStyle {
     var fill: Color = Theme.accent
     var ink: Color = .white
     var height: CGFloat = PilotLayout.keyHeight
 
-    func makeBody(configuration: Configuration) -> some View {
-        PillKeyBody(configuration: configuration, fill: fill, ink: ink, height: height)
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        if KBDesign.isYolk && !isLightFill(fill) {
+            PilotButtonStyle(kind: .key, size: height >= 50 ? .large : .small).makeBody(configuration: configuration)
+        } else {
+            PillKeyBody(configuration: configuration, fill: fill, ink: ink, height: height)
+        }
     }
 }
 
 /// Pilot's secondary button (3.1): surface, ink label 600 17/22, 56 tall, radius 16, surface 2 while pressed, no
 /// travel. With a white `ink` (over a photo) the face is white at 16%.
+///
+/// Yolk: on the ground it is the white secondary key (ring and grey lip); over a photo it keeps the white 16% face.
 struct OutlinePillStyle: ButtonStyle {
     var ink: Color = Theme.ink
 
-    func makeBody(configuration: Configuration) -> some View {
-        PillSecondaryBody(configuration: configuration, ink: ink)
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        if KBDesign.isYolk && !isLightFill(ink) {
+            PilotButtonStyle(kind: .secondary).makeBody(configuration: configuration)
+        } else {
+            PillSecondaryBody(configuration: configuration, ink: ink)
+        }
     }
 }
 
@@ -387,6 +400,8 @@ struct CheckCircle: View {
     var size: CGFloat = 24
 
     var body: some View {
+        // Yolk's check (`.sel-check`): an ink disc with a yolk tick; off, the same line ring.
+        let tick = KBDesign.isYolk ? YolkPalette.yolk : PilotColor.onInk
         ZStack {
             Circle()
                 .fill(isOn ? PilotColor.ink : Color.clear)
@@ -395,7 +410,7 @@ struct CheckCircle: View {
             if isOn {
                 Image(systemName: "checkmark")
                     .font(.system(size: size * 0.5, weight: .bold))
-                    .foregroundStyle(PilotColor.onInk)
+                    .foregroundStyle(tick)
             }
         }
         .frame(width: size, height: size)
@@ -416,6 +431,21 @@ struct Chip: View {
     @AppStorage(Effects.settingKey) private var effectsOn = true
 
     var body: some View {
+        Group {
+            if KBDesign.isYolk {
+                yolkChip
+            } else {
+                pilotChip
+            }
+        }
+        .opacity(isEnabled ? 1 : 0.4)
+        .animation(PilotMotion.gated(.easeOut(duration: 0.1), effectsOn: effectsOn, reduceMotion: reduceMotion),
+                   value: isSelected)
+        .sensoryFeedback(trigger: isSelected) { _, now in now ? Effects.feedback(.selection) : nil }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var pilotChip: some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 leading
@@ -431,11 +461,28 @@ struct Chip: View {
                                        rest: isSelected ? PilotColor.ink : PilotColor.surface,
                                        pressed: isSelected ? PilotColor.trail : PilotColor.surface2,
                                        outlined: !isSelected))
-        .opacity(isEnabled ? 1 : 0.4)
-        .animation(PilotMotion.gated(.easeOut(duration: 0.1), effectsOn: effectsOn, reduceMotion: reduceMotion),
-                   value: isSelected)
-        .sensoryFeedback(trigger: isSelected) { _, now in now ? Effects.feedback(.selection) : nil }
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// Yolk's chip (`.chip`): white, radius 14, hair ring and e1; on, the yolk face with the ink ring and deep-yolk
+    /// lip, 500 words in #141414 and no check (the face says it).
+    private var yolkChip: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if let symbol, !isSelected {
+                    Image(systemName: symbol)
+                        .font(.system(size: 13, weight: .medium))
+                        .frame(width: 16, height: 16)
+                        .accessibilityHidden(true)
+                }
+                Text(title)
+                    .pilotText(.chip)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: PilotLayout.minTarget)
+            .foregroundStyle(isSelected ? YolkPalette.onYolk : PilotColor.ink)
+        }
+        .buttonStyle(YolkChipStyle(on: isSelected))
     }
 
     @ViewBuilder private var leading: some View {
@@ -454,11 +501,19 @@ struct Chip: View {
 
 extension View {
     /// Pilot surface card: #F5F5F5, corners of 16 (a smaller radius is kept), the hair border under Increase Contrast.
-    func card(padding: CGFloat = 16, radius: CGFloat = 20) -> some View {
-        self
-            .padding(padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background { SharedSurfaceFill(shape: PilotRadius.shape(min(radius, PilotRadius.card)), color: Theme.card) }
+    /// Yolk: the white card (hair ring, e1, radius 20).
+    @ViewBuilder func card(padding: CGFloat = 16, radius: CGFloat = 20) -> some View {
+        if KBDesign.isYolk {
+            self
+                .padding(padding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .yolkCard(cornerRadius: min(radius, PilotRadius.card))
+        } else {
+            self
+                .padding(padding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background { SharedSurfaceFill(shape: PilotRadius.shape(min(radius, PilotRadius.card)), color: Theme.card) }
+        }
     }
 
     /// The white Pilot ground behind a List or Form instead of the system gray.
@@ -600,6 +655,7 @@ struct SearchField: View {
         .padding(.leading, 14)
         .padding(.trailing, text.isEmpty ? 14 : 0)
         .frame(minHeight: 52)
-        .background { SharedSurfaceFill(shape: PilotRadius.shape(PilotRadius.card), color: PilotColor.surface) }
+        // Radius 16; Yolk's fields are 14 (PilotRadius.key).
+        .background { SharedSurfaceFill(shape: PilotRadius.shape(PilotRadius.key), color: PilotColor.surface) }
     }
 }

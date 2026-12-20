@@ -131,12 +131,12 @@ struct PlanView: View {
                     .padding(.horizontal, PilotLayout.margin)
                     .padding(.top, PilotSpace.xs)
             }
-            VStack(spacing: PilotSpace.s) {
+            VStack(spacing: KBDesign.isYolk ? 0 : PilotSpace.s) {
                 ForEach(week.entries) { entry in
                     dayRow(entry)
                 }
             }
-            .padding(.top, PilotSpace.m)
+            .padding(.top, KBDesign.isYolk ? PilotSpace.l : PilotSpace.m)
             if !suggestions.items.isEmpty {
                 PlanSuggestionsSection(suggestions: suggestions.items, household: household, holderID: holder?.id,
                                        holderIsAdmin: isAdmin, now: now,
@@ -163,15 +163,19 @@ struct PlanView: View {
 
     @ViewBuilder private func dayRow(_ entry: PlanDay) -> some View {
         let dayLine = PlanText.dayLine(entry.date, now: now)
+        let isToday = Calendar.current.isDate(entry.date, inSameDayAs: now)
+        let isFirst = entry.id == RecipeScreenText.weekDays(from: now).first
         if let recipe = entry.recipe {
             PlanPlannedRow(title: DishText.split(recipe.title).short, detail: dayLine, media: media(for: recipe),
                            placeholder: placeholder(for: recipe),
                            swapLabel: holderIsAdmin ? PlanText.swap : HouseholdText.suggestAnother,
                            onOpen: { open(recipe) },
                            onSwap: { sheetDay = PlanSheetDay(date: entry.date, currentID: recipe.persistentModelID) },
-                           onUnplan: holderIsAdmin ? { unplan(recipe) } : nil)
+                           onUnplan: holderIsAdmin ? { unplan(recipe) } : nil,
+                           time: PlanText.timeTag(minutes: recipe.minutes), isToday: isToday, isFirst: isFirst)
         } else {
-            PlanEmptyDayRow(detail: dayLine, label: PlanText.emptyDayLabel(entry.date, now: now)) {
+            PlanEmptyDayRow(detail: dayLine, label: PlanText.emptyDayLabel(entry.date, now: now),
+                            isToday: isToday, isFirst: isFirst) {
                 sheetDay = PlanSheetDay(date: entry.date, currentID: nil)
             }
         }
@@ -581,8 +585,14 @@ private struct PlanPlannedRow: View {
     /// Nil when the person using the phone is not the admin (only the admin changes the plan).
     let onUnplan: (() -> Void)?
 
+    /// Yolk (38-plan-after-poll): the cooking time at the trailing edge, today's day line in ink 700, and the hairline
+    /// between rows from the words to the edge.
+    var time: String? = nil
+    var isToday: Bool = false
+    var isFirst: Bool = false
+
     var body: some View {
-        DishRow(title: title, detail: detail, media: media, style: .plain, placeholder: placeholder, action: onOpen)
+        row
             .contextMenu {
                 Button(PlanText.open, action: onOpen)
                 Button(swapLabel, action: onSwap)
@@ -597,6 +607,59 @@ private struct PlanPlannedRow: View {
                 }
             }
     }
+
+    @ViewBuilder private var row: some View {
+        if KBDesign.isYolk {
+            Button(action: onOpen) {
+                HStack(spacing: 16) {
+                    DishMediaView(media, cornerRadius: 14, placeholder: placeholder)
+                        .frame(width: 64, height: 64)
+                        .clipShape(PilotRadius.shape(14))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).pilotText(.label).foregroundStyle(PilotColor.ink).lineLimit(2)
+                        PlanYolkDayLine(text: detail, isToday: isToday)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if let time {
+                        Text(time).pilotText(.body).foregroundStyle(PilotColor.ink2).lineLimit(1)
+                    }
+                }
+                .padding(EdgeInsets(top: 8, leading: PilotLayout.margin, bottom: 8, trailing: PilotLayout.margin))
+                .frame(minHeight: 80)
+                .overlay(alignment: .top) { if !isFirst { PlanYolkRowRule() } }
+            }
+            .buttonStyle(ShadeOnPressStyle(shape: AnyShape(Rectangle()), rest: PilotColor.canvas,
+                                           pressed: PilotColor.surface, outlined: false))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text([title, detail, time].compactMap { $0 }.map(pilotSentence).joined(separator: " ")))
+            .accessibilityAddTraits(.isButton)
+        } else {
+            DishRow(title: title, detail: detail, media: media, style: .plain, placeholder: placeholder, action: onOpen)
+        }
+    }
+}
+
+/// Yolk's day line under a row's title: today in ink 700 (yolk.css .day-row:first-child .day-sub), else ink 2.
+private struct PlanYolkDayLine: View {
+    let text: String
+    let isToday: Bool
+
+    var body: some View {
+        Text(text)
+            .pilotText(isToday ? .metaStrong : .meta)
+            .foregroundStyle(isToday ? PilotColor.ink : PilotColor.ink2)
+    }
+}
+
+/// The hairline between Yolk's day rows: from the words (20 + 64 + 16) to the trailing edge.
+private struct PlanYolkRowRule: View {
+    var body: some View {
+        Rectangle()
+            .fill(PilotColor.hair)
+            .frame(height: PilotLine.hairline)
+            .padding(.leading, PilotLayout.margin + 64 + 16)
+            .accessibilityHidden(true)
+    }
 }
 
 /// An empty day in the planned row's frame (min 80, padding 8 20, gap 12): the dashed 64 pt slot, "Plan a dinner" in
@@ -605,21 +668,30 @@ private struct PlanEmptyDayRow: View {
     let detail: String
     /// "Plan a dinner for Thursday, Dec 11"
     let label: String
+    var isToday: Bool = false
+    var isFirst: Bool = false
     let action: () -> Void
 
     var body: some View {
+        let yolk: Bool = KBDesign.isYolk
         Button(action: action) {
-            HStack(spacing: PilotSpace.m) {
+            HStack(spacing: yolk ? 16 : PilotSpace.m) {
                 PlanEmptySlot()
                 VStack(alignment: .leading, spacing: PilotSpace.xxs) {
-                    Text(PlanText.emptyDay).pilotText(.label).foregroundStyle(PilotColor.ink2)
-                    Text(detail).pilotText(.meta).foregroundStyle(PilotColor.ink2)
+                    // Yolk (31-plan-top): "Plan a dinner" is a quiet 400 line; the day under it, today in ink 700.
+                    Text(PlanText.emptyDay).pilotText(yolk ? .body : .label).foregroundStyle(PilotColor.ink2)
+                    if yolk {
+                        PlanYolkDayLine(text: detail, isToday: isToday)
+                    } else {
+                        Text(detail).pilotText(.meta).foregroundStyle(PilotColor.ink2)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(EdgeInsets(top: PilotSpace.s, leading: PilotLayout.margin, bottom: PilotSpace.s,
                                 trailing: PilotLayout.margin))
             .frame(minHeight: 80)
+            .overlay(alignment: .top) { if yolk && !isFirst { PlanYolkRowRule() } }
         }
         .buttonStyle(ShadeOnPressStyle(shape: AnyShape(Rectangle()), rest: PilotColor.canvas,
                                        pressed: PilotColor.surface, outlined: false))

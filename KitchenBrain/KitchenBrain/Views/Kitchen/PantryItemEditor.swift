@@ -485,7 +485,7 @@ private struct KitchenEditorTitleRow: View {
 
     var body: some View {
         Text(title)
-            .pilotText(.head)
+            .pilotText(KitchenSheetTitle.style)
             .foregroundStyle(PilotColor.ink)
             .lineLimit(2)
             .accessibilityAddTraits(.isHeader)
@@ -497,8 +497,8 @@ private struct KitchenEditorTitleRow: View {
             .overlay(alignment: .topTrailing) {
                 PilotIconButton(.close, label: KitchenText.close, action: onClose)
                     .padding(.trailing, PilotSpace.s)
-                    // The button's 44 pt centred on the title's 28 pt line.
-                    .padding(.top, PilotSpace.xl - (PilotLayout.minTarget - 28) / 2)
+                    // The button's 44 pt centred on the title's line (28 pt; 30 in Yolk).
+                    .padding(.top, PilotSpace.xl - (PilotLayout.minTarget - KitchenSheetTitle.line) / 2)
             }
     }
 }
@@ -532,7 +532,8 @@ private struct KitchenEditorPhoto: View {
     }
 }
 
-/// 6.3's notes field: the name field's look (surface, at least 52 tall, radius 16, body 17/24), growing to 6 lines.
+/// 6.3's notes field: the name field's look (surface, at least 52 tall, radius 16, 14 in Yolk, body 17/24), growing to
+/// 6 lines.
 private struct KitchenNotesField: View {
     let title: String
     let prompt: String
@@ -548,6 +549,6 @@ private struct KitchenNotesField: View {
             .padding(.vertical, PilotSpace.s14)
             .padding(.horizontal, PilotSpace.s14)
             .frame(maxWidth: .infinity, minHeight: ScanEditorField.height, alignment: .leading)
-            .background(PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface))
+            .background(PilotSurface(shape: AnyShape(PilotRadius.shape(KitchenShape.field)), color: PilotColor.surface))
     }
 }

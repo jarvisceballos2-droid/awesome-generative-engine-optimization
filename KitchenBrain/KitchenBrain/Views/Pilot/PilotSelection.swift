@@ -15,7 +15,23 @@ extension View {
     /// When on: canvas fill instead of `rest`, a 2 pt ink ring outside, the .selected shadow. When off: the `rest`
     /// fill with the Increase Contrast hair border (3.7). Put it on a view that has no fill of its own. The fill and
     /// the shadow are one shape in both states, so they ride the caller's animation (`select`) instead of swapping.
+    ///
+    /// Yolk: off is the white card (hair ring, e1; `rest` surface 2 reads as pressed and shades to surface), on is the
+    /// yolk face with the 1 pt ink ring and the 2 pt yolk-deep lip (yolk.css `.sel`).
+    @ViewBuilder
     func pilotSelected(_ on: Bool, cornerRadius r: CGFloat = PilotRadius.card, rest: Color = PilotColor.surface) -> some View {
+        if KBDesign.isYolk {
+            if on {
+                self.yolkSelected(true, cornerRadius: r)
+            } else {
+                self.yolkCard(cornerRadius: r, pressed: rest == PilotColor.surface2)
+            }
+        } else {
+            pilotSelectedPilot(on, cornerRadius: r, rest: rest)
+        }
+    }
+
+    private func pilotSelectedPilot(_ on: Bool, cornerRadius r: CGFloat, rest: Color) -> some View {
         self
             .background {
                 PilotSurface(shape: AnyShape(PilotRadius.shape(r)), color: on ? PilotColor.selectedFill : rest,
@@ -31,9 +47,15 @@ extension View {
 struct SelectionCheck: View {
     var body: some View {
         ZStack {
-            Circle().fill(PilotColor.canvas).frame(width: 28, height: 28)
-            Circle().fill(PilotColor.ink).frame(width: 24, height: 24)
-            PilotSymbol(.check).foregroundStyle(PilotColor.onInk)
+            if KBDesign.isYolk {
+                // Yolk: an ink disc on the yolk face, the check in yolk (no canvas halo; it would read as a hole).
+                Circle().fill(YolkPalette.ink).frame(width: 24, height: 24)
+                PilotSymbol(.check).foregroundStyle(YolkPalette.yolk)
+            } else {
+                Circle().fill(PilotColor.canvas).frame(width: 28, height: 28)
+                Circle().fill(PilotColor.ink).frame(width: 24, height: 24)
+                PilotSymbol(.check).foregroundStyle(PilotColor.onInk)
+            }
         }
         .frame(width: 24, height: 24)
         .accessibilityHidden(true)
@@ -72,7 +94,7 @@ struct ChoiceCard: View {
                     .padding(.trailing, isSelected ? 24 : 0)
                 Text(detail)
                     .pilotText(.meta)
-                    .foregroundStyle(PilotColor.ink2)
+                    .foregroundStyle(isSelected && KBDesign.isYolk ? YolkPalette.onYolkDetail : PilotColor.ink2)
             }
             .frame(maxWidth: .infinity, minHeight: 68 - 24, alignment: .topLeading)
             .padding(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 14))

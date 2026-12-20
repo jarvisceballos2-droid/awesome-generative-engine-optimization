@@ -129,14 +129,36 @@ struct TonightFacts: View {
         if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: PilotLayout.gridGap) {
                 who
-                kitchen
+                kitchenColumn
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        } else if KBDesign.isYolk {
+            // Yolk (.facts / .fact): two white cards (hair ring, e1, radius 20, 14 in), the same height.
+            HStack(alignment: .top, spacing: PilotLayout.gridGap) {
+                who.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                kitchenColumn.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .fixedSize(horizontal: false, vertical: true)
         } else {
             HStack(alignment: .top, spacing: PilotLayout.gridGap) {
                 who.frame(maxWidth: .infinity, alignment: .leading)
                 kitchen.frame(maxWidth: .infinity, alignment: .leading)
             }
+        }
+    }
+
+    /// The facts' line: Pilot's 15/20 meta; Yolk's .fact-line, 700 17/22.
+    private var lineStyle: PilotTextStyle { KBDesign.isYolk ? .label : .meta }
+
+    /// The kitchen fact; under Yolk inside its white card.
+    @ViewBuilder private var kitchenColumn: some View {
+        if KBDesign.isYolk {
+            kitchen
+                .padding(14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .yolkCard()
+        } else {
+            kitchen
         }
     }
 
@@ -152,7 +174,7 @@ struct TonightFacts: View {
                     .foregroundStyle(PilotColor.ink)
                     .frame(height: 28)
                 Text(summary)
-                    .pilotText(.meta)
+                    .pilotText(lineStyle)
                     .foregroundStyle(PilotColor.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, PilotSpace.s)
@@ -163,10 +185,11 @@ struct TonightFacts: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(KBDesign.isYolk ? 14 : 0)
+            .frame(maxWidth: .infinity, maxHeight: KBDesign.isYolk ? CGFloat.infinity : nil, alignment: .topLeading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(DimOnPressStyle())
+        .buttonStyle(TonightFactPressStyle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(TonightText.whoFactLabel(summary: summary, second: second)))
         .accessibilityHint(Text(nobody ? TonightText.nobodyHint : TonightText.whoHint))
@@ -183,7 +206,7 @@ struct TonightFacts: View {
             VStack(alignment: .leading, spacing: 0) {
                 mediaRow.frame(height: 28, alignment: .leading)
                 Text(line)
-                    .pilotText(.meta)
+                    .pilotText(lineStyle)
                     .foregroundStyle(PilotColor.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, PilotSpace.s)
@@ -256,6 +279,18 @@ struct TonightFacts: View {
         }
         .buttonStyle(.pilotQuiet(.small))
         .accessibilityLabel(Text(label))
+    }
+}
+
+/// The "who" fact's press: Pilot dims it; Yolk draws it as a white card whose face shades to surface (.fact-who).
+private struct TonightFactPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        if KBDesign.isYolk {
+            configuration.label
+                .yolkCard(pressed: configuration.isPressed)
+        } else {
+            DimOnPressStyle().makeBody(configuration: configuration)
+        }
     }
 }
 

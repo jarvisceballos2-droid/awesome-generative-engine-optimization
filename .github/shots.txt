@@ -1,4 +1,5 @@
 # One screenshot per line: the value of KB_SHOT the app reads in Debug builds ("default" is the real launch).
+# Shots draw in Yolk (the default design); a "pilot-" prefix draws the same shot in Pilot.
 default
 intro-a
 intro-b
@@ -29,6 +30,7 @@ poll-closed
 poll-waiting
 answer
 settings
+settings-design
 settings-ai
 settings-end
 household
@@ -38,3 +40,8 @@ gallery-2
 gallery-3
 gallery-4
 gallery-5
+pilot-home
+pilot-kitchen
+pilot-recipe
+pilot-poll
+pilot-settings

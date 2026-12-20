@@ -74,8 +74,7 @@ struct KitchenWelcomeHeader: View {
             }
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: compact ? PilotSpace.xxs : PilotSpace.xs) {
-                    Text(KitchenHomeText.welcome)
-                        .pilotText(compact ? .label : .head)
+                    welcomeTitle
                         .foregroundStyle(Color.white)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
@@ -86,8 +85,21 @@ struct KitchenWelcomeHeader: View {
                 }
                 .padding(compact ? PilotSpace.m : PilotSpace.l)
             }
-            .clipShape(PilotRadius.shape(PilotRadius.card))
+            .clipShape(PilotRadius.shape(KitchenShape.welcome))
             .accessibilityElement(children: .combine)
+    }
+
+    /// "Welcome to the home of your kitchen.": the head, or the label once the band is compact. Yolk sets it 800 at
+    /// both sizes (`.welcome-title`), so the compact line is the label's 17/22 in the 800 face.
+    @ViewBuilder private var welcomeTitle: some View {
+        if compact && KBDesign.isYolk {
+            Text(KitchenHomeText.welcome)
+                .font(.pilot(.extraBold, size: 17, relativeTo: .headline))
+                .tracking(-0.17)
+        } else {
+            Text(KitchenHomeText.welcome)
+                .pilotText(compact ? .label : .head)
+        }
     }
 }
 
@@ -137,9 +149,9 @@ struct KitchenConfirmSection: View {
         let file = item.photoFileName
         let look = KitchenCrops.shared.look(file: file, pixels: KitchenCrops.rowPixels)
         return HStack(spacing: PilotSpace.m) {
-            KitchenItemPicture(name: item.name, crop: look.crop, cornerRadius: PilotRadius.thumb)
+            KitchenItemPicture(name: item.name, crop: look.crop, cornerRadius: KitchenShape.rowArt)
                 .frame(width: 44, height: 44)
-                .overlay { KitchenMediaCover(loading: look.isLoading, cornerRadius: PilotRadius.thumb) }
+                .overlay { KitchenMediaCover(loading: look.isLoading, cornerRadius: KitchenShape.rowArt) }
                 .accessibilityHidden(true)
                 .task(id: KitchenCropRequest(file: file, waiting: look.isLoading)) {
                     await KitchenCrops.shared.load(file: file, pixels: KitchenCrops.rowPixels)
@@ -176,9 +188,18 @@ struct KitchenConfirmRow: View {
     let onOpen: () -> Void
 
     var body: some View {
-        PilotValueRow(title: KitchenHomeText.confirmTitle, value: KitchenHomeText.toCheckCount(count), action: onOpen)
-            .accessibilityHint(Text(KitchenHomeText.confirmDetail))
-            .padding(.horizontal, PilotLayout.margin)
+        Group {
+            if KBDesign.isYolk {
+                // Yolk: a white card with the yolk tag "6 to check" (css/yolk.css .confirm-row, .tag-soon).
+                KitchenYolkConfirmRow(title: KitchenHomeText.confirmTitle, value: KitchenHomeText.toCheckCount(count),
+                                      action: onOpen)
+            } else {
+                PilotValueRow(title: KitchenHomeText.confirmTitle, value: KitchenHomeText.toCheckCount(count),
+                              action: onOpen)
+            }
+        }
+        .accessibilityHint(Text(KitchenHomeText.confirmDetail))
+        .padding(.horizontal, PilotLayout.margin)
     }
 }
 
@@ -196,7 +217,7 @@ struct KitchenConfirmSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             Text(KitchenHomeText.confirmTitle)
-                .pilotText(.head)
+                .pilotText(KitchenSheetTitle.style)
                 .foregroundStyle(PilotColor.ink)
                 .accessibilityAddTraits(.isHeader)
                 .padding(.trailing, PilotLayout.minTarget + PilotSpace.s)
@@ -206,7 +227,7 @@ struct KitchenConfirmSheet: View {
                 .overlay(alignment: .topTrailing) {
                     PilotIconButton(.close, label: KitchenText.close) { dismiss() }
                         .padding(.trailing, PilotSpace.s)
-                        .padding(.top, PilotSpace.xl - (PilotLayout.minTarget - 28) / 2)
+                        .padding(.top, PilotSpace.xl - (PilotLayout.minTarget - KitchenSheetTitle.line) / 2)
                 }
             ScrollView {
                 VStack(alignment: .leading, spacing: PilotSpace.l) {
@@ -301,8 +322,19 @@ struct KitchenAddField: View {
         .padding(.trailing, text.isEmpty ? PilotSpace.s14 : 0)
         .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
         .background {
-            PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface)
-                .onTapGesture { focus.wrappedValue = true }
+            ground.onTapGesture { focus.wrappedValue = true }
+        }
+    }
+
+    /// Surface, radius 16 in Pilot. Yolk: radius 14; while typing, the field turns white with a 1.5 pt ink ring
+    /// (`.field:focus-within`).
+    @ViewBuilder private var ground: some View {
+        let shape = PilotRadius.shape(KitchenShape.field)
+        if KBDesign.isYolk && focus.wrappedValue {
+            shape.fill(PilotColor.canvas)
+                .overlay { shape.strokeBorder(PilotColor.ink, lineWidth: 1.5) }
+        } else {
+            PilotSurface(shape: AnyShape(shape), color: PilotColor.surface)
         }
     }
 }
@@ -327,12 +359,7 @@ struct KitchenAddRow: View {
                         .lineLimit(2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                ZStack {
-                    Circle().fill(PilotColor.ink)
-                    PilotSymbol(.plus).foregroundStyle(PilotColor.onInk)
-                }
-                .frame(width: 32, height: 32)
-                .accessibilityHidden(true)
+                KitchenAddPlus()
             }
             .padding(.vertical, PilotSpace.s)
             .contentShape(Rectangle())
@@ -360,13 +387,26 @@ struct KitchenMissedCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            missedKey
+        }
+        .padding(PilotSpace.l)
+        .kitchenBlockGround()
+        .padding(.horizontal, PilotLayout.margin)
+    }
+
+    /// Pilot: the secondary key. Yolk: the quiet small key on its white card (`.missed-card .key-quiet`), so the
+    /// card does not carry a second lipped key under the list.
+    @ViewBuilder private var missedKey: some View {
+        if KBDesign.isYolk {
+            Button(KitchenHomeText.missedKey, action: onType)
+                .buttonStyle(.pilotQuiet(.small))
+                .fixedSize()
+                .padding(.trailing, -PilotSpace.s)
+        } else {
             Button(KitchenHomeText.missedKey, action: onType)
                 .buttonStyle(.pilotSecondary)
                 .fixedSize()
         }
-        .padding(PilotSpace.l)
-        .background(PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface))
-        .padding(.horizontal, PilotLayout.margin)
     }
 }
 
@@ -419,9 +459,9 @@ struct KitchenListCell: View {
         let detail = KitchenRowWords.extras(item)
         Button { actions.open(entry) } label: {
             HStack(alignment: .center, spacing: PilotSpace.m) {
-                KitchenItemPicture(name: entry.name, crop: look.crop, cornerRadius: PilotRadius.thumb)
+                KitchenItemPicture(name: entry.name, crop: look.crop, cornerRadius: KitchenShape.rowArt)
                     .frame(width: 48, height: 48)
-                    .overlay { KitchenMediaCover(loading: look.isLoading, cornerRadius: PilotRadius.thumb) }
+                    .overlay { KitchenMediaCover(loading: look.isLoading, cornerRadius: KitchenShape.rowArt) }
                 VStack(alignment: .leading, spacing: PilotSpace.xxs) {
                     HStack(spacing: PilotSpace.s6) {
                         Text(entry.name)
@@ -471,7 +511,7 @@ struct KitchenListNote: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, PilotSpace.xl)
             .padding(.horizontal, PilotSpace.l)
-            .background(PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface))
+            .kitchenBlockGround()
             .padding(.horizontal, PilotLayout.margin)
     }
 }
@@ -479,13 +519,19 @@ struct KitchenListNote: View {
 /// "Check": a small amber-tinted capsule after the name of an item a scan added and nobody has checked yet.
 struct KitchenCheckTag: View {
     var body: some View {
-        Text(KitchenHomeText.toCheckTag)
-            .pilotText(.tagSmall)
-            .foregroundStyle(PilotColor.ink)
-            .padding(.horizontal, PilotSpace.s6)
-            .padding(.vertical, PilotSpace.xxs)
-            .background(Capsule().fill(PilotColor.soon.opacity(0.22)))
-            .accessibilityHidden(true)
+        Group {
+            if KBDesign.isYolk {
+                KitchenYolkTag(text: KitchenHomeText.toCheckTag)
+            } else {
+                Text(KitchenHomeText.toCheckTag)
+                    .pilotText(.tagSmall)
+                    .foregroundStyle(PilotColor.ink)
+                    .padding(.horizontal, PilotSpace.s6)
+                    .padding(.vertical, PilotSpace.xxs)
+                    .background(Capsule().fill(PilotColor.soon.opacity(0.22)))
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 

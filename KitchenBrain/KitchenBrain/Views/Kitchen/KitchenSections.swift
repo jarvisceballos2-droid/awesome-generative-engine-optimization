@@ -278,15 +278,16 @@ struct KitchenPastRow: View {
             .padding(stacked ? Edge.Set.leading : Edge.Set.trailing, -PilotSpace.m)
         }
         .frame(minHeight: 56)
+        .modifier(KitchenPastRowGround())
     }
 
     private var item: some View {
         let look = crops.look(file: entry.photoFile, pixels: KitchenCrops.rowPixels)
         return Button { actions.open(entry) } label: {
             HStack(spacing: PilotSpace.m) {
-                KitchenItemPicture(name: entry.name, crop: look.crop, cornerRadius: PilotRadius.thumb)
+                KitchenItemPicture(name: entry.name, crop: look.crop, cornerRadius: KitchenShape.rowArt)
                     .frame(width: 44, height: 44)
-                    .overlay { KitchenMediaCover(loading: look.isLoading, cornerRadius: PilotRadius.thumb) }
+                    .overlay { KitchenMediaCover(loading: look.isLoading, cornerRadius: KitchenShape.rowArt) }
                 Text(entry.name)
                     .pilotText(.label)
                     .foregroundStyle(PilotColor.ink)
@@ -297,6 +298,22 @@ struct KitchenPastRow: View {
             .contentShape(Rectangle())
         }
         .modifier(KitchenItemTraits(entry: entry, actions: actions, pixels: KitchenCrops.rowPixels))
+    }
+}
+
+/// Yolk sets each item past its date on its own white card (`.past-row`: hair ring, e1, radius 20, 10 x 12 inside;
+/// the quiet keys' own padding ends the row). Pilot keeps the bare row.
+private struct KitchenPastRowGround: ViewModifier {
+    func body(content: Content) -> some View {
+        if KBDesign.isYolk {
+            content
+                .padding(.leading, PilotSpace.m)
+                .padding(.trailing, PilotSpace.m)
+                .padding(.vertical, PilotSpace.xs)
+                .yolkCard()
+        } else {
+            content
+        }
     }
 }
 

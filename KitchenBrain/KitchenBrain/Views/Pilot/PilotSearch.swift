@@ -27,12 +27,24 @@ struct AskPill: View {
         onSettings == nil ? PilotLayout.minTarget : PilotLayout.minTarget * 2 + 4
     }
 
+    private var yolk: Bool { KBDesign.isYolk }
+    /// Pilot: radius 16, 52 tall. Yolk (yolk.css .ask-pill): a 60 tall capsule, white, a hair of ink and e2.
+    private var shape: AnyShape {
+        yolk ? AnyShape(Capsule()) : AnyShape(PilotRadius.shape(PilotRadius.card))
+    }
+
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 10) {
-                PilotSymbol(.search)
+                if yolk {
+                    PilotSymbol(.search)
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(YolkPalette.surface))
+                } else {
+                    PilotSymbol(.search)
+                }
                 Text(prompt)
-                    .pilotText(.body)
+                    .pilotText(yolk ? .label : .body)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 // The camera (and gear) buttons sit here. A fixed height: a bare Color.clear would take all the height
@@ -40,11 +52,10 @@ struct AskPill: View {
                 Color.clear.frame(width: trailingWidth, height: 1)
             }
             .foregroundStyle(PilotColor.ink)
-            .padding(.leading, 16)
-            .frame(maxWidth: .infinity, minHeight: 52)
+            .padding(.leading, yolk ? 8 : 16)
+            .frame(maxWidth: .infinity, minHeight: yolk ? 60 : 52)
         }
-        .buttonStyle(ShadeOnPressStyle(shape: AnyShape(PilotRadius.shape(PilotRadius.card)),
-                                       rest: PilotColor.canvas, pressed: PilotColor.surface, outlined: false))
+        .buttonStyle(ShadeOnPressStyle(shape: shape, rest: PilotColor.canvas, pressed: PilotColor.surface, outlined: false))
         .accessibilityLabel(Text("Search recipes"))
         .accessibilityHint(Text(prompt))
         .overlay(alignment: .trailing) {
@@ -55,7 +66,10 @@ struct AskPill: View {
                 }
             }
         }
-        .pilotShadow(.float, in: PilotRadius.shape(PilotRadius.card))
+        .overlay {
+            if yolk { Capsule().strokeBorder(YolkPalette.ink.opacity(0.06), lineWidth: 1).allowsHitTesting(false) }
+        }
+        .pilotShadow(yolk ? .e2 : .float, in: shape)
         .padding(.horizontal, PilotLayout.margin)
     }
 }

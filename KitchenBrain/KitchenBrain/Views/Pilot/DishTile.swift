@@ -59,7 +59,13 @@ struct DishMediaView: View {
             case let .photo(image, focus):
                 DishPhotoFill(source: .image(image), focus: focus, placeholder: placeholder)
             case let .tile(motif, tint):
-                DishTileArt(motif: motif, tint: tint ?? motif.tint, placement: placement ?? motif.placement)
+                if KBDesign.isYolk {
+                    // Yolk: the die-cut sticker on its food tint (YolkStickers.swift), centred; Pilot's tint and
+                    // placement do not apply.
+                    YolkTile(motif: motif)
+                } else {
+                    DishTileArt(motif: motif, tint: tint ?? motif.tint, placement: placement ?? motif.placement)
+                }
             }
         }
         .scaleEffect(zoom)
@@ -94,7 +100,8 @@ struct FocalImage: View {
 // MARK: - 3.13 Dish tile
 
 /// The photo-less dish picture: tint ground, then the motif's cream, yolk and deep layers (template images from the
-/// assets package, motif-<key>-<layer>), placed by MotifPlacement. Never any words.
+/// assets package, motif-<key>-<layer>), placed by MotifPlacement. Never any words. Under Yolk it is the motif's
+/// die-cut sticker on its pale food tint instead (YolkTile).
 struct DishTile: View {
     let motif: DishMotif
     var tint: DishTint? = nil

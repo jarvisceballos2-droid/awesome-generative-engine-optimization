@@ -25,21 +25,38 @@ struct SettingsWeeknightSheet: View {
                 SectionHeader(SettingsText.weeknightHead, kind: .head, detail: SettingsText.weeknightDetail) {
                     Button(SettingsText.done) { dismiss() }.buttonStyle(.pilotQuiet())
                 }
-                PilotFlowLayout(spacing: 8, lineSpacing: 8) {
-                    ForEach(HouseRules.weeknightChoices, id: \.self) { choice in
-                        PilotChip(SettingsText.weeknightLabel(choice), isOn: minutes == choice) { minutes = choice }
-                    }
-                }
-                .padding(.horizontal, PilotLayout.margin)
-                .padding(.top, 20)
+                choices
+                    .padding(.horizontal, PilotLayout.margin)
+                    .padding(.top, 20)
             }
             .padding(.top, 24)
             .padding(.bottom, 24)
         }
         .background(PilotColor.canvas.ignoresSafeArea())
         .onDisappear { onClose(minutes) }
-        .presentationDetents([.medium])
+        .presentationDetents(KBDesign.isYolk ? [.large] : [.medium])
         .pilotSheet()
+    }
+}
+
+extension SettingsWeeknightSheet {
+    /// Pilot: the four chips. Yolk: the four full-width choice cards of its 09 (kbweb 06-setup-time).
+    @ViewBuilder fileprivate var choices: some View {
+        if KBDesign.isYolk {
+            VStack(spacing: PilotSpace.m) {
+                ForEach(HouseRules.weeknightChoices, id: \.self) { choice in
+                    YolkChoiceRow(title: SettingsText.weeknightLabel(choice), isSelected: minutes == choice) {
+                        minutes = choice
+                    }
+                }
+            }
+        } else {
+            PilotFlowLayout(spacing: 8, lineSpacing: 8) {
+                ForEach(HouseRules.weeknightChoices, id: \.self) { choice in
+                    PilotChip(SettingsText.weeknightLabel(choice), isOn: minutes == choice) { minutes = choice }
+                }
+            }
+        }
     }
 }
 

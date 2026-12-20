@@ -126,7 +126,7 @@ struct KitchenOptionsSheet: View {
 
     private var titleRow: some View {
         Text(KitchenHomeText.pickerTitle(options.item.isEmpty ? start.name : options.item))
-            .pilotText(.head)
+            .pilotText(KitchenSheetTitle.style)
             .foregroundStyle(PilotColor.ink)
             .lineLimit(2)
             .accessibilityAddTraits(.isHeader)
@@ -137,7 +137,7 @@ struct KitchenOptionsSheet: View {
             .overlay(alignment: .topTrailing) {
                 PilotIconButton(.close, label: KitchenText.close) { dismiss() }
                     .padding(.trailing, PilotSpace.s)
-                    .padding(.top, PilotSpace.xl - (PilotLayout.minTarget - 28) / 2)
+                    .padding(.top, PilotSpace.xl - (PilotLayout.minTarget - KitchenSheetTitle.line) / 2)
             }
     }
 

@@ -22,5 +22,9 @@ import Observation
     /// Added for the wave-2 brief: a screen asks the root to present `ScanGroceriesView()` (a full-screen cover).
     var showsScan = false
 
+    /// The router on screen (ContentView sets it as it appears), so a design switch can bring back its tab and an
+    /// open Settings sheet after the app re-renders (KBDesign.set). Screens never use it.
+    static weak var live: PilotRouter?
+
     init() {}
 }

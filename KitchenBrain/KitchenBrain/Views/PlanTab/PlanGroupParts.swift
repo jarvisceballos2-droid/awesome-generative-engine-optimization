@@ -60,8 +60,23 @@ struct PlanSuggestionsSection: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(PilotSpace.l)
-        .background(PilotRadius.shape(PilotRadius.card).fill(PilotColor.surface))
+        .background {
+            // Yolk (yolk.css .sugg-card): a white card with the hair ring and --e1. Pilot: the surface card.
+            if !KBDesign.isYolk { PilotRadius.shape(PilotRadius.card).fill(PilotColor.surface) }
+        }
+        .modifier(PlanYolkCardIfYolk())
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// `.yolkCard()` in Yolk; nothing in Pilot.
+private struct PlanYolkCardIfYolk: ViewModifier {
+    func body(content: Content) -> some View {
+        if KBDesign.isYolk {
+            content.yolkCard()
+        } else {
+            content
+        }
     }
 }
 

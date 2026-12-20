@@ -20,7 +20,9 @@ enum ShotHarness {
     /// The shot this launch asks for: KB_SHOT, trimmed; nil when it is unset, empty or "default".
     static var requested: String? {
         let raw = ProcessInfo.processInfo.environment["KB_SHOT"] ?? ""
-        let shot = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var shot = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // "pilot-<shot>": the same shot in Pilot (KBDesign reads the prefix); the ready file keeps the full name.
+        if shot.hasPrefix(ShotDesignPrefix.pilot) { shot = String(shot.dropFirst(ShotDesignPrefix.pilot.count)) }
         return shot.isEmpty || shot == "default" ? nil : shot
     }
 

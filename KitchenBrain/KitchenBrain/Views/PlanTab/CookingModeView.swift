@@ -41,6 +41,11 @@ struct CookingModeView: View {
             PilotNavBar(.back(RecipeScreenText.recipeBack,
                               middle: RecipeScreenText.pageTitle(page: page, stepCount: steps.count),
                               onBack: close))
+            if KBDesign.isYolk {
+                CookYolkBars(current: page, total: RecipeScreenText.pageCount(stepCount: steps.count))
+                    .padding(.horizontal, PilotLayout.margin)
+                    .padding(.bottom, PilotSpace.s)
+            }
             if let timer {
                 CookTimerBar(run: timer, onClear: clearTimer)
                     .transition(.opacity)
@@ -331,6 +336,26 @@ private struct CookTimerBar: View {
     }
 }
 
+/// Yolk's cooking progress (yolk.css .cook-bars): one 4 pt bar per page across the width, 4 apart; the pages done in
+/// ink, the page on screen in yolk, the rest surface 2. `current` is the 0-based page. Decorative: the bar's middle
+/// title already says "Step 2 of 6".
+private struct CookYolkBars: View {
+    let current: Int
+    let total: Int
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<max(total, 1), id: \.self) { i in
+                RoundedRectangle(cornerRadius: PilotRadius.bar)
+                    .fill(i == current ? YolkPalette.yolk : (i < current ? PilotColor.ink : PilotColor.surface2))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 4)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// DECISION 8.2: a step is read from arm's length, so it is set at the head size (22) in the regular face, on a
 /// 30 pt line; it scales with `.title2` like the head style and keeps the head's tracking.
 private struct CookStepText: ViewModifier {
@@ -343,7 +368,7 @@ private struct CookStepText: ViewModifier {
     func body(content: Content) -> some View {
         let style = PilotTextStyle.head
         let k = style.scale(at: typeSize)
-        let natural = style.size * 1.2
+        let natural = style.size * PilotTextStyle.naturalLine      // Figtree 1.2, Schibsted Grotesk 1.234
         return content
             .font(.pilot(PilotFont.Face.regular.resolved(for: legibilityWeight), size: style.size, relativeTo: .title2))
             .tracking(style.tracking * k)

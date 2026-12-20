@@ -7,6 +7,9 @@
 //                 onSeat: { closePoll() }, onUnseat: { reopenPoll() })
 //     PilotSlider("Cook this", seatedLabel: "Cooking", isSeated: $cooking, seatFeedback: .primary, onSeat: startCooking)
 //
+// Under Yolk (KBDesign.isYolk) it is drawn as YolkDecisionKey instead: the Yolk Key with the yolk dot, pressed, not
+// slid (the web app's Yolk .pilot-slider). The API, the bindings and the callbacks are the same.
+//
 // A 56 pt ink pill, a 44 pt canvas knob with the red flame, three 2 x 12 pt ticks at 30, 60 and 90% of the travel.
 // Drag it home, tap it (the knob runs home by itself), or activate it with VoiceOver, Voice Control or Switch Control
 // (it seats at once). Seated: a red knob with a white flame and the seated label; then onSeat runs.
@@ -59,6 +62,16 @@ struct PilotSlider: View {
     private var holding: Bool { touch?.follows == true }
 
     var body: some View {
+        if KBDesign.isYolk {
+            // Yolk: the decision is a key you press, the yolk dot before the word (YolkComponents.swift).
+            YolkDecisionKey(restLabel: restLabel, seatedLabel: seatedLabel, isSeated: $isSeated,
+                            seatFeedback: seatFeedback, onSeat: onSeat, onUnseat: onUnseat)
+        } else {
+            pilotBody
+        }
+    }
+
+    private var pilotBody: some View {
         PilotTrack(x: x, travel: travel, isSeated: isSeated, grabbed: grabbed && full, enabled: isEnabled,
                    restLabel: restLabel, seatedLabel: seatedLabel, seatBeat: seatBeat, knobOpacity: knobOpacity,
                    full: full, effectsOn: effectsOn)
@@ -316,6 +329,14 @@ struct PilotSliderStill: View {
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
+        if KBDesign.isYolk {
+            YolkDecisionKey(restLabel: restLabel, seatedLabel: seatedLabel, isSeated: .constant(isSeated), still: true)
+        } else {
+            pilotBody
+        }
+    }
+
+    @ViewBuilder private var pilotBody: some View {
         let travel = PilotLayout.pilotTravel(width: width)
         let fraction = isSeated ? 1 : min(1, max(0, progress))
         PilotTrack(x: fraction * travel, travel: travel, isSeated: isSeated, grabbed: grabbed, enabled: isEnabled,

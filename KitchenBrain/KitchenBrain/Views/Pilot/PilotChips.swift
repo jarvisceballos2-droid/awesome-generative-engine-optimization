@@ -43,6 +43,55 @@ struct PilotChip: View {
     private var dark: Bool { isOn || kind == .removable }
 
     var body: some View {
+        if KBDesign.isYolk {
+            yolkBody
+        } else {
+            pilotBody
+        }
+    }
+
+    // MARK: Yolk (css/yolk.css .chip, .chip.is-on, .chip-add, .chip-more, .stage-chip)
+
+    /// White, radius 14, a 1 pt hair ring and --e1, 500 ink words; on: the yolk face, 1 pt ink ring, 2 pt deep-yolk
+    /// lip, 500 #141414 words, no check (the yolk is the mark). Add and more: a 1 pt line ring, no shadow. On a
+    /// person's food colour (`onTint`): a 14% white glass with a 35% white ring and white words, radius 12.
+    /// A removable chip is shown only when on, so it wears the yolk with its remove glyph.
+    private var yolkBody: some View {
+        let on = isOn || kind == .removable
+        let r: CGFloat = onTint ? 12 : PilotRadius.small
+        let words: Color = on ? YolkPalette.onYolk : (onTint ? Color.white : PilotColor.ink)
+        return Button {
+            taps += 1
+            action()
+        } label: {
+            HStack(spacing: 8) {
+                switch kind {
+                case .add: PilotSymbol(.plus)
+                case .addLarge: PilotSymbol(.plusLarge)
+                default: EmptyView()
+                }
+                Text(title)
+                    .pilotText(kind == .addLarge ? .label : .chip)
+                    .lineLimit(1)
+                if kind == .removable { PilotSymbol(.remove) }
+                if kind == .more { PilotSymbol(.chevronForwardSmall) }
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, trailingPadding)
+            .frame(minHeight: PilotLayout.minTarget)
+            .foregroundStyle(words)
+        }
+        .buttonStyle(YolkChipStyle(on: on, onTint: onTint, quiet: kind == .add || kind == .addLarge || kind == .more,
+                                   cornerRadius: r))
+        .padding(.bottom, on ? 2 : 0)                           // the lip hangs 2 pt under an on chip
+        .opacity(isEnabled ? 1 : 0.4)
+        .animation(PilotMotion.gated(.easeOut(duration: 0.1), effectsOn: effectsOn, reduceMotion: reduceMotion), value: isOn)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityHint(kind == .removable ? Text("Double-tap to remove.") : Text(""))
+        .sensoryFeedback(trigger: taps) { _, _ in kind == .toggle ? Effects.feedback(.selection) : nil }
+    }
+
+    private var pilotBody: some View {
         Button {
             taps += 1
             action()
@@ -279,18 +328,31 @@ struct QuickAnswerChip: View {
             HStack(spacing: 10) {
                 emoji
                 Text(kind.pilotWords)
-                    .pilotText(wordsOn ? .label : .say)
-                    .foregroundStyle(wordsOn ? PilotColor.onInk : PilotColor.ink)
+                    .pilotText(KBDesign.isYolk ? .chip : (wordsOn ? .label : .say))
+                    .foregroundStyle(KBDesign.isYolk ? (wordsOn ? YolkPalette.onYolk : PilotColor.ink)
+                                                     : (wordsOn ? PilotColor.onInk : PilotColor.ink))
                     .lineLimit(1)
             }
             .padding(.leading, 16)
             .padding(.trailing, 20)
             .frame(minHeight: 56)
             .background {
-                // Surface with the Increase Contrast hair border at rest (1.4); ink, no border, when on.
-                PilotSurface(shape: AnyShape(Capsule()), color: isOn ? PilotColor.ink : PilotColor.surface, outlined: !isOn)
-                    .animation(PilotMotion.gated(.easeOut(duration: 0.1), effectsOn: effectsOn, reduceMotion: reduceMotion),
-                               value: isOn)
+                if KBDesign.isYolk {
+                    // Yolk .quick-chip: white, radius 28, hair ring and --e1; on: the yolk with the ink ring and lip.
+                    let shape = PilotRadius.shape(28)
+                    if isOn {
+                        YolkSelectedFace(shape: shape)
+                    } else {
+                        shape.fill(PilotColor.canvas)
+                            .overlay { shape.strokeBorder(PilotColor.hair, lineWidth: 1) }
+                            .pilotShadow(.e1, in: shape)
+                    }
+                } else {
+                    // Surface with the Increase Contrast hair border at rest (1.4); ink, no border, when on.
+                    PilotSurface(shape: AnyShape(Capsule()), color: isOn ? PilotColor.ink : PilotColor.surface, outlined: !isOn)
+                        .animation(PilotMotion.gated(.easeOut(duration: 0.1), effectsOn: effectsOn, reduceMotion: reduceMotion),
+                                   value: isOn)
+                }
             }
             .contentShape(Capsule())
         }
@@ -364,4 +426,36 @@ private struct KickFrame {
     var rotation: Double = 0
     var grow: Double = 0
     var rise: Double = 0
+}
+
+// MARK: - Yolk chip face
+
+/// The Yolk chip's face (rest, pressed, on), drawn by its button style so the press shades it.
+struct YolkChipStyle: ButtonStyle {
+    let on: Bool
+    var onTint: Bool = false
+    /// Add and more chips: a 1 pt line ring, no shadow.
+    var quiet: Bool = false
+    var cornerRadius: CGFloat = 14
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = PilotRadius.shape(cornerRadius)
+        return configuration.label
+            .background {
+                if on {
+                    YolkSelectedFace(shape: shape, face: configuration.isPressed ? YolkPalette.yolkPressed : YolkPalette.yolk)
+                } else if onTint {
+                    shape.fill(Color.white.opacity(configuration.isPressed ? 0.24 : 0.14))
+                        .overlay { shape.strokeBorder(Color.white.opacity(0.35), lineWidth: 1) }
+                } else if quiet {
+                    shape.fill(configuration.isPressed ? PilotColor.surface : PilotColor.canvas)
+                        .overlay { shape.strokeBorder(PilotColor.line, lineWidth: 1) }
+                } else {
+                    shape.fill(configuration.isPressed ? PilotColor.surface : PilotColor.canvas)
+                        .overlay { shape.strokeBorder(PilotColor.hair, lineWidth: 1) }
+                        .pilotShadow(.e1, in: shape)
+                }
+            }
+            .contentShape(shape)
+    }
 }

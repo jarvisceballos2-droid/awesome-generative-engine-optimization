@@ -18,7 +18,19 @@ struct SetupPage<Content: View>: View {
     let bar: PilotNavVariant
     let key: String
     let onKey: () -> Void
-    @ViewBuilder let content: () -> Content
+    /// Yolk's 04: the key's words as a view ("Next:" and the next person's name tag); `key` is then what VoiceOver
+    /// reads. nil: the key shows `key`.
+    let keyLabel: AnyView?
+    let content: () -> Content
+
+    init(bar: PilotNavVariant, key: String, onKey: @escaping () -> Void, keyLabel: AnyView? = nil,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.bar = bar
+        self.key = key
+        self.onKey = onKey
+        self.keyLabel = keyLabel
+        self.content = content
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -33,7 +45,13 @@ struct SetupPage<Content: View>: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             PinnedFooter {
-                Button(key, action: onKey).buttonStyle(.pilotKey)
+                if let keyLabel {
+                    Button(action: onKey) { keyLabel }
+                        .buttonStyle(.pilotKey)
+                        .accessibilityLabel(Text(key))
+                } else {
+                    Button(key, action: onKey).buttonStyle(.pilotKey)
+                }
             }
         }
         .background(PilotColor.canvas)
@@ -96,7 +114,7 @@ struct SetupTextField: View {
             .padding(.horizontal, PilotSpace.s14)
             .padding(.vertical, PilotSpace.s14)
             .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-            .background(PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface))
+            .background(KBFieldFace())
     }
 }
 

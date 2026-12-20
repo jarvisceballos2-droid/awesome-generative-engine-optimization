@@ -124,7 +124,16 @@ private struct RecipeIngredientMark: View {
 
     var body: some View {
         Group {
-            if inKitchen {
+            if inKitchen && KBDesign.isYolk {
+                // yolk.css .ing-mark.is-have: the check in ink on an 18 pt yolk disc.
+                Circle().fill(YolkPalette.yolk)
+                    .overlay {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 9, weight: .heavy))
+                            .foregroundStyle(YolkPalette.onYolk)
+                    }
+                    .frame(width: 18, height: 18)
+            } else if inKitchen {
                 PilotSymbol(.check).foregroundStyle(PilotColor.ink)
             } else {
                 Circle()
@@ -205,15 +214,29 @@ struct RecipeFactsBlock: View {
         let showsWho = !fit.members.isEmpty
         if typeSize.isAccessibilitySize || !showsWho {
             VStack(alignment: .leading, spacing: PilotLayout.gridGap) {
-                if showsWho { who }
-                kitchen
+                if showsWho { factCard(who) }
+                factCard(kitchen)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             HStack(alignment: .top, spacing: PilotLayout.gridGap) {
-                who.frame(maxWidth: .infinity, alignment: .leading)
-                kitchen.frame(maxWidth: .infinity, alignment: .leading)
+                factCard(who).frame(maxWidth: .infinity, maxHeight: KBDesign.isYolk ? CGFloat.infinity : nil, alignment: .topLeading)
+                factCard(kitchen).frame(maxWidth: .infinity, maxHeight: KBDesign.isYolk ? CGFloat.infinity : nil, alignment: .topLeading)
             }
+            .fixedSize(horizontal: false, vertical: KBDesign.isYolk)
+        }
+    }
+
+    /// Yolk (26-recipe-top, yolk.css .fact): each fact is a white card (hair ring, --e1, radius 20), padding 16, the
+    /// two the same height. Pilot: the column as it is.
+    @ViewBuilder private func factCard<Content: View>(_ content: Content) -> some View {
+        if KBDesign.isYolk {
+            content
+                .padding(PilotSpace.l)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .yolkCard()
+        } else {
+            content
         }
     }
 
@@ -231,7 +254,7 @@ struct RecipeFactsBlock: View {
                     .frame(height: 28)
                 if !summary.isEmpty {
                     Text(summary)
-                        .pilotText(.meta)
+                        .pilotText(KBDesign.isYolk ? .label : .meta)      // Yolk: the fact's head, 700
                         .foregroundStyle(PilotColor.ink)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, PilotSpace.s)
@@ -261,7 +284,7 @@ struct RecipeFactsBlock: View {
                 mediaRow(coverage)
                     .frame(height: 28, alignment: .leading)
                 Text(line)
-                    .pilotText(.meta)
+                    .pilotText(KBDesign.isYolk ? .label : .meta)
                     .foregroundStyle(PilotColor.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, PilotSpace.s)

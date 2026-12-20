@@ -48,18 +48,26 @@ struct PollRowsBlock: View {
         let tappable = stage == .results || stage == .closed
         let voterIDs: [UUID] = PollFlowRules.dishVoters(poll, optionID: option.id)
         let changeable: [UUID] = stage == .results && poll.status == .open ? voterIDs : []
+        let title: String = DishText.split(option.dish.title).short
+        let voters: [PersonRef] = voterIDs.map { look.person($0) }
+        let noVotes: String = stage == .waiting ? "No votes yet" : "No votes"
         return Button {
             onTap(option)
         } label: {
-            PollResultRow(title: DishText.split(option.dish.title).short,
-                          media: look.media(option),
-                          voters: voterIDs.map { look.person($0) },
-                          count: count,
-                          emphasis: emphasis,
-                          noVotesText: stage == .waiting ? "No votes yet" : "No votes",
-                          placeholder: look.placeholder(option))
+            if KBDesign.isYolk {
+                YolkPollResultRow(title: title, media: look.media(option), voters: voters, count: count,
+                                  emphasis: emphasis, noVotesText: noVotes, placeholder: look.placeholder(option))
+            } else {
+                PollResultRow(title: title,
+                              media: look.media(option),
+                              voters: voters,
+                              count: count,
+                              emphasis: emphasis,
+                              noVotesText: noVotes,
+                              placeholder: look.placeholder(option))
+            }
         }
-        .buttonStyle(TintPressStyle())
+        .buttonStyle(TintPressStyle(shape: AnyShape(PilotRadius.shape(PilotRadius.card))))
         .allowsHitTesting(tappable)
         .accessibilityRemoveTraits(tappable ? [] : .isButton)
         .accessibilityHint(Text(hint(emphasis)))

@@ -10,7 +10,7 @@ struct KitchenBrainApp: App {
     /// Launch path, main thread (spec (h2) step 1): each step is a UserDefaults read, a queued background load,
     /// a delegate, or the same store open as before.
     init() {
-        PilotFont.register()
+        PilotFont.register()               // Figtree (Pilot) and Schibsted Grotesk (Yolk)
         PilotEffectsDefaults.applyAtLaunch()
         // design-system 2.12: the two clicks are preloaded at launch, so the first tick of a session is on time.
         // prepare() only queues the work on PilotSound's background queue; with Effects off no sound can play.
@@ -41,14 +41,17 @@ struct KitchenBrainApp: App {
     /// then the tabs. A screenshot shot (DEBUG, KB_SHOT) replaces both.
     var body: some Scene {
         WindowGroup {
-            #if DEBUG
-            Group {
-                if let shot = ShotHarness.requested { ShotHarness.view(for: shot) } else { FirstRunGate { ContentView(storeOutcome: storeOutcome) } }
+            // KBDesignRoot re-renders everything under it when the design (Yolk / Pilot) is switched in Settings.
+            KBDesignRoot {
+                #if DEBUG
+                Group {
+                    if let shot = ShotHarness.requested { ShotHarness.view(for: shot) } else { FirstRunGate { ContentView(storeOutcome: storeOutcome) } }
+                }
+                .task { await ShotHarness.signalReady() }
+                #else
+                FirstRunGate { ContentView(storeOutcome: storeOutcome) }
+                #endif
             }
-            .task { await ShotHarness.signalReady() }
-            #else
-            FirstRunGate { ContentView(storeOutcome: storeOutcome) }
-            #endif
         }
         .modelContainer(container)
     }

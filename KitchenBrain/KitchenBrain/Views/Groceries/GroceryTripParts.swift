@@ -98,12 +98,23 @@ struct GroceryTripHeader: View {
 
 /// The recommendation on a surface card: "Publix has the most for less: about $46.10" in the head style, then
 /// "Aldi is about $3.10 less for the same 7 items, but is missing 3" in ink 2.
+/// Yolk: a white card (hair ring, --e1, radius 20), the `kicker` ("Where to go") in 700 meta ink 2 above the 800
+/// headline, 16 at the sides and 20 above and below (kbweb 07-trip-prices).
 struct GroceryTripAdvice: View {
     let headline: String
     let subline: String?
+    var kicker: String? = nil
 
     var body: some View {
+        let yolk = KBDesign.isYolk
         VStack(alignment: .leading, spacing: PilotSpace.s6) {
+            if let kicker {
+                Text(kicker)
+                    .pilotText(.metaStrong)
+                    .foregroundStyle(PilotColor.ink2)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.bottom, -PilotSpace.xxs)
+            }
             Text(headline)
                 .pilotText(.head)
                 .foregroundStyle(PilotColor.ink)
@@ -116,8 +127,15 @@ struct GroceryTripAdvice: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(PilotSpace.l)
-        .background(PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface))
+        .padding(.horizontal, PilotSpace.l)
+        .padding(.vertical, yolk ? PilotSpace.margin : PilotSpace.l)
+        .background {
+            if yolk {
+                Color.clear.yolkCard()
+            } else {
+                PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface)
+            }
+        }
         .padding(.horizontal, PilotLayout.margin)
         .accessibilityElement(children: .combine)
     }
@@ -390,7 +408,14 @@ struct GroceryTag: View {
             .fixedSize()
             .padding(.horizontal, PilotSpace.s6)
             .padding(.vertical, PilotSpace.xxs)
-            .background(Capsule().fill(tint))
+            // Yolk's small tags are radius 6, not capsules (yolk.css .tag, --r-tag-sm).
+            .background {
+                if KBDesign.isYolk {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(tint)
+                } else {
+                    Capsule().fill(tint)
+                }
+            }
     }
 }
 

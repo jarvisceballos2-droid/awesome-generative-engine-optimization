@@ -105,16 +105,25 @@ struct TonightHome: View {
 
     var body: some View {
         ScrollViewReader { proxy in
+            GeometryReader { geo in
             ZStack(alignment: .top) {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 0) {
-                        heroBlock.id(Self.topID)
-                        if model.usingDemo { demoLine }
-                        dishText
-                        pilotAndTable
+                        if KBDesign.isYolk {
+                            // Yolk (yolk.css "Recipes home"): the dish fills the top under the floating ask pill, its
+                            // pick, name and "Not tonight" sit on it; the summary, facts and the key ride a white
+                            // sheet that overlaps it by 26.
+                            yolkHero(safeTop: geo.safeAreaInsets.top).id(Self.topID)
+                            yolkSheet
+                        } else {
+                            heroBlock.id(Self.topID)
+                            if model.usingDemo { demoLine }
+                            dishText
+                            pilotAndTable
+                        }
                         if library != nil { cookbookEntry(proxy) }
                         railBlock(proxy)
-                        writeBlock
+                        if KBDesign.isYolk { yolkWriteBlock } else { writeBlock }
                         if let library { library.id(Self.libraryID) }
                         footnote
                     }
@@ -128,6 +137,7 @@ struct TonightHome: View {
                         .padding(.top, PilotLayout.askPillTop)
                         .accessibilitySortPriority(1)
                 }
+            }
             }
         }
         .background(PilotColor.canvas)
@@ -153,7 +163,7 @@ struct TonightHome: View {
             .padding(.horizontal, 14)
             .frame(maxWidth: .infinity, minHeight: 52)
         }
-        .buttonStyle(ShadeOnPressStyle(shape: AnyShape(PilotRadius.shape(PilotRadius.card))))
+        .buttonStyle(TonightEntryStyle())
         .accessibilityLabel(Text(RecipesText.searchLabel))
         .padding(.horizontal, PilotLayout.margin)
         .padding(.top, PilotSpace.xl)
@@ -318,9 +328,26 @@ struct TonightHome: View {
         case .hidden:
             EmptyView()
         case let .askTheTable(enabled):
-            Button(TonightText.askTheTable, action: actions.askTable)
-                .buttonStyle(.pilotSecondary)
+            if KBDesign.isYolk {
+                // Yolk: "Ask the table" under the decision is a text link (05), not a second key.
+                Button(action: actions.askTable) {
+                    HStack(spacing: PilotSpace.s) {
+                        PilotSymbol(.people)
+                        Text(TonightText.askTheTable).pilotText(.label)
+                    }
+                    .foregroundStyle(PilotColor.ink)
+                    .frame(maxWidth: .infinity, minHeight: PilotLayout.minTarget)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(DimOnPressStyle())
                 .disabled(!enabled)
+                .opacity(enabled ? 1 : 0.4)
+                .accessibilityLabel(Text(TonightText.askTheTable))
+            } else {
+                Button(TonightText.askTheTable, action: actions.askTable)
+                    .buttonStyle(.pilotSecondary)
+                    .disabled(!enabled)
+            }
         case .pollRow:
             PollHomeCard(onOpen: actions.openPoll)
         }
@@ -406,6 +433,315 @@ struct TonightHome: View {
     }
 }
 
+// MARK: - Yolk: the dish fills the top, the words ride a sheet (yolk.css "Recipes home", 05 / 05c)
+
+extension TonightHome {
+    /// The rows of the hero over the status bar: the dish spans them, so a long name grows the picture (web grid rows
+    /// safe + 272, the lead row, the name). Below 436 + safe it never shrinks.
+    fileprivate static let yolkLeadTop: CGFloat = 272
+    fileprivate static let yolkHeroMin: CGFloat = 436
+    /// How far the white sheet climbs over the dish, and its top corners.
+    fileprivate static let yolkOverlap: CGFloat = 26
+
+    /// The hero under the ask pill. Ready: the photo (two scrims, the time tag top right) or the photo-less sticker on
+    /// its food tint (the "From your fridge" crop beside it, the name in the tint's deep tone). Loading and the empty
+    /// plan: the surface field the photo will fill.
+    @ViewBuilder func yolkHero(safeTop: CGFloat) -> some View {
+        ZStack {
+            if model.phase == .ready, let hero = model.hero, let media = model.heroMedia {
+                yolkReadyHero(hero, media: media, safeTop: safeTop)
+                    .id(hero.id)
+                    .transition(.opacity)
+            } else {
+                PilotColor.surface
+                    .frame(height: safeTop + PilotLayout.heroHeight)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .clipped()
+        .animation(heroMotion, value: heroKey)
+    }
+
+    private func yolkTile(_ media: DishMedia, title: String) -> (hero: YolkHero, tint: YolkFoodTint)? {
+        if case let .tile(motif, _) = media { return YolkHero.of(motif, name: title) }
+        return nil
+    }
+
+    private func yolkReadyHero(_ hero: RecipeDraft, media: DishMedia, safeTop: CGFloat) -> some View {
+        let tile = yolkTile(media, title: hero.title)
+        let deep = tile?.tint.deep
+        return VStack(alignment: .leading, spacing: 0) {
+            Spacer(minLength: safeTop + Self.yolkLeadTop)
+            yolkLeadRow(time: tile == nil ? nil : TonightText.timeTag(hero), deep: deep)
+            Text(DishText.split(hero.title).short)
+                .font(.pilot(.extraBold, size: 40, relativeTo: .largeTitle))
+                .tracking(-1.6)
+                .foregroundStyle(deep ?? Color.white)
+                .shadow(color: deep == nil ? Color.black.opacity(0.18) : .clear, radius: 6, x: 0, y: 1)
+                .lineLimit(typeSize.isAccessibilitySize ? 5 : 4)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, PilotSpace.s)
+                .padding(.bottom, Self.yolkOverlap + 20)
+                .accessibilityLabel(Text(TonightText.titleLabel(hero)))
+                .accessibilityAddTraits(.isHeader)
+        }
+        .padding(.horizontal, PilotLayout.margin)
+        .frame(maxWidth: .infinity, minHeight: safeTop + Self.yolkHeroMin, alignment: .bottomLeading)
+        .background {
+            if let tile {
+                yolkTileGround(tile, safeTop: safeTop)
+            } else {
+                yolkPhotoGround(media, safeTop: safeTop)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if tile == nil {
+                PhotoTag(TonightText.timeTag(hero))
+                    .accessibilityHidden(true)
+                    .padding(.top, safeTop + 84)
+                    .padding(.trailing, PilotLayout.margin)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: actions.openHero)
+    }
+
+    /// The photo, a top scrim under the ask pill (0.34 to clear over safe + 110) and the bottom scrim the words sit on
+    /// (62% of the hero: 0.84 at the foot, 0.62 at 42%, clear at the top).
+    private func yolkPhotoGround(_ media: DishMedia, safeTop: CGFloat) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .top) {
+                DishMediaView(media, cornerRadius: 0, placeholder: model.heroPlaceholder)
+                    .frame(width: geo.size.width, height: geo.size.height)
+                LinearGradient(colors: [Color.black.opacity(0.34), Color.black.opacity(0)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: safeTop + 110)
+                LinearGradient(stops: [
+                    .init(color: Self.scrim.opacity(0.84), location: 0),
+                    .init(color: Self.scrim.opacity(0.62), location: 0.42),
+                    .init(color: Self.scrim.opacity(0), location: 1)
+                ], startPoint: .bottom, endPoint: .top)
+                    .frame(height: geo.size.height * 0.62)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// rgba(10, 8, 6): the warm black of the bottom scrim.
+    private static let scrim = Color(red: 10 / 255, green: 8 / 255, blue: 6 / 255)
+
+    /// 05c: the food tint, the sticker big in the top half (safe + 76, 200 tall); the kitchen's own crop beside it.
+    private func yolkTileGround(_ tile: (hero: YolkHero, tint: YolkFoodTint), safeTop: CGFloat) -> some View {
+        ZStack(alignment: .top) {
+            tile.tint.field
+            HStack(alignment: .center, spacing: PilotSpace.l) {
+                YolkSticker(hero: tile.hero)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 200)
+                if let fridge = model.fromFridge {
+                    yolkFridge(fridge, deep: tile.tint.deep)
+                }
+            }
+            .padding(.horizontal, PilotLayout.margin)
+            .padding(.top, safeTop + 76)
+        }
+        .accessibilityHidden(model.fromFridge == nil)
+    }
+
+    /// "From your fridge": the crop with a 3 pt canvas edge and e1, its label under it in the tint's deep tone.
+    private func yolkFridge(_ f: DishHero.FromFridge, deep: Color) -> some View {
+        let edge = RoundedRectangle(cornerRadius: PilotRadius.key + 3, style: .continuous)
+        return VStack(spacing: PilotSpace.s) {
+            KitchenItemPicture(name: f.ingredient, crop: f.crop, cornerRadius: PilotRadius.key)
+                .frame(width: 104, height: 72)
+                .padding(3)
+                .background(edge.fill(Color.white))
+                .pilotShadow(.e1, in: edge)
+            Text(f.label)
+                .pilotText(.meta)
+                .foregroundStyle(deep)
+                .lineLimit(1)
+        }
+        .frame(width: 110)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("\(f.label): \(f.ingredient)"))
+    }
+
+    /// The pick pill (white, 32 tall, a 12 pt yolk dot then 700 ink words, e1) and "Not tonight" in white over the
+    /// photo (the tint's deep tone over a sticker). On the photo-less hero the time rides in the pill (05c).
+    private func yolkLeadRow(time: String?, deep: Color?) -> some View {
+        HStack(alignment: .center, spacing: PilotSpace.s) {
+            HStack(spacing: PilotSpace.s) {
+                YolkDot(size: 12)
+                Text(TonightText.leadIn)
+                    .pilotText(.tag)
+                    .foregroundStyle(YolkPalette.ink)
+                    .lineLimit(1)
+                if let time {
+                    Text(time)
+                        .monospacedDigit()
+                        .pilotText(.meta)
+                        .foregroundStyle(PilotColor.ink2)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 12)
+            .frame(minHeight: 32)
+            .background(Capsule().fill(Color.white))
+            .pilotShadow(.e1, in: Capsule())
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: PilotSpace.s)
+            Button(action: actions.notTonight) {
+                Text(TonightText.notTonight)
+                    .pilotText(.chip)
+                    .foregroundStyle(deep ?? Color.white)
+                    .shadow(color: deep == nil ? Color.black.opacity(0.4) : .clear, radius: 1, x: 0, y: 1)
+                    .lineLimit(1)
+                    .padding(.leading, PilotSpace.m)
+                    .frame(minHeight: PilotLayout.minTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(DimOnPressStyle())
+            .padding(.vertical, -6)
+        }
+        .frame(minHeight: 32)
+    }
+
+    /// The white sheet over the dish: the line under it (17/24 ink), the facts, the key and the table row. Loading and
+    /// the empty plan draw what Pilot draws there, on the same sheet.
+    var yolkSheet: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if model.usingDemo { demoLine.padding(.horizontal, -PilotLayout.margin).padding(.top, -PilotSpace.l) }
+            switch model.phase {
+            case .ready:
+                if let hero = model.hero {
+                    ZStack(alignment: .topLeading) {
+                        yolkSheetWords(hero)
+                            .id(hero.id)
+                            .transition(.opacity)
+                    }
+                    .animation(heroMotion, value: hero.id)
+                }
+            case .loading:
+                VStack(alignment: .leading, spacing: PilotSpace.xs) {
+                    HStack(spacing: PilotSpace.s) {
+                        YolkDot(size: 12)
+                        Text(TonightText.leadIn).pilotText(.tag).foregroundStyle(PilotColor.ink)
+                    }
+                    Text(model.busyTitle)
+                        .pilotText(.body)
+                        .foregroundStyle(PilotColor.ink2)
+                }
+            case .emptyPlan:
+                PilotEmptyState(title: TonightText.emptyPlanTitle, message: TonightText.emptyPlanMessage,
+                                primary: PilotEmptyState<EmptyView>.Action(TonightText.openSettings, action: actions.settings))
+                    .padding(.horizontal, -PilotLayout.margin)
+            }
+            // Its own top is 20 (24 with no key), as the web's .tonight-keys margin.
+            pilotAndTable
+                .padding(.horizontal, -PilotLayout.margin)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, PilotLayout.margin)
+        .padding(.top, 20)
+        .background(alignment: .top) {
+            UnevenRoundedRectangle(cornerRadii: RectangleCornerRadii(topLeading: Self.yolkOverlap,
+                                                                     topTrailing: Self.yolkOverlap),
+                                   style: .continuous)
+                .fill(PilotColor.canvas)
+        }
+        .padding(.top, -Self.yolkOverlap)
+    }
+
+    private func yolkSheetWords(_ hero: RecipeDraft) -> some View {
+        let line = TonightText.line(under: hero)
+        return VStack(alignment: .leading, spacing: 0) {
+            if !line.isEmpty {
+                Text(line)
+                    .pilotText(.body)
+                    .foregroundStyle(PilotColor.ink)
+                    .lineLimit(3)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            TonightFacts(hero: hero, fit: model.fit, household: model.household, rows: model.rows,
+                         kitchenIsEmpty: model.kitchenIsEmpty, images: images,
+                         onWho: actions.who, onAdd: actions.addMissing, onScan: actions.scan, onSettings: actions.settings)
+                .padding(.top, line.isEmpty ? 0 : 20)
+        }
+    }
+
+    /// "Write ideas for my fridge" as a white card (label and what it does), the AI line under it (spec (d7)).
+    var yolkWriteBlock: some View {
+        VStack(alignment: .leading, spacing: PilotSpace.s) {
+            Button(action: actions.writeIdeas) {
+                HStack(alignment: .center, spacing: PilotSpace.m) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.writing ? TonightText.writingIdeas : TonightText.writeIdeas)
+                            .pilotText(.label)
+                            .foregroundStyle(PilotColor.ink)
+                        Text(TonightText.writeIdeasDetail)
+                            .pilotText(.meta)
+                            .foregroundStyle(PilotColor.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if model.writing {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(PilotColor.ink)
+                    }
+                }
+                .padding(.horizontal, PilotSpace.l)
+                .padding(.vertical, 14)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(TonightYolkCardStyle())
+            .disabled(model.writing)
+            if let problem = model.aiProblem, !problem.isEmpty {
+                // As the planner wrote it: an AIFailure sentence or one of the spec's (KB-22). Ink, never red.
+                Text(problem)
+                    .pilotText(.meta)
+                    .foregroundStyle(PilotColor.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, PilotLayout.margin)
+        .padding(.top, PilotSpace.xl)
+    }
+}
+
+/// Yolk's card as a button: white, hair ring, e1, radius 20; pressed, the face shades to surface.
+struct TonightYolkCardStyle: ButtonStyle {
+    var cornerRadius: CGFloat = PilotRadius.card
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .yolkCard(cornerRadius: cornerRadius, pressed: configuration.isPressed)
+            .animation(configuration.isPressed ? nil : .easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
+/// The cookbook entry under the pick, drawn like the cookbook's field: Pilot's outlined card that shades on press; in
+/// Yolk the surface field (radius 14) that darkens to surface 2.
+struct TonightEntryStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        if KBDesign.isYolk {
+            configuration.label
+                .background(PilotRadius.shape(PilotRadius.key)
+                    .fill(configuration.isPressed ? PilotColor.surface2 : PilotColor.surface))
+        } else {
+            ShadeOnPressStyle(shape: AnyShape(PilotRadius.shape(PilotRadius.card))).makeBody(configuration: configuration)
+        }
+    }
+}
+
 // MARK: - The rail's last card (3.6)
 
 /// "More ideas": a DishCard-sized surface (164 x 124, radius 16) with the large plus, its label at +8 in 600 17/22.
@@ -437,8 +773,13 @@ private struct TonightMoreCardBody: View {
         let full = PilotMotion.isFull(effectsOn: effectsOn, reduceMotion: reduceMotion)
         VStack(alignment: .leading, spacing: 0) {
             ZStack {
-                PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)),
-                             color: pressed && !full ? PilotColor.surface2 : PilotColor.surface)
+                if KBDesign.isYolk {
+                    // Yolk: a white card (hair ring, e1, radius 20) that shades to surface when pressed.
+                    Color.clear.yolkCard(pressed: pressed && !full)
+                } else {
+                    PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)),
+                                 color: pressed && !full ? PilotColor.surface2 : PilotColor.surface)
+                }
                 if finding {
                     ProgressView().tint(PilotColor.ink)
                 } else {

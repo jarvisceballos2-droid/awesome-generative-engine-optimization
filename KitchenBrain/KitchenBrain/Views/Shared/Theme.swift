@@ -7,30 +7,30 @@ import UIKit
 /// replace them.
 enum Theme {
     /// Screen ground: Pilot canvas, white.
-    static let bg = PilotColor.canvas
+    static var bg: Color { PilotColor.canvas }
     /// Cards, chips, round buttons and fields: Pilot surface, #F5F5F5.
-    static let card = PilotColor.surface
-    static let ink = PilotColor.ink
-    static let inkSecondary = PilotColor.ink2
+    static var card: Color { PilotColor.surface }
+    static var ink: Color { PilotColor.ink }
+    static var inkSecondary: Color { PilotColor.ink2 }
     /// Pilot has no third text colour; ink 2 keeps the old tertiary text readable (4.89:1 on surface).
-    static let inkTertiary = PilotColor.ink2
-    static let line = PilotColor.hair
+    static var inkTertiary: Color { PilotColor.ink2 }
+    static var line: Color { PilotColor.hair }
 
     /// Fill for keys and checks (white on it): ink, as Pilot's black key.
-    static let accent = PilotColor.ink
+    static var accent: Color { PilotColor.ink }
     /// Emphasised small text: ink. Pilot never sets text in a colour.
-    static let accentText = PilotColor.ink
+    static var accentText: Color { PilotColor.ink }
     /// Soft fills on cards (icon circles, the budget ring's track): surface 2, #EBEBEB.
-    static let accentSoft = PilotColor.surface2
+    static var accentSoft: Color { PilotColor.surface2 }
     /// The over-budget ring: Pilot red, the one lit colour. Never text (Freshness.labelColor no longer uses it).
-    static let expired = PilotColor.red
+    static var expired: Color { PilotColor.red }
 
-    static let avatarPeach = PersonTint.honey.tint
-    static let avatarSage = PersonTint.sage.tint
+    static var avatarPeach: Color { PersonTint.honey.tint }
+    static var avatarSage: Color { PersonTint.sage.tint }
 
     /// Screen titles ("Tonight"): Figtree 600, as Pilot's display and title styles. Scales with Dynamic Type.
     static func title(_ size: CGFloat = 34) -> Font {
-        .pilot(.semibold, size: size, relativeTo: textStyle(forSize: size))
+        .pilot(KBDesign.isYolk ? .extraBold : .semibold, size: size, relativeTo: textStyle(forSize: size))
     }
 
     /// Dish names and other titles that were serif: Figtree 600 (700 when asked for bold or heavier, 400 when asked

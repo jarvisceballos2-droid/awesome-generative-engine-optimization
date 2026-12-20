@@ -62,9 +62,12 @@ struct ContentView: View {
 
     init(storeOutcome: StoreOpenOutcome = .opened) {
         self.storeOutcome = storeOutcome
-        let start = LaunchOptions.startTab ?? .kitchen
+        // After a design switch (KBDesign.set) the app is rebuilt on the same tab, with Settings still open.
+        let restore = KBDesign.peekRestore()
+        let start = restore?.tab ?? LaunchOptions.startTab ?? .kitchen
         let router = PilotRouter()
         router.tab = start
+        if restore?.showsSettings == true { router.showsSettings = true }
         _router = State(initialValue: router)
         // The first tab is there in the first frame; the others wait for their first visit.
         _visited = State(initialValue: [start])
@@ -100,6 +103,8 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            PilotRouter.live = router
+            KBDesign.clearRestore()
             takeTappedPoll()
         }
         .onReceive(NotificationCenter.default.publisher(for: TimerNotifications.openPoll)) { _ in

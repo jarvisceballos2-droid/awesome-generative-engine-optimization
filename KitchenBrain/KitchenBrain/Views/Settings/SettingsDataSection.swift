@@ -17,11 +17,12 @@ struct SettingsRemindersSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(SettingsText.remindersHead, kind: .head)
+            SectionHeader(SettingsText.remindersHead, kind: SettingsLook.head)
             SettingsToggleRow(title: SettingsText.reminderTitle,
                               detail: denied ? SettingsText.reminderDenied : SettingsText.reminderDetail(hour: UseItText.hour),
                               isOn: $reminderOn)
                 .padding(.top, PilotSpace.m)    // rows start 12 under a head (design-system 3.19, 3.25)
+                .settingsLeadRow()
             if denied, let appSettings = URL(string: UIApplication.openSettingsURLString) {
                 Link(destination: appSettings) { Text(SettingsText.openSettings) }
                     .buttonStyle(.pilotQuiet(.small))
@@ -113,9 +114,10 @@ struct SettingsDataSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(SettingsText.dataHead, kind: .head)
+            SectionHeader(SettingsText.dataHead, kind: SettingsLook.head)
             VStack(spacing: 0) {
-                PilotValueRow(title: SettingsText.addSample, value: "") { askingSample = true }
+                SettingsLinkRow(title: SettingsText.addSample) { askingSample = true }
+                    .settingsLeadRow()
                     .confirmationDialog(SettingsText.sampleDialogTitle, isPresented: $askingSample,
                                         titleVisibility: .visible) {
                         Button(SettingsText.sampleFoodOnly) { addSample(family: false) }
@@ -124,10 +126,10 @@ struct SettingsDataSection: View {
                     } message: {
                         Text(SettingsText.sampleDialogMessage)
                     }
-                PilotValueRow(title: SettingsText.removeSample, value: "") { removeSample() }
+                SettingsLinkRow(title: SettingsText.removeSample) { removeSample() }
                     .disabled(!hasSample)
                     .opacity(hasSample ? 1 : 0.4)
-                PilotValueRow(title: SettingsText.eraseAll, value: "") { askingErase = true }
+                SettingsLinkRow(title: SettingsText.eraseAll) { askingErase = true }
                     .confirmationDialog(SettingsText.eraseTitle, isPresented: $askingErase, titleVisibility: .visible) {
                         Button(SettingsText.eraseConfirm) { eraseAll() }
                         Button(SettingsText.cancel, role: .cancel) {}
@@ -210,9 +212,10 @@ struct SettingsAboutSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(SettingsText.aboutHead, kind: .head)
+            SectionHeader(SettingsText.aboutHead, kind: SettingsLook.head)
             VStack(spacing: 0) {
-                PilotValueRow(title: SettingsText.checkTitle, value: "", action: openCheck)
+                SettingsLinkRow(title: SettingsText.checkTitle, action: openCheck)
+                    .settingsLeadRow()
                 SettingsInfoRow(title: SettingsText.version, value: Bundle.main.appVersion)
             }
             .padding(.horizontal, PilotLayout.margin)

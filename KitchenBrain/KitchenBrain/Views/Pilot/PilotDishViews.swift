@@ -29,8 +29,31 @@ struct PhotoTag: View {
     init(_ text: String, size: Size = .regular) { self.text = text; self.size = size }
 
     var body: some View {
+        if KBDesign.isYolk { yolkBody } else { pilotBody }
+    }
+
+    /// Yolk (yolk.css .photo-tag): a white pill, radius 16 (small 12), a 10 pt yolk dot then 700 ink words, e1.
+    private var yolkBody: some View {
+        let small = size == .small
+        let shape = RoundedRectangle(cornerRadius: small ? 12 : 16, style: .continuous)
+        return HStack(spacing: small ? 5 : 6) {
+            YolkDot(size: small ? 8 : 10)
+            Text(text)
+                .monospacedDigit()
+                .pilotText(small ? .tagSmall : .tag)
+                .lineLimit(1)
+                .foregroundStyle(YolkPalette.ink)
+        }
+        .padding(.leading, small ? 6 : 8)
+        .padding(.trailing, small ? 8 : 10)
+        .frame(minHeight: small ? 24 : 32)
+        .background(shape.fill(YolkPalette.canvas))
+        .pilotShadow(.e1, in: shape)
+    }
+
+    private var pilotBody: some View {
         let r = size == .regular ? PilotRadius.tag : PilotRadius.tagSmall
-        Text(text)
+        return Text(text)
             .monospacedDigit()
             .pilotText(size == .regular ? .tag : .tagSmall)
             .lineLimit(1)

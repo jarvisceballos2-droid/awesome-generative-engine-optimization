@@ -166,10 +166,17 @@ struct RecipeDetailView: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: PilotLayout.heroHeight)
-        .clipped()
+        .clipShape(heroShape)                               // Yolk: the photo's bottom corners round to 26
         .background { heroTracker }
         .animation(PilotMotion.gated(PilotMotion.fade, effectsOn: effectsOn, reduceMotion: reduceMotion),
                    value: heroMedia == nil)
+    }
+
+    /// yolk.css .recipe .dish-hero: radius 0 0 26 26. Pilot: square.
+    private var heroShape: UnevenRoundedRectangle {
+        let r: CGFloat = KBDesign.isYolk ? PilotRadius.sheet : 0
+        return UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: r, bottomTrailingRadius: r,
+                                      topTrailingRadius: 0, style: .continuous)
     }
 
     @ViewBuilder private var heroPicture: some View {
@@ -299,7 +306,7 @@ struct RecipeDetailView: View {
         let summary = draft.summary.trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(alignment: .leading, spacing: 0) {
             Text(parts.short)
-                .pilotText(.title)
+                .pilotText(KBDesign.isYolk ? .display : .title)     // Yolk: .recipe-title 800 34/36
                 .foregroundStyle(PilotColor.ink)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -356,6 +363,10 @@ struct RecipeDetailView: View {
                     setServings(servings + 1)
                 }
                 .disabled(atMost)
+            }
+            .background {
+                // Yolk (yolk.css .serv-ctl): the stepper sits on a surface field, radius 14.
+                if KBDesign.isYolk { PilotRadius.shape(PilotRadius.small).fill(PilotColor.surface) }
             }
             .padding(.vertical, -overhang(.label))
         }
@@ -842,10 +853,19 @@ private struct RecipeBarGlyph: View {
             .foregroundStyle(PilotColor.ink)
             .frame(width: Self.disc, height: Self.disc)
             .background {
-                Circle()
-                    .fill(Color.clear)
-                    .pilotShadow(.tag, in: Circle())
-                    .opacity(onPhoto ? 1 : 0)
+                if KBDesign.isYolk {
+                    // yolk.css .round-btn: a white radius-14 key with --e2 over the photo.
+                    PilotRadius.shape(PilotRadius.small)
+                        .fill(Color.clear)
+                        .pilotShadow(.e2, in: PilotRadius.shape(PilotRadius.small))
+                        .frame(width: PilotLayout.minTarget, height: 40)
+                        .opacity(onPhoto ? 1 : 0)
+                } else {
+                    Circle()
+                        .fill(Color.clear)
+                        .pilotShadow(.tag, in: Circle())
+                        .opacity(onPhoto ? 1 : 0)
+                }
             }
             .frame(width: PilotLayout.minTarget, height: PilotLayout.minTarget)
             .contentShape(Rectangle())
@@ -858,12 +878,23 @@ private struct RecipeMethodStep: View {
     let text: String
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 0) {
-            Text("\(number)")
-                .monospacedDigit()
-                .pilotText(.label)
-                .foregroundStyle(PilotColor.ink2)
-                .frame(width: 28, alignment: .leading)
+        HStack(alignment: KBDesign.isYolk ? .top : .firstTextBaseline, spacing: 0) {
+            if KBDesign.isYolk {
+                // yolk.css .step-n: the number in ink 800 on a 26 pt yolk disc, beside the text's first line.
+                Text("\(number)")
+                    .monospacedDigit()
+                    .font(.pilot(.extraBold, size: 14, relativeTo: .subheadline))
+                    .foregroundStyle(YolkPalette.onYolk)
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(YolkPalette.yolk))
+                    .frame(width: 38, alignment: .leading)
+            } else {
+                Text("\(number)")
+                    .monospacedDigit()
+                    .pilotText(.label)
+                    .foregroundStyle(PilotColor.ink2)
+                    .frame(width: 28, alignment: .leading)
+            }
             Text(text)
                 .pilotText(.body)
                 .foregroundStyle(PilotColor.ink)

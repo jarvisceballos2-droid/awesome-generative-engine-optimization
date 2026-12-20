@@ -193,6 +193,23 @@ enum SetupRules {
         return true
     }
 
+    // MARK: - Eating in Yolk (04)
+
+    /// Yolk's four allergy chips (setup.js YOLK_ALLERGIES): each turns its allergens on or off together.
+    static let yolkAllergyGroups: [YolkAllergyGroup] = [
+        YolkAllergyGroup(label: "Nuts", allergens: [.peanut, .treeNut]),
+        YolkAllergyGroup(label: "Shellfish", allergens: [.shellfish]),
+        YolkAllergyGroup(label: "Gluten", allergens: [.wheatGluten]),
+        YolkAllergyGroup(label: "Dairy", allergens: [.milk]),
+    ]
+
+    /// Every other allergy the person has, as on chips: the allergens no group shows, then the typed ones.
+    static func yolkOtherAllergies(_ member: HouseholdMember) -> [String] {
+        let shown = yolkAllergyGroups.reduce(into: Set<Allergen>()) { $0.formUnion($1.allergens) }
+        let others = Allergen.allCases.filter { member.neverInclude.contains($0) && !shown.contains($0) }.map(\.label)
+        return others + typedTerms(member.allergies)
+    }
+
     // MARK: - Cuisines (09)
 
     /// A cuisine chip: on adds the label, off removes it. Known labels keep `HouseRules.cuisineChoices` order; any
@@ -204,6 +221,12 @@ enum SetupRules {
         let others = added.filter { !HouseRules.cuisineChoices.contains($0) }
         return known + others
     }
+}
+
+/// One of Yolk's allergy chips on 04: its word and the allergens it stands for.
+struct YolkAllergyGroup: Hashable {
+    let label: String
+    let allergens: Set<Allergen>
 }
 
 // MARK: - The unfinished first run

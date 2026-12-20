@@ -45,15 +45,11 @@ struct DietSetupView: View {
     }
 
     var body: some View {
-        SetupPage(bar: bar, key: keyTitle, onKey: next) {
-            VStack(alignment: .leading, spacing: 0) {
-                SetupHeading(title: SetupText.dietTitle)
-                pills
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel(Text(SetupText.pillsLabel))
-                    .padding(.top, PilotSpace.l)
-                personForm
-                    .padding(.top, PilotSpace.l)
+        Group {
+            if KBDesign.isYolk {
+                yolkPage
+            } else {
+                pilotPage
             }
         }
         .sheet(item: $sheet) { which in
@@ -69,6 +65,99 @@ struct DietSetupView: View {
             if let current = selected, ids.contains(current) { return }
             selected = ids.first
         }
+    }
+
+    private var pilotPage: some View {
+        SetupPage(bar: bar, key: keyTitle, onKey: next) {
+            VStack(alignment: .leading, spacing: 0) {
+                SetupHeading(title: SetupText.dietTitle)
+                pills
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(Text(SetupText.pillsLabel))
+                    .padding(.top, PilotSpace.l)
+                personForm
+                    .padding(.top, PilotSpace.l)
+            }
+        }
+    }
+
+    // MARK: Yolk (design/c-yolk 04, kbweb js/screens/setup.js yolkDietStep)
+
+    /// One person at a time: the names on a grey switcher, "How does <name tag> eat?", then chips for how they eat,
+    /// their allergies and what they won't eat. The key moves on to the next person ("Next: <name tag>"); on the last
+    /// person it is the step's own key.
+    private var yolkPage: some View {
+        let members = household.members
+        let shown = shownID.flatMap { id in members.first { $0.id == id } }
+        let index = shown.flatMap { m in members.firstIndex { $0.id == m.id } }
+        let upcoming: HouseholdMember? = index.flatMap { i in i + 1 < members.count ? members[i + 1] : nil }
+        return SetupPage(bar: bar,
+                         key: upcoming.map { SetupText.yolkNextLabel(SetupText.yolkDisplayName($0.name)) } ?? keyTitle,
+                         onKey: { yolkKey(upcoming) },
+                         keyLabel: upcoming.map { AnyView(yolkNextKey($0)) }) {
+            VStack(alignment: .leading, spacing: 0) {
+                if members.count > 1 {
+                    yolkSwitcher(members)
+                        .padding(.horizontal, PilotLayout.margin)
+                        .padding(.bottom, PilotSpace.margin)
+                }
+                if let shown {
+                    let key = "\(shown.id.uuidString)-\(copies)"
+                    ZStack(alignment: .top) {
+                        yolkForm(for: shown)
+                            .id(key)
+                            .transition(.opacity)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .animation(fadeMotion, value: key)
+                }
+            }
+        }
+    }
+
+    /// The names on Yolk's grey capsule, the shown person on the yolk face; past four people it scrolls.
+    @ViewBuilder private func yolkSwitcher(_ members: [HouseholdMember]) -> some View {
+        let ids = members.map(\.id)
+        let switcher = YolkSegments(items: ids, selected: shownID,
+                                    title: { id in SetupText.yolkDisplayName(members.first { $0.id == id }?.name ?? "") },
+                                    fills: members.count <= 4 && !typeSize.isAccessibilitySize,
+                                    accessibilityLabel: SetupText.pillsLabel) { id in
+            selected = id
+        }
+        if members.count <= 4 && !typeSize.isAccessibilitySize {
+            switcher
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) { switcher }
+                .scrollClipDisabled()
+        }
+    }
+
+    private func yolkForm(for member: HouseholdMember) -> some View {
+        let cook = household.members.first
+        let id = member.id
+        return YolkDietForm(member: memberBinding(id),
+                            tint: tints[id] ?? .honey,
+                            cook: cook.flatMap { $0.id == id ? nil : $0 },
+                            cookTint: cook.flatMap { tints[$0.id] } ?? .honey,
+                            onSameAs: { sameAsCook(id) },
+                            onAllergies: { sheet = .allergies(id) })
+    }
+
+    /// "Next:" and the next person's small name tag, white-haloed on the graphite key.
+    private func yolkNextKey(_ member: HouseholdMember) -> some View {
+        HStack(spacing: 10) {
+            Text(SetupText.yolkNext)
+            YolkNameTag(name: SetupText.yolkDisplayName(member.name), tint: tints[member.id] ?? .honey,
+                        size: .small, halo: .white)
+        }
+    }
+
+    private func yolkKey(_ upcoming: HouseholdMember?) {
+        guard let upcoming else {
+            next()
+            return
+        }
+        withAnimation(selectMotion) { selected = upcoming.id }
     }
 
     // MARK: Mode
@@ -409,4 +498,193 @@ private struct DietTerm: Identifiable {
     let id: String
     let index: Int
     let text: String
+}
+
+// MARK: - Yolk: one person's answers
+
+/// Yolk's 04 under the switcher: the title with the person's name tag, "Same as <cook>" (not for the cook), then
+/// "<name> eats" (the six styles, Kosher, Halal, No pork as chips), "Allergies" (Nuts, Shellfish, Gluten, Dairy, any
+/// other allergy as an on chip, More) and "Won't eat" (the avoids and typed foods as removable chips, then a white
+/// field that adds what is typed).
+private struct YolkDietForm: View {
+    @Binding var member: HouseholdMember
+    let tint: PersonTint
+    /// The cook, when this person is not the cook ("Same as").
+    let cook: HouseholdMember?
+    let cookTint: PersonTint
+    let onSameAs: () -> Void
+    let onAllergies: () -> Void
+
+    @State private var skipDraft = ""
+    @FocusState private var skipFocused: Bool
+    @AppStorage(Effects.settingKey) private var effectsOn = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var name: String { SetupText.yolkDisplayName(member.name) }
+    private var isYou: Bool { name == "You" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            title
+            if let cook {
+                sameAs(cook)
+                    .padding(.top, PilotSpace.l)
+            }
+            head(SetupText.eats(member.name, isYou: isYou))
+            eatsChips
+            head(SetupText.allergies)
+            allergyChips
+            head(SetupText.yolkWontEat)
+            if !skips.isEmpty {
+                PilotFlowLayout(spacing: PilotSpace.s, lineSpacing: PilotSpace.s) {
+                    ForEach(skips, id: \.key) { skip in
+                        PilotChip(skip.label, kind: .removable) { withAnimation(chipMotion) { skip.remove() } }
+                    }
+                }
+                .padding(.horizontal, PilotLayout.margin)
+                .padding(.bottom, PilotSpace.s10)
+            }
+            skipField
+        }
+    }
+
+    /// "How does <tag> eat?" in the display style, wrapping around the 48 pt name tag; one header for VoiceOver.
+    private var title: some View {
+        PilotFlowLayout(spacing: PilotSpace.s, lineSpacing: PilotSpace.xs) {
+            Text(SetupText.yolkHowDoes).pilotText(.display).frame(minHeight: 52)
+            YolkNameTag(name: name, tint: tint, size: .title).frame(minHeight: 52)
+            Text(SetupText.yolkEatQuestion).pilotText(.display).frame(minHeight: 52)
+        }
+        .foregroundStyle(PilotColor.ink)
+        .padding(.horizontal, PilotLayout.margin)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(SetupText.yolkDietTitle(name)))
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    /// "Same as <cook's tag>": a white card key, 48 tall (yolk.css .yk-same).
+    private func sameAs(_ cook: HouseholdMember) -> some View {
+        let cookName = SetupText.yolkDisplayName(cook.name)
+        return Button(action: onSameAs) {
+            HStack(spacing: 10) {
+                Text(SetupText.yolkSameAs).pilotText(.chip).foregroundStyle(PilotColor.ink)
+                YolkNameTag(name: cookName, tint: cookTint, size: .small)
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 12)
+            .frame(minHeight: 48)
+            .yolkCard(cornerRadius: PilotRadius.small)
+            .contentShape(PilotRadius.shape(PilotRadius.small))
+        }
+        .buttonStyle(DimOnPressStyle())
+        .padding(.horizontal, PilotLayout.margin)
+        .accessibilityLabel(Text(SetupText.sameAs(cook.name, isYou: cookName == "You")))
+        .accessibilityHint(Text(SetupText.sameAsHint(cook.name, isYou: cookName == "You")))
+    }
+
+    private func head(_ text: String) -> some View {
+        Text(text)
+            .pilotText(.label)
+            .foregroundStyle(PilotColor.ink)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.horizontal, PilotLayout.margin)
+            .padding(.top, PilotSpace.xl)
+            .padding(.bottom, PilotSpace.m)
+    }
+
+    private var eatsChips: some View {
+        PilotFlowLayout(spacing: PilotSpace.s, lineSpacing: PilotSpace.s) {
+            ForEach(EatingStyle.allCases) { style in
+                PilotChip(SetupText.yolkStyleChip(style), isOn: member.eating == style) { member.eating = style }
+            }
+            PilotChip(SetupText.kosher, isOn: member.keepsKosher) { member.keepsKosher.toggle() }
+            PilotChip(SetupText.halal, isOn: member.keepsHalal) { member.keepsHalal.toggle() }
+            PilotChip(SetupText.noPork, isOn: member.avoids.contains(.pork)) { toggle(.pork) }
+        }
+        .padding(.horizontal, PilotLayout.margin)
+    }
+
+    private var allergyChips: some View {
+        let extras = SetupRules.yolkOtherAllergies(member)
+        return PilotFlowLayout(spacing: PilotSpace.s, lineSpacing: PilotSpace.s) {
+            ForEach(SetupRules.yolkAllergyGroups, id: \.label) { group in
+                let on = group.allergens.contains { member.neverInclude.contains($0) }
+                PilotChip(group.label, isOn: on) {
+                    if on {
+                        member.neverInclude.subtract(group.allergens)
+                    } else {
+                        member.neverInclude.formUnion(group.allergens)
+                    }
+                }
+            }
+            ForEach(Array(extras.enumerated()), id: \.offset) { _, label in
+                PilotChip(label, isOn: true, action: onAllergies)
+            }
+            PilotChip(SetupText.more, kind: .more, action: onAllergies)
+                .accessibilityHint(Text(SetupText.yolkMoreAllergiesHint))
+        }
+        .padding(.horizontal, PilotLayout.margin)
+    }
+
+    private struct Skip {
+        let key: String
+        let label: String
+        let remove: () -> Void
+    }
+
+    /// The avoids (but pork, a chip above) in `Avoid.allCases` order, then each typed food.
+    private var skips: [Skip] {
+        let avoids = Avoid.allCases.filter { member.avoids.contains($0) && $0 != .pork }.map { avoid in
+            Skip(key: "avoid-\(avoid.rawValue)", label: avoid.label, remove: { _ = member.avoids.remove(avoid) })
+        }
+        let terms = SetupRules.typedTerms(member.dislikes)
+        let keys = SetupRules.termKeys(terms)
+        let typed = terms.indices.map { index in
+            Skip(key: keys[index], label: terms[index], remove: {
+                member.dislikes = SetupRules.removingTerm(at: index, from: member.dislikes)
+            })
+        }
+        return avoids + typed
+    }
+
+    /// "Add a food <name> skips": white, a hair ring, radius 14; Return adds the food and keeps the field open.
+    private var skipField: some View {
+        TextField(SetupText.yolkSkipLabel(name), text: $skipDraft,
+                  prompt: Text(SetupText.yolkSkipPrompt(name)).foregroundStyle(PilotColor.ink2))
+            .pilotText(.body)
+            .foregroundStyle(PilotColor.ink)
+            .tint(PilotColor.ink)
+            .focused($skipFocused)
+            .submitLabel(.done)
+            .onSubmit(addSkip)
+            .padding(.horizontal, PilotSpace.l)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .background(YolkWhiteFieldFace())
+            .padding(.horizontal, PilotLayout.margin)
+            .onChange(of: skipFocused) { _, focused in
+                if !focused { addSkip() }
+            }
+    }
+
+    private var chipMotion: Animation? {
+        PilotMotion.gated(PilotMotion.select, effectsOn: effectsOn, reduceMotion: reduceMotion)
+    }
+
+    private func addSkip() {
+        let typed = skipDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return }
+        skipDraft = ""
+        let current = member.dislikes.trimmingCharacters(in: .whitespacesAndNewlines)
+        withAnimation(chipMotion) {
+            member.dislikes = current.isEmpty ? typed : "\(current), \(typed)"
+        }
+    }
+
+    private func toggle(_ avoid: Avoid) {
+        if member.avoids.contains(avoid) {
+            member.avoids.remove(avoid)
+        } else {
+            member.avoids.insert(avoid)
+        }
+    }
 }

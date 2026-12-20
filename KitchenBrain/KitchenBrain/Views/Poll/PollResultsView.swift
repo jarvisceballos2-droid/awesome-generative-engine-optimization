@@ -124,6 +124,9 @@ struct PollResultsView: View {
         let waitingIDs: [UUID] = PollVoteRules.waiting(poll)
         let facts: [PollFactEntry] = stage == .results ? PollResultsRules.facts(poll) : []
         let passOn06: ((UUID) -> Void)? = stage == .results ? onPass : nil     // x5 passes from its footer key
+        // Yolk (37-poll-closed, yolk-05-poll, 34-poll-open): x2's verdict, plates and eaters lead the screen, 06's
+        // plates ride the footer with the verdict, and x5's "Waiting on" sits in the footer over its key.
+        let yolk: Bool = KBDesign.isYolk
         return VStack(alignment: .leading, spacing: 0) {
             header(poll, stage: stage)
             PollRowsBlock(poll: poll, stage: stage, look: look, pick: PollResultsRules.shownPick(poll, picked: pickedID),
@@ -135,25 +138,26 @@ struct PollResultsView: View {
                     .padding(.horizontal, PilotLayout.margin)
                     .padding(.top, PilotSpace.l)
             }
-            if closed, let winner = poll.winner {
+            if closed && !yolk, let winner = poll.winner {
                 PollClosedHead(title: DishText.itIs(winner.dish.title)) { cook() }
                     .padding(.horizontal, PilotLayout.margin)
                     .padding(.top, PilotSpace.s22)
             }
-            if stage != .waiting {
+            if stage != .waiting && !yolk {
                 plates(poll, closed: closed)
                     .padding(.horizontal, PilotLayout.margin)
                     .padding(.top, closed ? PilotSpace.xxs : (facts.isEmpty ? PilotSpace.l : PilotSpace.m))
             }
-            if closed {
+            if closed && !yolk {
                 PollEatersRow(eaters: PollResultsRules.eaters(poll), look: look)
                     .padding(.horizontal, PilotLayout.margin)
                     .padding(.top, PilotSpace.s14)
             }
             if closed, let line = PollResultsRules.notEatingLine(poll, household: look.household, emoji: { $0.pilotEmoji }) {
                 notEating(line)
+                    .padding(.top, yolk ? PilotSpace.s10 : 0)
             }
-            if !closed && poll.status == .open && !waitingIDs.isEmpty {
+            if !closed && poll.status == .open && !waitingIDs.isEmpty && !(yolk && stage == .waiting) {
                 PollWaitingOnSection(ids: waitingIDs, look: look, onTap: { id in answer(id) }, onPass: passOn06)
                     .padding(.top, stage == .waiting ? PilotSpace.s22 : PilotSpace.m)
             }
@@ -165,11 +169,53 @@ struct PollResultsView: View {
     /// "Closed at 5:40 PM." (x2). It ticks once a minute for "You asked just now.".
     private func header(_ poll: DinnerPoll, stage: PollFlowStage) -> some View {
         TimelineView(.periodic(from: poll.createdAt, by: 60)) { context in
-            PollQuestionHeader(question: poll.question,
-                               line: PollResultsRules.headerLine(poll, stage: stage, seatedAt: seatedAt, now: context.date))
+            let line: String = PollResultsRules.headerLine(poll, stage: stage, seatedAt: seatedAt, now: context.date)
+            if KBDesign.isYolk {
+                if stage == .closed, let winner = poll.winner {
+                    yolkClosedHeader(poll, winner: winner, line: line)
+                } else {
+                    VStack(alignment: .leading, spacing: PilotSpace.m) {
+                        YolkPollAskedLine(name: look.cookName, tint: look.cookTint)
+                        PollQuestionHeader(question: poll.question, line: line)
+                    }
+                }
+            } else {
+                PollQuestionHeader(question: poll.question, line: line)
+            }
         }
         .padding(.horizontal, PilotLayout.margin)
-        .padding(.top, PilotLayout.contentTopUnderBar)
+        .padding(.top, KBDesign.isYolk ? PilotSpace.l : PilotLayout.contentTopUnderBar)
+    }
+
+    /// Yolk's x2 head (37-poll-closed): "Closed at 6:55 PM." in ink 2, "Chicken karahi it is." (display, a tap opens
+    /// the recipe), the plates as words, then who is eating as pills, 16 above the rows.
+    private func yolkClosedHeader(_ poll: DinnerPoll, winner: PollOption, line: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(line)
+                .pilotText(.meta)
+                .foregroundStyle(PilotColor.ink2)
+            Button { cook() } label: {
+                Text(DishText.itIs(winner.dish.title))
+                    .pilotText(.display)
+                    .foregroundStyle(PilotColor.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(DimOnPressStyle())
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityHint(Text("Double-tap to open the recipe."))
+            .padding(.top, PilotSpace.m)
+            Text(PollResultsRules.platesText(poll, household: look.household, closed: true))
+                .pilotText(.body)
+                .foregroundStyle(PilotColor.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, PilotSpace.s)
+            PollEatersRow(eaters: PollResultsRules.eaters(poll), look: look)
+                .padding(.leading, 1.25)
+                .padding(.top, PilotSpace.l)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// 06: "4 plates, 1 of them saved for Dad." in meta ink 2, words only (the 06 still). x2: "4 plates, 1 saved for
@@ -198,7 +244,9 @@ struct PollResultsView: View {
     // MARK: Footer
 
     @ViewBuilder private func footer(_ poll: DinnerPoll, stage: PollFlowStage) -> some View {
-        if stage == .waiting {
+        if stage == .waiting && KBDesign.isYolk {
+            YolkPollPassFooter(poll: poll, look: look, onTap: { id in answer(id) }, onPass: onPass)
+        } else if stage == .waiting {
             PollPassFooter(poll: poll, look: look, onPass: onPass)
         } else if !canDecide && stage != .closed {
             PinnedFooter(lead: .metaLine) {
@@ -225,10 +273,19 @@ struct PollResultsView: View {
         } ?? ""
         let rest: String = option.map { DishText.closeLabel($0.dish.title) } ?? "Close poll"
         return TimelineView(.everyMinute) { context in
-            PollCallFooter(head: head, meta: meta, restLabel: rest,
-                           seatedLabel: PollResultsRules.seatedLabel(poll, shown: shown, seatedAt: seatedAt,
-                                                                     now: context.date),
-                           closed: closed, enabled: option != nil) { seat() }
+            let seated: String = PollResultsRules.seatedLabel(poll, shown: shown, seatedAt: seatedAt, now: context.date)
+            if KBDesign.isYolk {
+                YolkPollCallFooter(head: head, meta: meta,
+                                   platesText: PollResultsRules.platesText(poll, household: look.household, closed: false),
+                                   plates: PollResultsRules.plateMarks(poll.tally().plates),
+                                   saved: PollResultsRules.laterVoters(poll).count,
+                                   restLabel: rest, seatedLabel: seated, closed: closed, enabled: option != nil,
+                                   onSeat: { seat() },
+                                   onOpenRecipe: closed && poll.winner != nil ? { cook() } : nil)
+            } else {
+                PollCallFooter(head: head, meta: meta, restLabel: rest, seatedLabel: seated,
+                               closed: closed, enabled: option != nil) { seat() }
+            }
         }
     }
 

@@ -62,11 +62,9 @@ struct GroceryAddField: View {
                 .tint(PilotColor.ink)
                 .focused(focused)
                 .onSubmit(onAdd)
-                .padding(.horizontal, PilotSpace.s14)
+                .padding(.horizontal, KBDesign.isYolk ? PilotSpace.l : PilotSpace.s14)
                 .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                .background {
-                    PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface)
-                }
+                .background { KBFieldFace() }
             if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button(GroceriesText.add, action: onAdd)
                     .buttonStyle(.pilotKey(.small))
@@ -89,6 +87,8 @@ struct GroceryListRow: View {
     /// CEO round: "In your fridge" when the kitchen already has this item; nil otherwise.
     var haveTag: String? = nil
     let isChecked: Bool
+    /// Yolk: a hair line along the row's top, between rows of one aisle (kbweb 06-groceries).
+    var topLine: Bool = false
     let onToggle: () -> Void
     let onRemove: () -> Void
 
@@ -103,7 +103,7 @@ struct GroceryListRow: View {
             VStack(alignment: .leading, spacing: PilotSpace.xxs) {
                 HStack(alignment: .firstTextBaseline, spacing: PilotSpace.s6) {
                     Text(name)
-                        .pilotText(.body)
+                        .pilotText(KBDesign.isYolk ? .label : .body)       // Yolk: names are 700 (.row-name)
                         .foregroundStyle(isChecked ? PilotColor.ink2 : PilotColor.ink)
                     if let haveTag, !isChecked {
                         GroceryTag(text: haveTag)
@@ -121,6 +121,13 @@ struct GroceryListRow: View {
         .padding(.leading, PilotLayout.margin - GroceryTick.inset)
         .padding(.trailing, PilotLayout.margin)
         .frame(minHeight: 52)
+        .overlay(alignment: .top) {
+            if topLine {
+                Rectangle().fill(PilotColor.hair).frame(height: PilotLine.hairline)
+                    .padding(.horizontal, PilotLayout.margin)
+                    .accessibilityHidden(true)
+            }
+        }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(GroceriesText.rowLabel(name: name, detail: shownDetail,
@@ -174,7 +181,13 @@ struct GroceryHaveCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(PilotSpace.l)
-        .background(PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface))
+        .background {
+            if KBDesign.isYolk {
+                Color.clear.yolkCard()                        // yolk.css .have-card: white, hair ring, --e1
+            } else {
+                PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface)
+            }
+        }
         .padding(.horizontal, PilotLayout.margin)
     }
 }
@@ -188,7 +201,9 @@ struct GroceryTick: View {
 
     var body: some View {
         ZStack {
-            if isOn {
+            if KBDesign.isYolk {
+                yolkTick
+            } else if isOn {
                 SelectionCheck()
             } else {
                 Circle()
@@ -197,6 +212,23 @@ struct GroceryTick: View {
             }
         }
         .accessibilityHidden(true)
+    }
+
+    /// Yolk (yolk.css .tick): a 24 pt rounded square, radius 8, a 1.5 pt line ring; in the cart, the yolk face with
+    /// an ink ring and an ink check.
+    @ViewBuilder private var yolkTick: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        if isOn {
+            ZStack {
+                shape.fill(YolkPalette.yolk)
+                shape.strokeBorder(YolkPalette.onYolk, lineWidth: PilotLine.dash)
+                PilotSymbol(.check).foregroundStyle(YolkPalette.onYolk)
+            }
+            .frame(width: 24, height: 24)
+        } else {
+            shape.strokeBorder(PilotColor.line, lineWidth: PilotLine.dash)
+                .frame(width: 24, height: 24)
+        }
     }
 }
 
@@ -299,9 +331,7 @@ struct GroceryBudgetSheet: View {
                     .focused($focused)
                     .padding(.horizontal, PilotSpace.s14)
                     .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                    .background {
-                        PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface)
-                    }
+                    .background { KBFieldFace() }
                     .padding(.top, PilotSpace.l)
                 Button(GroceriesText.save) { save(value) }
                     .buttonStyle(.pilotKey)

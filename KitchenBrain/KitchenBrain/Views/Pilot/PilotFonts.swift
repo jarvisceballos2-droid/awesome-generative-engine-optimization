@@ -15,6 +15,11 @@
 //   Figtree-SemiBold   600   Figtree-SemiBold.ttf
 //   Figtree-Bold       700   Figtree-Bold.ttf
 //   Figtree-ExtraBold  800   Figtree-ExtraBold.ttf   (optional: the design system does not bundle it)
+//
+// Yolk (KBDesign.yolk) draws the same faces in Schibsted Grotesk (Schibsted, SIL OFL 1.1, OFL-SchibstedGrotesk.txt
+// ships next to the .ttf files), registered the same way. `Face.postScriptName` is the current design's face, so every
+// `Font.pilot(...)` call follows the design switch with no change:
+//   SchibstedGrotesk-Regular 400, -Medium 500, -SemiBold 600, -Bold 700, -ExtraBold 800 (file name = PostScript name)
 
 import CoreText
 import SwiftUI
@@ -29,8 +34,28 @@ enum PilotFont {
         case bold = "Figtree-Bold"
         case extraBold = "Figtree-ExtraBold"
 
-        /// The name to pass to Font.custom(_:size:relativeTo:) or UIFont(name:size:).
-        var postScriptName: String { rawValue }
+        /// The name to pass to Font.custom(_:size:relativeTo:) or UIFont(name:size:), in the current design's family.
+        var postScriptName: String { postScriptName(for: KBDesign.current) }
+
+        /// The face's PostScript name (and file name) in `design`'s family: Figtree for Pilot, Schibsted Grotesk for Yolk.
+        func postScriptName(for design: KBDesign) -> String {
+            switch design {
+            case .pilot: return rawValue
+            case .yolk: return yolkName
+            }
+        }
+
+        var yolkName: String {
+            switch self {
+            case .regular: return "SchibstedGrotesk-Regular"
+            case .medium: return "SchibstedGrotesk-Medium"
+            // Yolk has no 600: what Pilot sets strong (600) Yolk sets in 700 (names, keys, labels), so a direct
+            // `.pilot(.semibold, ...)` follows the Yolk rule too. SchibstedGrotesk-SemiBold ships but is not used.
+            case .semibold: return "SchibstedGrotesk-Bold"
+            case .bold: return "SchibstedGrotesk-Bold"
+            case .extraBold: return "SchibstedGrotesk-ExtraBold"
+            }
+        }
 
         /// The CSS weight of the face.
         var cssWeight: Int {
@@ -67,51 +92,59 @@ enum PilotFont {
     }
 
     /// The faces the design system uses. `isAvailable` is true only when all of them are registered.
-    static let requiredFaces: [Face] = [.regular, .medium, .semibold, .bold]
-
-    /// Registers every Figtree file in the app bundle for this process and returns the faces that can be used.
-    /// The work runs once (a static let is initialised exactly once, thread-safely); later calls return the result.
-    @discardableResult
-    static func register() -> Set<Face> {
-        registeredFaces
+    static var requiredFaces: [Face] {
+        KBDesign.isYolk ? [.regular, .medium, .bold, .extraBold] : [.regular, .medium, .semibold, .bold]
     }
+
+    // register(): registers every Figtree and Schibsted Grotesk file in the app bundle for this process and returns
+    // the PostScript names that can be used. The work runs once (a static let is initialised exactly once,
+    // thread-safely); later calls return the result.
 
     /// True when every face in `requiredFaces` is registered. When false, `Font.pilot` falls back to the system font.
     static var isAvailable: Bool {
-        requiredFaces.allSatisfy { registeredFaces.contains($0) }
+        requiredFaces.allSatisfy { isRegistered($0) }
     }
 
-    /// True when `face` is registered and its PostScript name resolves.
+    /// True when `face` is registered in the current design's family and its PostScript name resolves.
     static func isRegistered(_ face: Face) -> Bool {
-        registeredFaces.contains(face)
+        registeredNames.contains(face.postScriptName)
     }
 
-    private static let registeredFaces: Set<Face> = {
-        var usable = Set<Face>()
-        for face in Face.allCases {
-            if let url = fileURL(for: face) {
-                var error: Unmanaged<CFError>?
-                if !CTFontManagerRegisterFontsForURL(url as CFURL, .process, &error), let cfError = error?.takeRetainedValue() {
-                    // 105 (alreadyRegistered) means an earlier registration in this process: the face is there.
-                    if CFErrorGetCode(cfError) != CTFontManagerError.alreadyRegistered.rawValue {
-                        #if DEBUG
-                        print("PilotFont: \(face.rawValue).ttf was not registered: \(cfError)")
-                        #endif
+    /// The registered PostScript names of both families (Figtree and Schibsted Grotesk).
+    @discardableResult
+    static func register() -> Set<String> {
+        registeredNames
+    }
+
+    private static let registeredNames: Set<String> = {
+        var usable = Set<String>()
+        for design in KBDesign.allCases {
+            for face in Face.allCases {
+                let name = face.postScriptName(for: design)
+                if let url = fileURL(named: name) {
+                    var error: Unmanaged<CFError>?
+                    if !CTFontManagerRegisterFontsForURL(url as CFURL, .process, &error), let cfError = error?.takeRetainedValue() {
+                        // 105 (alreadyRegistered) means an earlier registration in this process: the face is there.
+                        if CFErrorGetCode(cfError) != CTFontManagerError.alreadyRegistered.rawValue {
+                            #if DEBUG
+                            print("PilotFont: \(name).ttf was not registered: \(cfError)")
+                            #endif
+                        }
                     }
                 }
-            }
-            // Count a face only if its PostScript name now resolves (also true if it was registered some other way).
-            if UIFont(name: face.postScriptName, size: 17) != nil {
-                usable.insert(face)
+                // Count a face only if its PostScript name now resolves (also true if it was registered some other way).
+                if UIFont(name: name, size: 17) != nil {
+                    usable.insert(name)
+                }
             }
         }
         return usable
     }()
 
     /// Synchronized folders copy resources to the bundle's top level; a "Fonts" folder reference is checked too.
-    private static func fileURL(for face: Face) -> URL? {
-        Bundle.main.url(forResource: face.rawValue, withExtension: "ttf")
-            ?? Bundle.main.url(forResource: face.rawValue, withExtension: "ttf", subdirectory: "Fonts")
+    private static func fileURL(named name: String) -> URL? {
+        Bundle.main.url(forResource: name, withExtension: "ttf")
+            ?? Bundle.main.url(forResource: name, withExtension: "ttf", subdirectory: "Fonts")
     }
 }
 

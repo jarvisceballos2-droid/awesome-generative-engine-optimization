@@ -154,7 +154,7 @@ struct GroceriesView: View {
                 .padding(.bottom, PilotSpace.xs)
                 .groceriesListRow()
             ForEach(aisle.items) { item in
-                listRow(item, kitchen: kitchen)
+                listRow(item, kitchen: kitchen, topLine: KBDesign.isYolk && item.id != aisle.items.first?.id)
             }
         }
     }
@@ -196,9 +196,9 @@ struct GroceriesView: View {
         }
     }
 
-    private func listRow(_ item: GroceryItem, kitchen: [KitchenHave.Candidate]) -> some View {
+    private func listRow(_ item: GroceryItem, kitchen: [KitchenHave.Candidate], topLine: Bool = false) -> some View {
         GroceryListRow(name: item.name, detail: item.detailText, brandLine: item.brandLine,
-                       haveTag: haveTag(item, kitchen: kitchen), isChecked: item.isChecked,
+                       haveTag: haveTag(item, kitchen: kitchen), isChecked: item.isChecked, topLine: topLine,
                        onToggle: { toggle(item) }, onRemove: { remove(item) })
             .groceriesListRow()
             .contextMenu {

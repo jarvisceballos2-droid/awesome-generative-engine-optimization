@@ -13,12 +13,13 @@ struct SettingsShoppingSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(StoresText.settingsHead, kind: .head)
+            SectionHeader(StoresText.settingsHead, kind: SettingsLook.head)
             VStack(spacing: 0) {
                 SettingsValueRow(title: StoresText.storesRow,
                                  value: StoresText.storesValue(prefs, other: otherStores)) {
                     showsStores = true
                 }
+                .settingsLeadRow()
                 SettingsValueRow(title: StoresText.areaRow, value: StoresText.areaValue(prefs)) {
                     showsStores = true
                 }

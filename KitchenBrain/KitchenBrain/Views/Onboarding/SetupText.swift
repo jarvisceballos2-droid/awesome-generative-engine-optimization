@@ -56,6 +56,27 @@ enum SetupText {
     static func renameTitle(_ name: String) -> String { "Rename \(name)" }
     static let remove = "Remove from the table"
 
+    // MARK: 03 in Yolk (kbweb js/screens/setup.js yolkTableStep)
+
+    static let yolkTableSubtitle = "Everyone you cook for, you included."
+    static let yolkTableEditSubtitle = "Tap a name to rename or remove."
+    static let yolkTableKey = "Next: how everyone eats"
+    static let addYourName = "Add your name"
+    static let yolkBabyChoice = "A baby, eats their own food"
+    static let yolkToddlerChoice = "A toddler"
+    static let yolkNameHint = "Rename, change the age or remove"
+
+    /// The cook still called "Me" is "You" on Yolk's name tags.
+    static func yolkDisplayName(_ name: String) -> String {
+        SetupRules.isUnnamedCook(name) ? "You" : name
+    }
+
+    /// Yolk's inline segment: Kid, Teen, Adult, 65+; for a baby or toddler the Kid slot shows their stage.
+    static func yolkStages(for stage: LifeStage) -> [LifeStage] {
+        let little = stage == .baby || stage == .toddler
+        return [little ? stage : .kid, .teen, .adult, .senior]
+    }
+
     // MARK: - 04 Who eats what?
 
     static let dietTitle = "Who eats what?"
@@ -92,6 +113,39 @@ enum SetupText {
 
     static let allergies = "Allergies"
     static let noAllergies = "None"
+
+    // MARK: 04 in Yolk (kbweb js/screens/setup.js yolkDietStep)
+
+    static let yolkHowDoes = "How does"
+    static let yolkEatQuestion = "eat?"
+    static func yolkDietTitle(_ name: String) -> String {
+        name == "You" ? "How do you eat?" : "How does \(name) eat?"
+    }
+    static let yolkSameAs = "Same as"
+    static let yolkWontEat = "Won\u{2019}t eat"
+    static let yolkNext = "Next:"
+    static func yolkNextLabel(_ name: String) -> String { "Next: \(name)" }
+    static let yolkMoreAllergiesHint = "Shows every allergy and a field for others"
+
+    static func yolkSkipPrompt(_ name: String) -> String {
+        name == "You" ? "Add a food you skip" : "Add a food \(name) skips"
+    }
+
+    static func yolkSkipLabel(_ name: String) -> String {
+        name == "You" ? "Foods you won\u{2019}t eat" : "Foods \(name) won\u{2019}t eat"
+    }
+
+    /// The eating style as Yolk's chip says it.
+    static func yolkStyleChip(_ style: EatingStyle) -> String {
+        switch style {
+        case .everything: return "Everything"
+        case .meatLover: return "Meat-lover"
+        case .noRedMeat: return "No red meat"
+        case .pescatarian: return "Pescatarian"
+        case .vegetarian: return "Vegetarian"
+        case .vegan: return "Vegan"
+        }
+    }
 
     // MARK: 04 sheets (2.3.1 and 2.3.2)
 

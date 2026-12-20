@@ -31,8 +31,26 @@ struct WeeknightsSetupView: View {
         }
     }
 
+    /// Pilot: chips. Yolk (design/c-yolk, kbweb 06-setup-time): one white card per answer, full width, the picked one
+    /// on the yolk face with the check.
+    @ViewBuilder private var timeChips: some View {
+        if KBDesign.isYolk {
+            VStack(spacing: PilotSpace.m) {
+                ForEach(HouseRules.weeknightChoices, id: \.self) { minutes in
+                    YolkChoiceRow(title: SetupText.weeknightChoice(minutes),
+                                  isSelected: rules.weeknightMinutes == minutes) {
+                        rules.weeknightMinutes = minutes
+                    }
+                }
+            }
+            .padding(.horizontal, PilotLayout.margin)
+        } else {
+            pilotTimeChips
+        }
+    }
+
     /// 30, 45, 60 minutes or no cap, in `HouseRules.weeknightChoices` order; no cap ("As long as it takes") by default.
-    private var timeChips: some View {
+    private var pilotTimeChips: some View {
         PilotFlowLayout(spacing: PilotSpace.s, lineSpacing: PilotSpace.s) {
             ForEach(HouseRules.weeknightChoices, id: \.self) { minutes in
                 PilotChip(SetupText.weeknightChoice(minutes), isOn: rules.weeknightMinutes == minutes) {

@@ -43,6 +43,9 @@ struct PollHomeCard: View {
         let line: String = status(poll, refresh: defaultsChanges)
         return Button(action: onOpen) {
             HStack(spacing: PilotSpace.m) {
+                if KBDesign.isYolk {
+                    YolkDot(size: 12)                       // yolk.css .poll-row-dot: the poll is on
+                }
                 VStack(alignment: .leading, spacing: PilotSpace.xxs) {
                     Text("Dinner poll")
                         .pilotText(.label)

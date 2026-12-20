@@ -20,6 +20,8 @@ enum TonightText {
     static let findingMore = "Finding more\u{2026}"
     static let writeIdeas = "Write ideas for my fridge"
     static let writingIdeas = "Writing ideas for your fridge\u{2026}"
+    /// Yolk's write card: what the button does, under its label.
+    static let writeIdeasDetail = "Asks the AI for new dishes from what you have."
     static let fromYourFridge = "From your fridge"
     static let nothingToBuy = "Nothing to buy"
     static let scanTheFridge = "Scan the fridge"

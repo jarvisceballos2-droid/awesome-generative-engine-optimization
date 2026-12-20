@@ -5,7 +5,8 @@
 // Scan presents it itself over its cover). It brings its own `[.large]` detent, `.pilotSheet()` and a NavigationStack
 // whose system bar is hidden (1.3); "Check my kitchen brain" (11.4) is pushed inside it.
 //
-// Sections, top to bottom: At the table (opens V4's HouseholdEditorView), House rules, Shopping (CEO round), AI, Reminders and effects,
+// Sections, top to bottom: At the table (opens V4's HouseholdEditorView), House rules, Shopping (CEO round), Design
+// (Yolk or Pilot, switches live), AI, Reminders and effects,
 // Your data, About. Every row writes as it changes, so "Done" or a swipe down saves nothing extra. The plan section and
 // the plans button are gone (KB-20): PlansView is reachable only through the paywall gates, which return early while
 // `Membership.demoAllAccess` is true.
@@ -49,6 +50,9 @@ struct SettingsView: View {
                         SettingsTableSection().padding(.top, 24)
                         SettingsHouseSection().padding(.top, 32)
                         SettingsShoppingSection().padding(.top, 32)
+                        SettingsDesignSection()
+                            .padding(.top, 32)
+                            .id(SettingsScrollStart.design)
                         SettingsAISection(toast: $toast, startKeys: startKeys)
                             .padding(.top, 32)
                             .id(SettingsScrollStart.ai)
@@ -100,5 +104,5 @@ struct SettingsView: View {
 
 /// Where Settings starts scrolled in a DEBUG shot; also the ids of the two places it scrolls to.
 enum SettingsScrollStart: Hashable {
-    case ai, end
+    case design, ai, end
 }

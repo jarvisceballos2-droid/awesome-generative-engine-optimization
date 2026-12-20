@@ -483,30 +483,31 @@ private struct GalleryGlowingOven: View {
     }
 }
 
-/// Whether PilotFont registered Regular, Medium, SemiBold and Bold. Registration reads the font files, so it runs off
-/// the main thread (it happens once per launch; later calls return at once).
+/// Whether PilotFont registered the current design's faces (Figtree for Pilot, Schibsted Grotesk for Yolk).
+/// Registration reads the font files, so it runs off the main thread (once per launch; later calls return at once).
 private struct GalleryFontLine: View {
-    @State private var faces: Set<PilotFont.Face>? = nil
+    @State private var names: Set<String>? = nil
 
     var body: some View {
-        Text(verbatim: Self.sentence(faces))
+        Text(verbatim: Self.sentence(names))
             .pilotText(.metaStrong)
             .foregroundStyle(PilotColor.ink)
             .fixedSize(horizontal: false, vertical: true)
             .task {
-                faces = await Task.detached(priority: .userInitiated) { PilotFont.register() }.value
+                names = await Task.detached(priority: .userInitiated) { PilotFont.register() }.value
             }
     }
 
-    static func sentence(_ faces: Set<PilotFont.Face>?) -> String {
-        guard let faces else { return "Figtree: checking the four faces\u{2026}" }
+    static func sentence(_ names: Set<String>?) -> String {
+        let family = KBDesign.isYolk ? "Schibsted Grotesk" : "Figtree"
         let required = PilotFont.requiredFaces
-        let missing = required.filter { !faces.contains($0) }
-        let name: (PilotFont.Face) -> String = { $0.rawValue.replacingOccurrences(of: "Figtree-", with: "") }
+        guard let names else { return "\(family): checking the \(required.count) faces\u{2026}" }
+        let missing = required.filter { !names.contains($0.postScriptName) }
+        let name: (PilotFont.Face) -> String = { String($0.postScriptName.split(separator: "-").last ?? "") }
         if missing.isEmpty {
-            return "Figtree registered: " + required.map(name).joined(separator: ", ") + " (\(required.count) of \(required.count))."
+            return "\(family) registered: " + required.map(name).joined(separator: ", ") + " (\(required.count) of \(required.count))."
         }
-        return "Figtree: \(required.count - missing.count) of \(required.count) faces registered. Missing: "
+        return "\(family): \(required.count - missing.count) of \(required.count) faces registered. Missing: "
             + missing.map(name).joined(separator: ", ") + ". The system font stands in."
     }
 }

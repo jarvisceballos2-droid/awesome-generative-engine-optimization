@@ -43,12 +43,14 @@ struct GroceryStorePicker: View {
             SectionHeader(StoresText.areaHead, kind: .label, detail: StoresText.areaDetail)
                 .padding(.top, PilotSpace.xxl)
             HStack(spacing: PilotSpace.s) {
-                GroceryPlainField(label: StoresText.cityLabel, placeholder: StoresText.cityPlaceholder, text: $prefs.area)
+                GroceryPlainField(label: StoresText.cityLabel, placeholder: StoresText.cityPlaceholder, text: $prefs.area,
+                                  caption: StoresText.cityLabel)
                     .focused($focus, equals: .city)
                     .textInputAutocapitalization(.words)
                     .submitLabel(.next)
                     .onSubmit { focus = .zip }
-                GroceryPlainField(label: StoresText.zipLabel, placeholder: StoresText.zipPlaceholder, text: zipBinding)
+                GroceryPlainField(label: StoresText.zipLabel, placeholder: StoresText.zipPlaceholder, text: zipBinding,
+                                  caption: StoresText.zipLabel)
                     .focused($focus, equals: .zip)
                     .keyboardType(.numberPad)
                     .frame(width: 112)
@@ -83,21 +85,33 @@ struct GroceryStorePicker: View {
 
 /// The 52 pt surface field (radius 16, 14 at the sides, ink words and caret, an ink 2 placeholder), as the add field
 /// and Settings draw theirs. It grows with large text.
+/// Yolk (kbweb 07-setup-stores): radius 14, 16 at the sides; with `caption`, the field's name sits inside it in
+/// 13 pt ink 2 above the words ("City and state", "ZIP").
 struct GroceryPlainField: View {
     let label: String
     let placeholder: String
     @Binding var text: String
+    var caption: String? = nil
 
     var body: some View {
-        TextField(label, text: $text, prompt: Text(placeholder).foregroundStyle(PilotColor.ink2))
-            .pilotText(.body)
-            .foregroundStyle(PilotColor.ink)
-            .tint(PilotColor.ink)
-            .autocorrectionDisabled()
-            .padding(.horizontal, PilotSpace.s14)
-            .padding(.vertical, PilotSpace.s14)
-            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-            .background(PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface))
+        let yolk = KBDesign.isYolk
+        VStack(alignment: .leading, spacing: 2) {
+            if yolk, let caption {
+                Text(caption)
+                    .font(.pilot(.regular, size: 13, relativeTo: .footnote))
+                    .foregroundStyle(PilotColor.ink2)
+                    .accessibilityHidden(true)
+            }
+            TextField(label, text: $text, prompt: Text(placeholder).foregroundStyle(PilotColor.ink2))
+                .pilotText(.body)
+                .foregroundStyle(PilotColor.ink)
+                .tint(PilotColor.ink)
+                .autocorrectionDisabled()
+        }
+        .padding(.horizontal, yolk ? PilotSpace.l : PilotSpace.s14)
+        .padding(.vertical, yolk && caption != nil ? PilotSpace.m : PilotSpace.s14)
+        .frame(maxWidth: .infinity, minHeight: yolk ? 56 : 52, alignment: .leading)
+        .background(KBFieldFace())
     }
 }
 

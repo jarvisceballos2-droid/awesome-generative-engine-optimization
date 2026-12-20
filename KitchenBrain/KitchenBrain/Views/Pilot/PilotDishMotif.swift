@@ -56,9 +56,25 @@ enum DishTint: String, CaseIterable {
 
 #if canImport(SwiftUI) && canImport(UIKit)
 extension DishTint {
-    /// Tiles are pictures: the same in light and night.
-    var background: Color { Color(uiColor: UIColor(pilotHex: hex.background)) }
-    var deep: Color { Color(uiColor: UIColor(pilotHex: hex.deep)) }
+    /// Tiles are pictures: the same in light and night. Under Yolk the ground is the pale food tint of the same family
+    /// (YolkFoodTint), so a photo fades in over Yolk's paper, never over Pilot's rich tint.
+    var background: Color {
+        KBDesign.isYolk ? yolkTint.field : Color(uiColor: UIColor(pilotHex: hex.background))
+    }
+    var deep: Color { KBDesign.isYolk ? yolkTint.deep : Color(uiColor: UIColor(pilotHex: hex.deep)) }
+
+    /// The Yolk food tint of the same family.
+    var yolkTint: YolkFoodTint {
+        switch self {
+        case .squash: return .squash
+        case .salmon: return .fish
+        case .bean: return .legumes
+        case .herb: return .greens
+        case .tomato: return .tomato
+        case .grain: return .grain
+        case .pantry: return .pantry
+        }
+    }
 }
 #endif
 

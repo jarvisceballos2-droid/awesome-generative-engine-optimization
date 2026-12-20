@@ -29,12 +29,24 @@ struct SettingsTableSection: View {
     var body: some View {
         let members = household.members
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(SettingsText.tableHead, kind: .head)
+            SectionHeader(SettingsText.tableHead, kind: SettingsLook.head)
             Button { showsEditor = true } label: {
                 HStack(spacing: 8) {
-                    PilotFlowLayout(spacing: 6, lineSpacing: 6) {
-                        ForEach(members) { member in
-                            WhoPill(name: member.name, tint: tints[member.id] ?? .honey)
+                    if KBDesign.isYolk {
+                        // kbweb 08-settings: the people as large name tags, 10 apart, with room for their halo.
+                        PilotFlowLayout(spacing: 10, lineSpacing: 10) {
+                            ForEach(members) { member in
+                                YolkNameTag(name: SetupText.yolkDisplayName(member.name),
+                                            tint: tints[member.id] ?? .honey, size: .large)
+                            }
+                        }
+                        .padding(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        PilotFlowLayout(spacing: 6, lineSpacing: 6) {
+                            ForEach(members) { member in
+                                WhoPill(name: member.name, tint: tints[member.id] ?? .honey)
+                            }
                         }
                     }
                     PilotSymbol(.chevronForwardSmall).foregroundStyle(PilotColor.ink2)
@@ -52,6 +64,7 @@ struct SettingsTableSection: View {
                 SettingsValueRow(title: HouseholdText.kindTitle, value: household.kind.label) {
                     householdSheet = .kind
                 }
+                .settingsLeadRow()
                 SettingsValueRow(title: HouseholdText.adminTitle, value: household.admin?.name ?? "") {
                     householdSheet = .admin
                 }
@@ -110,7 +123,7 @@ struct SettingsHouseSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(SettingsText.houseHead, kind: .head)
+            SectionHeader(SettingsText.houseHead, kind: SettingsLook.head)
             switches.padding(.top, PilotSpace.m)        // rows start 12 under a head (design-system 3.19, 3.25)
             valueRows
             neverField
@@ -150,6 +163,7 @@ struct SettingsHouseSection: View {
     private var switches: some View {
         VStack(spacing: 0) {
             SettingsToggleRow(title: SettingsText.kosher, detail: SettingsText.kosherDetail, isOn: $household.rules.kosher)
+                .settingsLeadRow()
             SettingsToggleRow(title: SettingsText.halal, detail: SettingsText.halalDetail, isOn: $household.rules.halal)
             SettingsToggleRow(title: SettingsText.budget, detail: SettingsText.budgetDetail, isOn: $household.rules.budget)
         }

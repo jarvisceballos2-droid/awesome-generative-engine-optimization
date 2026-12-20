@@ -26,7 +26,7 @@ struct ScanMetrics {
 
     static let compactHeight: CGFloat = 300
     /// The photo runs this far under the panel's rounded top: 600 on an 852 pt phone (7.2).
-    static let photoOverlap: CGFloat = PilotRadius.sheet * 2
+    static var photoOverlap: CGFloat { PilotRadius.sheet * 2 }
     /// The quiet button's own side padding (12 in PilotButtons), so a quiet "Stop" lines up with the text above it.
     static let quietInset: CGFloat = PilotSpace.m
 

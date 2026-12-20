@@ -11,16 +11,45 @@
 import SwiftUI
 
 /// The 1 pt `hair` line along the top of a list row (design-system 1.1, 1.11). It fills the width it is given.
+/// Yolk: the first row of a section has none (kbweb 08-settings: lines only between rows), see `settingsLeadRow()`.
 struct SettingsHairline: View {
+    @Environment(\.settingsLeadRow) private var leadRow
+
     var body: some View {
         Rectangle()
-            .fill(PilotColor.hair)
+            .fill(leadRow ? Color.clear : PilotColor.hair)
             .frame(height: PilotLine.hairline)
             .accessibilityHidden(true)
     }
 }
 
+private struct SettingsLeadRowKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The row is the first of its section's list (Yolk draws no line above it).
+    var settingsLeadRow: Bool {
+        get { self[SettingsLeadRowKey.self] }
+        set { self[SettingsLeadRowKey.self] = newValue }
+    }
+}
+
 extension View {
+    /// Marks the first row of a Settings section. Yolk then leaves out its top hair line; Pilot keeps every line.
+    func settingsLeadRow() -> some View {
+        environment(\.settingsLeadRow, KBDesign.isYolk)
+    }
+
+    /// The Settings switch: the system switch in ink for Pilot, Yolk's own switch (YolkSwitchStyle) for Yolk.
+    @ViewBuilder func settingsSwitchStyle() -> some View {
+        if KBDesign.isYolk {
+            toggleStyle(YolkSwitchStyle())
+        } else {
+            tint(PilotColor.ink)
+        }
+    }
+
     /// The hair line along the top of a full-width row that draws its own 20 pt margins (the switch rows and
     /// `EffectsRow`), from margin to margin like the value rows' lines.
     func settingsRowLine() -> some View {
@@ -50,7 +79,7 @@ struct SettingsToggleRow: View {
                 }
             }
         }
-        .tint(PilotColor.ink)
+        .settingsSwitchStyle()
         .padding(.horizontal, PilotLayout.margin)
         .padding(.vertical, 12)
         .frame(minHeight: 64)
@@ -182,7 +211,7 @@ struct SettingsFieldBox<Field: View>: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-            .background(PilotSurface(shape: AnyShape(PilotRadius.shape(PilotRadius.card)), color: PilotColor.surface))
+            .background(KBFieldFace())
     }
 }
 
@@ -196,5 +225,74 @@ struct SettingsNoteLine: View {
             .foregroundStyle(ink ? PilotColor.ink : PilotColor.ink2)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The look of Settings that differs by design.
+enum SettingsLook {
+    /// Section heads: 22/28 in Pilot (design-system 1.8); 17/22 700 in Yolk (kbweb 08-settings, .section-title).
+    static var head: SectionHeader<EmptyView>.Kind { KBDesign.isYolk ? .label : .head }
+}
+
+/// A row that only opens something ("Add food and sample family", "Check my kitchen brain"): `PilotValueRow` in
+/// Pilot, as before; in Yolk the Settings value row, so the first row of a section can leave out its line.
+struct SettingsLinkRow: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        if KBDesign.isYolk {
+            SettingsValueRow(title: title, value: "", action: action)
+        } else {
+            PilotValueRow(title: title, value: "", action: action)
+        }
+    }
+}
+
+/// Yolk's switch (yolk.css .switch): a 51 x 31 track, surface 2 when off; on, the yolk with a 1 pt ink ring inside;
+/// a white 27 pt knob with a soft shadow that slides 20 pt. The whole row toggles it, as the system switch does.
+struct YolkSwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        YolkSwitchBody(configuration: configuration)
+    }
+
+    private struct YolkSwitchBody: View {
+        let configuration: ToggleStyleConfiguration
+        @Environment(\.isEnabled) private var isEnabled
+        @AppStorage(Effects.settingKey) private var effectsOn = true
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            let on = configuration.isOn
+            Button {
+                configuration.isOn.toggle()
+            } label: {
+                HStack(spacing: PilotSpace.m) {
+                    configuration.label
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    ZStack(alignment: on ? .trailing : .leading) {
+                        Capsule()
+                            .fill(on ? YolkPalette.yolk : PilotColor.surface2)
+                            .overlay { if on { Capsule().strokeBorder(YolkPalette.onYolk, lineWidth: 1) } }
+                        Circle()
+                            .fill(Color.white)
+                            .shadow(color: YolkPalette.shadowInk.opacity(0.15), radius: 4, x: 0, y: 3)
+                            .shadow(color: YolkPalette.shadowInk.opacity(0.06), radius: 0.5, x: 0, y: 0)
+                            .frame(width: 27, height: 27)
+                            .padding(2)
+                    }
+                    .frame(width: 51, height: 31)
+                    .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .opacity(isEnabled ? 1 : 0.4)
+            .animation(PilotMotion.gated(.spring(duration: 0.25, bounce: 0.1), effectsOn: effectsOn,
+                                         reduceMotion: reduceMotion), value: on)
+            .accessibilityRepresentation {
+                Toggle(isOn: configuration.$isOn) { configuration.label }
+            }
+        }
     }
 }

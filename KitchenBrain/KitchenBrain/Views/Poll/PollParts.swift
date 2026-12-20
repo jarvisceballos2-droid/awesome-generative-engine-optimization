@@ -186,7 +186,7 @@ extension View {
     }
 }
 
-/// The poll's title (title 28/32, a header) and its meta line 8 below in ink 2 (5.2, 5.5). The engine's question shows
+/// The poll's title (title 28/32, a header; Yolk: display 34/36) and its meta line 8 below in ink 2 (5.2, 5.5). The engine's question shows
 /// as the stills set it, "What do you guys want to eat?" (`PollFlowRules.screenQuestion`). Its last words are held
 /// together (`PollFlowRules.titleText`: "want to eat?"; a run as long as "want to eat tonight?" is 252 pt at the
 /// default size and 306 pt at xxxLarge, inside the 353 pt column); at the accessibility sizes it wraps freely.
@@ -200,7 +200,7 @@ struct PollQuestionHeader: View {
         let asked: String = PollFlowRules.screenQuestion(question)
         VStack(alignment: .leading, spacing: PilotSpace.s) {
             Text(PollFlowRules.titleText(asked, wrapsFreely: typeSize.isAccessibilitySize))
-                .pilotText(.title)
+                .pilotText(KBDesign.isYolk ? .display : .title)      // Yolk: .poll-title 800 34/36
                 .foregroundStyle(PilotColor.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)

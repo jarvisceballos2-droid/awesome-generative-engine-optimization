@@ -33,7 +33,14 @@ extension Freshness {
     }
 
     /// Red for today and past its date, amber for 1 to 3 days, ink after that.
+    /// Yolk: colour marks only the exception, so today and past its date are yolk and everything else is ink.
     var pilotFill: Color {
+        if KBDesign.isYolk {
+            switch self {
+            case .expired, .today: return YolkPalette.yolk
+            case .soon, .fresh, .unknown: return YolkPalette.ink
+            }
+        }
         switch self {
         case .expired, .today: return PilotColor.red
         case .soon: return PilotColor.soon
@@ -60,6 +67,8 @@ extension Freshness {
 struct PilotMeter: View {
     let value: CGFloat                // 0 ... 1
     var tint: Color = PilotColor.ink
+    /// Yolk only: 5 cuts the bar into five 4 pt-gapped segments (the kitchen's freshness meters). 0 is one bar.
+    var segments: Int = 0
 
     @AppStorage(Effects.settingKey) private var effectsOn = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -67,15 +76,44 @@ struct PilotMeter: View {
     var body: some View {
         let v = min(1, max(0, value.isFinite ? value : 0))
         GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(PilotColor.surface2)
-                Capsule().fill(tint).frame(width: geo.size.width * v)
+            if KBDesign.isYolk {
+                yolkBar(width: geo.size.width, value: v)
+            } else {
+                ZStack(alignment: .leading) {
+                    Capsule().fill(PilotColor.surface2)
+                    Capsule().fill(tint).frame(width: geo.size.width * v)
+                }
             }
         }
         .frame(height: 6)
         .animation(PilotMotion.gated(PilotMotion.select, effectsOn: effectsOn, reduceMotion: reduceMotion), value: v)
         .accessibilityElement(children: .ignore)
         .accessibilityValue(Text("\(Int((v * 100).rounded())) percent"))
+    }
+
+    /// Yolk (yolk.css .meter): a hair track and a square fill; a yolk fill (the exception) shows at least one fifth.
+    /// Segmented, the bar is masked into `segments` cells with a 4 pt gap after each; plain, its corners are 3.
+    @ViewBuilder
+    private func yolkBar(width w: CGFloat, value v: CGFloat) -> some View {
+        let lit = tint == YolkPalette.yolk
+        let fill = lit ? max(v, 0.2) : v
+        let bar = ZStack(alignment: .leading) {
+            Rectangle().fill(YolkPalette.hair)
+            Rectangle().fill(tint).frame(width: w * fill)
+        }
+        if segments > 1 {
+            let cell = w / CGFloat(segments)
+            bar.mask {
+                HStack(spacing: 0) {
+                    ForEach(0..<segments, id: \.self) { _ in
+                        Rectangle().frame(width: max(0, cell - 4)).padding(.trailing, min(4, cell))
+                    }
+                }
+                .frame(width: w, alignment: .leading)
+            }
+        } else {
+            bar.clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+        }
     }
 }
 
@@ -85,7 +123,7 @@ struct FreshnessMeter: View {
 
     var body: some View {
         if let f = freshness.pilotFraction {
-            PilotMeter(value: f, tint: freshness.pilotFill).accessibilityHidden(true)
+            PilotMeter(value: f, tint: freshness.pilotFill, segments: KBDesign.isYolk ? 5 : 0).accessibilityHidden(true)
         }
     }
 }
@@ -330,10 +368,15 @@ struct PilotSegmentBar<Value: Hashable>: View {
             }
         }
         .padding(PilotSpace.xs)
-        .background(Capsule().fill(PilotColor.surface))
+        .background(trackShape.fill(PilotColor.surface))
         .sensoryFeedback(trigger: selection) { _, _ in Effects.feedback(.selection) }
         .accessibilityElement(children: .contain)
     }
+
+    private var yolk: Bool { KBDesign.isYolk }
+    /// Pilot: capsules. Yolk: a radius-14 track and radius-11 segments (yolk.css .segments, .seg).
+    private var trackShape: AnyShape { yolk ? AnyShape(RoundedRectangle(cornerRadius: 14, style: .continuous)) : AnyShape(Capsule()) }
+    private var segmentShape: AnyShape { yolk ? AnyShape(RoundedRectangle(cornerRadius: 11, style: .continuous)) : AnyShape(Capsule()) }
 
     private func button(_ segment: Segment) -> some View {
         let on = segment.value == selection
@@ -344,26 +387,31 @@ struct PilotSegmentBar<Value: Hashable>: View {
         } label: {
             HStack(spacing: PilotSpace.s6) {
                 Text(segment.title)
-                    .pilotText(on ? .tag : .chip)
+                    .pilotText(on && !yolk ? .tag : .chip)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 if let count = segment.count {
                     Text("\(count)")
                         .pilotText(.meta)
                         .monospacedDigit()
-                        .foregroundStyle(on ? PilotColor.onInk.opacity(0.72) : PilotColor.ink2)
+                        .foregroundStyle(on ? (yolk ? YolkPalette.onYolk : PilotColor.onInk.opacity(0.72)) : PilotColor.ink2)
                 }
             }
-            .foregroundStyle(on ? PilotColor.onInk : PilotColor.ink)
+            .foregroundStyle(on ? (yolk ? YolkPalette.onYolk : PilotColor.onInk) : PilotColor.ink)
             .frame(maxWidth: .infinity, minHeight: 40)
             .background {
                 if on {
-                    Capsule()
-                        .fill(PilotColor.ink)
-                        .matchedGeometryEffect(id: "pilotSegment", in: space)
+                    if yolk {
+                        YolkSelectedFace(shape: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .matchedGeometryEffect(id: "pilotSegment", in: space)
+                    } else {
+                        Capsule()
+                            .fill(PilotColor.ink)
+                            .matchedGeometryEffect(id: "pilotSegment", in: space)
+                    }
                 }
             }
-            .contentShape(Capsule())
+            .contentShape(segmentShape)
         }
         .buttonStyle(PilotStillPressStyle())
         .accessibilityLabel(Text(segment.spoken ?? segment.title))

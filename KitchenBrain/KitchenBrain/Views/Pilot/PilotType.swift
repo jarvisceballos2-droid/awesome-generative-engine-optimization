@@ -12,7 +12,17 @@ import UIKit
 enum PilotTextStyle: CaseIterable {
     case display, title, head, label, body, meta, metaStrong, tag, chip, tagSmall, caption, count, say, tab, tabOn
 
+    /// Pilot: 600 for everything set strong, 400 for reading, 500 tabs. Yolk (css/yolk.css): 800 headlines (display,
+    /// title, head, the poll count), 700 names, keys, labels and the active tab, 500 chips and tabs, 400 body.
     var face: PilotFont.Face {
+        if KBDesign.isYolk {
+            switch self {
+            case .display, .title, .head, .count: return .extraBold
+            case .label, .metaStrong, .tag, .tagSmall, .tabOn: return .bold
+            case .chip, .tab: return .medium
+            case .body, .meta, .caption, .say: return .regular
+            }
+        }
         switch self {
         case .body, .meta, .chip, .caption, .say: return .regular
         case .tab: return .medium
@@ -28,25 +38,38 @@ enum PilotTextStyle: CaseIterable {
         case .label, .body, .say: return 17
         case .meta, .metaStrong, .tag, .chip, .caption: return 15
         case .tagSmall: return 13
-        case .tab, .tabOn: return 11
+        case .tab, .tabOn: return KBDesign.isYolk ? 12 : 11       // Yolk's tab bar is words only, 12/16
         }
     }
 
     var lineHeight: CGFloat {
+        let yolk = KBDesign.isYolk
         switch self {
-        case .display: return 40
-        case .title, .count: return 32
+        case .display: return yolk ? 36 : 40                    // Yolk: 800, line 36
+        case .title, .count: return yolk ? 30 : 32              // Yolk: 800, line 30
         case .head: return 28
         case .label, .say: return 22
         case .body: return 24
         case .meta, .metaStrong, .tag, .chip: return 20
         case .caption: return 18
         case .tagSmall: return 16
-        case .tab, .tabOn: return 13
+        case .tab, .tabOn: return KBDesign.isYolk ? 16 : 13
         }
     }
 
+    /// Pilot: fixed points. Yolk: its em values at the style's size (display -0.03 em, title -0.025, head -0.02,
+    /// names and keys -0.01, everything else the body's -0.005; tabs 0).
     var tracking: CGFloat {
+        if KBDesign.isYolk {
+            switch self {
+            case .display: return -0.03 * size
+            case .title, .count: return -0.025 * size
+            case .head: return -0.02 * size
+            case .label, .metaStrong, .tag, .tagSmall: return -0.01 * size
+            case .tab, .tabOn: return 0
+            default: return -0.005 * size
+            }
+        }
         switch self {
         case .display: return -0.6
         case .title: return -0.4
@@ -77,8 +100,12 @@ enum PilotTextStyle: CaseIterable {
     /// Figtree's natural line is 1.2 x size (ascender 950, descender 250, gap 0). The CSS line height is kept with
     /// lineSpacing between lines and half the difference above and below one line. lineSpacing cannot go negative,
     /// so wrapped display and title lines sit 0.8 and 1.6 pt looser than the CSS (accepted, DECISION 1.8).
-    var lineSpacing: CGFloat { max(0, lineHeight - size * 1.2) }
-    var verticalPadding: CGFloat { (lineHeight - size * 1.2) / 2 }
+    /// Schibsted Grotesk's natural line is 1.234 x size (hhea 2000 + 528 on 2048 units).
+    var lineSpacing: CGFloat { max(0, lineHeight - size * PilotTextStyle.naturalLine) }
+    var verticalPadding: CGFloat { (lineHeight - size * PilotTextStyle.naturalLine) / 2 }
+
+    /// The current family's natural line height as a multiple of the size.
+    static var naturalLine: CGFloat { KBDesign.isYolk ? 2528.0 / 2048.0 : 1.2 }
 
     func font(legibilityWeight: LegibilityWeight?) -> Font {
         let f = face.resolved(for: legibilityWeight)   // Bold Text: 400 -> 600, 500/600 -> 700

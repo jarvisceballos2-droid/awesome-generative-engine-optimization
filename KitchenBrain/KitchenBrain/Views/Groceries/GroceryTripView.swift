@@ -126,11 +126,19 @@ struct GroceryTripView: View {
                               onCheckAgain: checkAgain)
 
             if let headline = GroceryTripText.headline(recommendation, itemCount: count) {
-                SectionHeader(GroceryTripText.whereHead, kind: .head)
-                    .padding(.top, PilotSpace.xl)
-                GroceryTripAdvice(headline: headline,
-                                  subline: GroceryTripText.subline(report))
-                    .padding(.top, PilotSpace.m)
+                if KBDesign.isYolk {
+                    // Yolk (kbweb 07-trip-prices): "Where to go" is the card's own kicker.
+                    GroceryTripAdvice(headline: headline,
+                                      subline: GroceryTripText.subline(report),
+                                      kicker: GroceryTripText.whereHead)
+                        .padding(.top, PilotSpace.xl)
+                } else {
+                    SectionHeader(GroceryTripText.whereHead, kind: .head)
+                        .padding(.top, PilotSpace.xl)
+                    GroceryTripAdvice(headline: headline,
+                                      subline: GroceryTripText.subline(report))
+                        .padding(.top, PilotSpace.m)
+                }
                 planChoice(recommendation)
                 planList(report, plan: plan(report))
                     .padding(.top, PilotSpace.l)

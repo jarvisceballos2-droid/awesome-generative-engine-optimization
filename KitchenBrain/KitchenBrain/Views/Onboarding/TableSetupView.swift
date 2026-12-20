@@ -30,6 +30,8 @@ struct TableSetupView: View {
     @State private var showsAlert = false
     @State private var draft = ""
     @State private var scrollToAdd = 0
+    /// Yolk: the person whose name tag was tapped (their menu is up).
+    @State private var menuFor: UUID?
     @AppStorage(Effects.settingKey) private var effectsOn = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -47,6 +49,14 @@ struct TableSetupView: View {
     }
 
     var body: some View {
+        if KBDesign.isYolk {
+            yolkBody
+        } else {
+            pilotBody
+        }
+    }
+
+    private var pilotBody: some View {
         ScrollViewReader { proxy in
             SetupPage(bar: bar, key: keyTitle, onKey: next) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -75,6 +85,113 @@ struct TableSetupView: View {
         .onChange(of: household.members.map(\.id)) { _, _ in
             let fresh = SetupRules.tints(household)
             if fresh != tints { tints = fresh }
+        }
+    }
+
+    // MARK: Yolk (design/c-yolk 03, kbweb js/screens/setup.js yolkTableStep)
+
+    /// Compact rows, one per person: their name tag in their food colour, and an inline Kid / Teen / Adult / 65+
+    /// segment (the Kid slot shows Baby or Toddler for someone that young), a hair line under each row. A tap on a
+    /// name offers Rename (or "Add your name" for the cook still called "Me"), A baby, A toddler and Remove. Then the
+    /// small secondary key "Add someone".
+    private var yolkBody: some View {
+        ScrollViewReader { proxy in
+            SetupPage(bar: bar, key: yolkKeyTitle, onKey: next) {
+                VStack(alignment: .leading, spacing: 0) {
+                    SetupHeading(title: SetupText.tableTitle, subtitle: yolkSubtitle)
+                    VStack(spacing: 0) {
+                        ForEach(household.members) { member in
+                            YolkTableRow(member: member,
+                                         isCook: member.id == household.members.first?.id,
+                                         tint: tints[member.id] ?? .honey,
+                                         onName: { menuFor = member.id },
+                                         onStage: { stage in SetupRules.setStage(stage, of: member.id, in: &household) })
+                                .transition(.opacity)
+                        }
+                    }
+                    .padding(.top, PilotSpace.l)
+                    .padding(.horizontal, PilotLayout.margin)
+                    Button(SetupText.addSomeone) { startAdd() }
+                        .buttonStyle(YolkSmallSecondaryStyle())
+                        .padding(.top, PilotSpace.margin)
+                        .padding(.horizontal, PilotLayout.margin)
+                        .id(Self.addAnchor)
+                }
+            }
+            .onChange(of: scrollToAdd) { _, _ in
+                withAnimation(cardMotion) { proxy.scrollTo(Self.addAnchor, anchor: .bottom) }
+            }
+        }
+        .alert(alertTitle, isPresented: $showsAlert) {
+            alertActions
+        } message: {
+            if isAdding { Text(SetupText.addMessage) }
+        }
+        .confirmationDialog(menuTitle, isPresented: menuShown, titleVisibility: .visible) {
+            yolkMenu
+        } message: {
+            Text(menuMessage)
+        }
+        .onAppear {
+            let fresh = SetupRules.tints(household)
+            if fresh != tints { tints = fresh }
+        }
+        .onChange(of: household.members.map(\.id)) { _, _ in
+            let fresh = SetupRules.tints(household)
+            if fresh != tints { tints = fresh }
+        }
+    }
+
+    private var yolkSubtitle: String {
+        switch mode {
+        case .firstRun: return SetupText.yolkTableSubtitle
+        case .editor: return SetupText.yolkTableEditSubtitle
+        }
+    }
+
+    private var yolkKeyTitle: String {
+        switch mode {
+        case .firstRun: return SetupText.yolkTableKey
+        case .editor: return SetupText.dietKey
+        }
+    }
+
+    private var menuMember: HouseholdMember? {
+        guard let menuFor else { return nil }
+        return household.members.first { $0.id == menuFor }
+    }
+
+    private var menuShown: Binding<Bool> {
+        Binding(get: { menuFor != nil }, set: { if !$0 { menuFor = nil } })
+    }
+
+    private var menuTitle: Text {
+        Text(menuMember.map { SetupText.yolkDisplayName($0.name) } ?? "")
+    }
+
+    private var menuMessage: String {
+        guard let member = menuMember else { return "" }
+        return SetupRules.detail(for: member, isCook: member.id == household.members.first?.id)
+    }
+
+    /// The name tag's menu (setup.js personMenu): rename, the two youngest stages, remove.
+    @ViewBuilder private var yolkMenu: some View {
+        if let member = menuMember {
+            let isCook = member.id == household.members.first?.id
+            let unnamed = isCook && SetupRules.isUnnamedCook(member.name)
+            Button(unnamed ? SetupText.addYourName : SetupText.rename) {
+                startRename(member, isCook: isCook)
+            }
+            if member.stage != .baby {
+                Button(SetupText.yolkBabyChoice) { SetupRules.setStage(.baby, of: member.id, in: &household) }
+            }
+            if member.stage != .toddler {
+                Button(SetupText.yolkToddlerChoice) { SetupRules.setStage(.toddler, of: member.id, in: &household) }
+            }
+            if SetupRules.canRemove(member.id, from: household) {
+                Button(SetupText.remove, role: .destructive) { remove(member.id) }
+            }
+            Button(SetupText.cancel, role: .cancel) {}
         }
     }
 
@@ -411,5 +528,47 @@ private struct TableGridLayout: Layout {
             y += height
         }
         return frames
+    }
+}
+
+// MARK: - Yolk's person row
+
+/// One person on Yolk's 03 (yolk.css .yk-person-row): at least 76 tall, a hair line under it; the name tag (large,
+/// at most 40% of the row, the name cut with an ellipsis) leading, the life-stage segment trailing. The cook still
+/// called "Me" shows as "You".
+private struct YolkTableRow: View {
+    let member: HouseholdMember
+    let isCook: Bool
+    let tint: PersonTint
+    let onName: () -> Void
+    let onStage: (LifeStage) -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: PilotSpace.m))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: PilotSpace.m))
+        layout {
+            Button(action: onName) {
+                YolkNameTag(name: SetupText.yolkDisplayName(member.name), tint: tint, size: .large)
+            }
+            .buttonStyle(TintPressStyle(shape: AnyShape(RoundedRectangle(cornerRadius: 8, style: .continuous))))
+            .accessibilityLabel(Text(SetupText.yolkDisplayName(member.name)))
+            .accessibilityHint(Text(SetupText.yolkNameHint))
+            .layoutPriority(0)
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+            YolkSegments(items: SetupText.yolkStages(for: member.stage), selected: member.stage,
+                         title: { $0.label },
+                         accessibilityLabel: SetupText.question(SetupText.yolkDisplayName(member.name)),
+                         onPick: onStage)
+                .fixedSize()
+                .layoutPriority(1)
+        }
+        .padding(.vertical, PilotSpace.m)
+        .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(PilotColor.hair).frame(height: PilotLine.hairline).accessibilityHidden(true)
+        }
     }
 }

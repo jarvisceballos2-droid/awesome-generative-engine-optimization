@@ -71,8 +71,9 @@ struct PollVoteView: View {
 
     var body: some View {
         let poll: DinnerPoll? = self.poll
+        let yolk: Bool = KBDesign.isYolk
         VStack(spacing: 0) {
-            PilotNavBar(.asking(name: look.cookName, tint: look.cookTint, onClose: { close() }))
+            askingBar
                 .accessibilityRepresentation { askingBarForVoiceOver }
             ZStack {
                 if let poll {
@@ -89,12 +90,21 @@ struct PollVoteView: View {
             }
         }
         .background { PollVoteWidthReader { pageWidth = $0 } }
-        .background(PilotColor.canvas)
+        .background { (yolk ? YolkTurn.ground(look.person(voter).tint) : PilotColor.canvas).ignoresSafeArea() }
         .pilotSheet(showsIndicator: false)
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { commitHeld() }
         }
         .task(id: voter) { await focusTurnLine() }
+    }
+
+    /// Pilot: V0's asking bar on the canvas. Yolk (35-vote): the same bar in white on the person's colour.
+    @ViewBuilder private var askingBar: some View {
+        if KBDesign.isYolk {
+            YolkAskingBar(name: look.cookName, tint: look.cookTint, onClose: { close() })
+        } else {
+            PilotNavBar(.asking(name: look.cookName, tint: look.cookTint, onClose: { close() }))
+        }
     }
 
     // MARK: The page
@@ -108,18 +118,30 @@ struct PollVoteView: View {
                 header(poll)
                     .padding(.horizontal, PilotLayout.margin)
                     .padding(.top, PilotLayout.contentTopUnderBar)
-                VStack(spacing: PilotSpace.s10) {
+                VStack(spacing: KBDesign.isYolk ? PilotSpace.m : PilotSpace.s10) {
                     ForEach(poll.options) { option in
                         card(option, poll: poll, shown: shown)
                     }
                 }
                 .padding(.horizontal, PilotLayout.margin)
-                .padding(.top, PilotSpace.margin)
-                SectionHeader("Or just say", kind: .label)
-                    .padding(.top, PilotSpace.s22)
-                quickAnswers(shown: shown)
-                    .padding(.horizontal, PilotLayout.margin)
-                    .padding(.top, PilotSpace.s10)
+                .padding(.top, KBDesign.isYolk ? PilotSpace.xl : PilotSpace.margin)
+                if KBDesign.isYolk {
+                    Text("Or just say")
+                        .pilotText(.label)
+                        .foregroundStyle(Color.white)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.horizontal, PilotLayout.margin)
+                        .padding(.top, PilotSpace.xxl)
+                    yolkQuickAnswers(shown: shown)
+                        .padding(.horizontal, PilotLayout.margin)
+                        .padding(.top, PilotSpace.m)
+                } else {
+                    SectionHeader("Or just say", kind: .label)
+                        .padding(.top, PilotSpace.s22)
+                    quickAnswers(shown: shown)
+                        .padding(.horizontal, PilotLayout.margin)
+                        .padding(.top, PilotSpace.s10)
+                }
             }
             .padding(.bottom, PilotSpace.xl)
         }
@@ -129,17 +151,41 @@ struct PollVoteView: View {
     /// sizes, as on 06). The still has no turn line under it, so the person holding the phone reads their name in the
     /// footer until they choose ("Your turn, Mateo. Elena sees your answer."), and VoiceOver hears "Your turn,
     /// Mateo." first on this title, where focus moves at the start of each turn (DECISION 5.3, open question 15).
-    private func header(_ poll: DinnerPoll) -> some View {
+    @ViewBuilder private func header(_ poll: DinnerPoll) -> some View {
         let question: String = PollFlowRules.screenQuestion(poll.question)
         let spoken: String = PollVoteRules.turnLine(look.name(voter)) + " " + question
-        return Text(PollFlowRules.titleText(question, wrapsFreely: typeSize.isAccessibilitySize))
-            .pilotText(.title)
-            .foregroundStyle(PilotColor.ink)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityLabel(Text(spoken))
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityFocused($turnLineFocused)
+        if KBDesign.isYolk {
+            yolkHeader(question: question, spoken: spoken)
+        } else {
+            Text(PollFlowRules.titleText(question, wrapsFreely: typeSize.isAccessibilitySize))
+                .pilotText(.title)
+                .foregroundStyle(PilotColor.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityLabel(Text(spoken))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($turnLineFocused)
+        }
+    }
+
+    /// Yolk (35-vote): "Your turn, Sam." (display 34/36, white) and the question 8 below in white at 86%. One header
+    /// for VoiceOver, where focus lands at the start of each turn.
+    private func yolkHeader(question: String, spoken: String) -> some View {
+        VStack(alignment: .leading, spacing: PilotSpace.s) {
+            Text(PollVoteRules.turnLine(look.name(voter)))
+                .pilotText(.display)
+                .foregroundStyle(Color.white)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(question)
+                .pilotText(.body)
+                .foregroundStyle(YolkTurn.soft)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(spoken))
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityFocused($turnLineFocused)
     }
 
     /// One option's vote card: the short title, this voter's note, the other voters (the cook left out), and, when it
@@ -152,14 +198,26 @@ struct PollVoteView: View {
         let others: [PersonRef] = PollFlowRules.dishVoters(poll, optionID: option.id, excluding: [voter])
             .map { look.person($0) }
         let pills: [Double] = others.map { Double(textWidth($0.name, style: .tag)) + 20 }     // WhoPill: 10 a side
-        let room: Double = PollVoteRules.noteRoom(pageWidth: Double(pageWidth), pillWidths: pills)
+        // Yolk's card: the note has its own line beside the 108 pt dish (16 gap, 44 trailing), the pills under it.
+        let room: Double = KBDesign.isYolk
+            ? Double(pageWidth) - 2 * Double(PilotLayout.margin) - 168
+            : PollVoteRules.noteRoom(pageWidth: Double(pageWidth), pillWidths: pills)
         let noteText: String = PollVoteRules.note(
             fit: option.fit.fit(for: voter), eating: look.member(voter)?.eating, meatless: look.isMeatless(option),
             ingredients: option.dish.ingredients, fits: { Double(textWidth($0, style: .meta)) <= room - 1 })
-        return VoteCard(title: DishText.split(option.dish.title).short, note: noteText, media: look.media(option),
-                        voters: others, me: look.person(voter), isMine: mine, burst: burst(option, poll: poll),
-                        placeholder: look.placeholder(option)) {
-            choose(PollAnswer.dish(option.id))
+        return Group {
+            if KBDesign.isYolk {
+                YolkVoteCard(title: DishText.split(option.dish.title).short, note: noteText, media: look.media(option),
+                             voters: others, isMine: mine, placeholder: look.placeholder(option)) {
+                    choose(PollAnswer.dish(option.id))
+                }
+            } else {
+                VoteCard(title: DishText.split(option.dish.title).short, note: noteText, media: look.media(option),
+                         voters: others, me: look.person(voter), isMine: mine, burst: burst(option, poll: poll),
+                         placeholder: look.placeholder(option)) {
+                    choose(PollAnswer.dish(option.id))
+                }
+            }
         }
         .accessibilityHint(Text("Double-tap to vote."))
     }
@@ -193,6 +251,21 @@ struct PollVoteView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// Yolk (35-vote): the quick answers as three tiles in a row, 10 apart (yolk.css .vote-sheet .quick-chips).
+    /// "Anything" shows only while it is this person's answer: picking a dish already says it.
+    private func yolkQuickAnswers(shown: PollAnswer?) -> some View {
+        let kinds: [PollAnswer.Kind] = PollAnswer.Kind.pilotQuickAnswers.filter { $0 != .anything || shown?.kind == .anything }
+        let columns: [GridItem] = Array(repeating: GridItem(.flexible(), spacing: PilotSpace.s10), count: 3)
+        return LazyVGrid(columns: columns, alignment: .leading, spacing: PilotSpace.s10) {
+            ForEach(kinds, id: \.self) { kind in
+                YolkQuickTile(kind: kind, isOn: shown?.kind == kind) {
+                    choose(PollAnswer(kind: kind))
+                }
+            }
+        }
+        .padding(.bottom, 3)                              // the chosen tile's lip
+    }
+
     // MARK: The footer
 
     /// The pinned line, then 10 below the key: "Pass to <next>" while someone else waits, else "Pass back to <cook>".
@@ -201,7 +274,11 @@ struct PollVoteView: View {
         let shown: PollAnswer? = PollVoteRules.shownAnswer(held: held, poll: poll, voter: voter)
         let title: String = PollVoteRules.keyTitle(poll: poll, voter: voter, household: look.household,
                                                    cookName: look.cookName)
-        return PinnedFooter(lead: .metaLine) {
+        let waiting: Bool = shown == nil && poll.status == .open
+        if KBDesign.isYolk {
+            return AnyView(yolkFooter(line: footerLine(poll, shown: shown), title: title, waiting: waiting))
+        }
+        return AnyView(PinnedFooter(lead: .metaLine) {
             VStack(spacing: PilotSpace.s10) {
                 Text(footerLine(poll, shown: shown))
                     .pilotText(.meta)
@@ -211,9 +288,32 @@ struct PollVoteView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Button(title) { pass() }
                     .buttonStyle(.pilotKey)
-                    .disabled(shown == nil && poll.status == .open)
+                    .disabled(waiting)
             }
+        })
+    }
+
+    /// Yolk's pinned footer on the turn colour: a 14% white hairline, the line centred in white at 86%, then the ink
+    /// key 10 below ("Pick one above" stays flat until a choice; yolk.css .vote-sheet .key-primary).
+    private func yolkFooter(line: String, title: String, waiting: Bool) -> some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(YolkTurn.line).frame(height: PilotLine.hairline).accessibilityHidden(true)
+            VStack(spacing: PilotSpace.m) {
+                Text(line)
+                    .pilotText(.meta)
+                    .foregroundStyle(YolkTurn.soft)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(title) { pass() }
+                    .buttonStyle(YolkTurnKeyStyle())
+                    .disabled(waiting)
+            }
+            .padding(.top, PilotSpace.m)
+            .padding(.horizontal, PilotLayout.margin)
+            .padding(.bottom, 12)
         }
+        .background { YolkTurn.ground(look.person(voter).tint).ignoresSafeArea(edges: .bottom) }
     }
 
     /// The pinned line; until this person chooses it carries their name ("Your turn, Mateo. Elena sees your answer.").

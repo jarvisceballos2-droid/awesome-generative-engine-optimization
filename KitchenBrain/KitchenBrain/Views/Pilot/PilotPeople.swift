@@ -61,6 +61,7 @@ struct PersonCard<Asking: View>: View {
                 .accessibilityAddTraits(isAsking ? .isHeader : [])
             Text(detail)
                 .pilotText(.meta)
+                .opacity(KBDesign.isYolk ? 0.88 : 1)                // Yolk: white words on the food, the detail softer
                 .padding(.top, 4)
             if isAsking {
                 asking.padding(.top, 12)
@@ -79,6 +80,9 @@ struct PersonCard<Asking: View>: View {
             }
         }
         .background(PilotRadius.shape(PilotRadius.card).fill(tint.tint))
+        .background {
+            if KBDesign.isYolk { Color.clear.pilotShadow(.e1, in: PilotRadius.shape(PilotRadius.card), fill: tint.tint) }
+        }
     }
 }
 
@@ -94,20 +98,41 @@ struct PersonPill: View {
     var ringNamespace: Namespace.ID? = nil
     let action: () -> Void
 
+    /// Yolk: a radius-8 tag in the person's food colour, white words; selected, it takes the yolk face, the ink ring and
+    /// the lip, with ink words (yolk.css .who-pill.lg, .sel).
+    private var shape: AnyShape {
+        KBDesign.isYolk ? AnyShape(RoundedRectangle(cornerRadius: 8, style: .continuous)) : AnyShape(Capsule())
+    }
+
     var body: some View {
         Button(action: action) {
             Text(name)
                 .pilotText(.tag)
                 .lineLimit(1)
-                .foregroundStyle(tint.deep)
+                .foregroundStyle(KBDesign.isYolk && isSelected ? YolkPalette.onYolk : tint.deep)
                 .padding(.horizontal, 14)
                 .frame(minHeight: PilotLayout.minTarget)
-                .background(Capsule().fill(tint.tint))
-                .overlay { ring }
+                .background {
+                    if KBDesign.isYolk && isSelected {
+                        yolkFace
+                    } else {
+                        shape.fill(tint.tint)
+                    }
+                }
+                .overlay { if !KBDesign.isYolk { ring } }
         }
-        .buttonStyle(TintPressStyle(shape: AnyShape(Capsule())))
+        .buttonStyle(TintPressStyle(shape: shape))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .sensoryFeedback(trigger: isSelected) { _, new in new ? Effects.feedback(.selection) : nil }
+    }
+
+    @ViewBuilder private var yolkFace: some View {
+        let face = YolkSelectedFace(shape: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        if let ns = ringNamespace {
+            face.matchedGeometryEffect(id: "pilot.personRing", in: ns)
+        } else {
+            face
+        }
     }
 
     @ViewBuilder private var ring: some View {
@@ -138,8 +163,19 @@ struct WhoPill: View {
         }
         .foregroundStyle(tint.deep)
         .padding(.horizontal, 10)
-        .frame(minHeight: 28)
-        .background(Capsule().fill(tint.tint))
+        .frame(minHeight: KBDesign.isYolk ? 32 : 28)
+        .background {
+            if KBDesign.isYolk {
+                // yolk.css .who-pill: 32 tall, radius 8, the food colour inside a 2.5 pt canvas halo.
+                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(tint.tint)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 9.25, style: .continuous)
+                            .stroke(PilotColor.canvas, lineWidth: 2.5).padding(-1.25)
+                    }
+            } else {
+                Capsule().fill(tint.tint)
+            }
+        }
         .scaleEffect(savedPlate ? 1.14 : 1)
         .opacity(savedPlate ? 0.75 : 1)
         .accessibilityHidden(true)

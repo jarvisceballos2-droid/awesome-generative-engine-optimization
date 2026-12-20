@@ -56,7 +56,20 @@ struct PilotTabBar: View {
             }
     }
 
+    @ViewBuilder
     private func item(_ tab: AppTab, on: Bool) -> some View {
+        if KBDesign.isYolk {
+            // Yolk: words only, 12/16, ink 3 at 500, the active tab ink at 700, centred in the bar (yolk.css .tabs).
+            Text(tab.title).pilotText(on ? .tabOn : .tab).lineLimit(1)
+                .foregroundStyle(on ? PilotColor.ink : PilotColor.ink3)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .contentShape(Rectangle())
+        } else {
+            pilotItem(tab, on: on)
+        }
+    }
+
+    private func pilotItem(_ tab: AppTab, on: Bool) -> some View {
         VStack(spacing: 3) {
             PilotSymbol(Self.icon(tab, on: on))
             Text(tab.title).pilotText(on ? .tabOn : .tab).lineLimit(1)
@@ -113,12 +126,18 @@ struct StepBars: View {
         HStack(spacing: 4) {
             ForEach(1...max(total, 1), id: \.self) { i in
                 RoundedRectangle(cornerRadius: PilotRadius.bar)
-                    .fill(i <= current ? PilotColor.ink : PilotColor.surface2)
+                    .fill(fill(i))
                     .frame(width: 20, height: 4)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Step \(current) of \(total)"))
+    }
+
+    /// Done steps in ink; Yolk lights the current one in yolk.
+    private func fill(_ i: Int) -> Color {
+        if KBDesign.isYolk && i == current { return YolkPalette.yolk }
+        return i <= current ? PilotColor.ink : PilotColor.surface2
     }
 }
 
@@ -175,7 +194,7 @@ struct PilotNavBar<Trailing: View>: View {
 
     private func flowEdges(onSkip: (() -> Void)?) -> some View {
         HStack {
-            OvenMark().frame(width: 28).padding(.leading, PilotLayout.margin)
+            KBHeaderMark().padding(.leading, PilotLayout.margin)
             Spacer()
             if let onSkip {
                 Button("Skip", action: onSkip)
@@ -211,7 +230,7 @@ struct PilotNavBar<Trailing: View>: View {
 
     private func askingEdges(onClose: @escaping () -> Void) -> some View {
         HStack {
-            OvenMark().frame(width: 28).padding(.leading, PilotLayout.margin)
+            KBHeaderMark().padding(.leading, PilotLayout.margin)
             Spacer()
             PilotIconButton(.close, label: "Close", action: onClose).padding(.trailing, 8)
         }
@@ -309,6 +328,11 @@ struct PilotToastItem: Identifiable, Equatable {
 struct PilotToast: View {
     let item: PilotToastItem
 
+    /// A capsule in Pilot; Yolk's toast is a radius-14 slab (yolk.css .toast).
+    private var toastShape: AnyShape {
+        KBDesign.isYolk ? AnyShape(RoundedRectangle(cornerRadius: 14, style: .continuous)) : AnyShape(Capsule())
+    }
+
     var body: some View {
         let hasAction = item.actionTitle != nil && item.action != nil
         // The 8 pt gap is the symbol's only; the action's own 12 pt leading padding is its whole gap from the words.
@@ -326,14 +350,15 @@ struct PilotToast: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(DimOnPressStyle())
+                .foregroundStyle(KBDesign.isYolk ? YolkPalette.yolk : PilotColor.onInk)
             }
         }
         .foregroundStyle(PilotColor.onInk)
         .padding(.leading, item.icon == nil ? 16 : 12)
         .padding(.trailing, hasAction ? 0 : 16)
         .frame(minHeight: PilotLayout.minTarget)
-        .background(Capsule().fill(PilotColor.ink))
-        .pilotShadow(.toast, in: Capsule(), fill: PilotColor.ink)
+        .background(toastShape.fill(PilotColor.ink))
+        .pilotShadow(KBDesign.isYolk ? .e3 : .toast, in: toastShape, fill: PilotColor.ink)
         .accessibilityElement(children: .combine)
     }
 }
