@@ -123,6 +123,17 @@ struct YolkKeyFace: View {
     /// How far the face goes down when pressed.
     static func travel(pressed: Bool, small: Bool = false) -> CGFloat { pressed ? lip(small: small) - 1 : 0 }
 
+    /// The face's fill. At rest it carries only the top highlight: a second inner shadow in a clear colour made
+    /// the whole face draw clear on the simulator (a white key with white words).
+    private static func face(pressed: Bool) -> AnyShapeStyle {
+        if pressed {
+            return AnyShapeStyle(YolkPalette.keyPressed
+                .shadow(.inner(color: PilotColor.keyHighlight.opacity(0.5), radius: 0, x: 0, y: 1))
+                .shadow(.inner(color: Color.black.opacity(0.35), radius: 2, x: 0, y: 2)))
+        }
+        return AnyShapeStyle(PilotColor.keyFace.shadow(.inner(color: PilotColor.keyHighlight, radius: 0, x: 0, y: 1)))
+    }
+
     var body: some View {
         let lip = Self.lip(small: small)
         ZStack {
@@ -131,9 +142,7 @@ struct YolkKeyFace: View {
                 .pilotShadowLayer(.keyRest, 1, amount: pressed ? 0 : (small ? 0.6 : 1))
             shape.fill(PilotColor.keyLip).offset(y: pressed ? 1 : lip)
                 .pilotShadowLayer(pressed ? .keyPressed : .keyRest, 0, amount: small && !pressed ? 0.8 : 1)
-            shape.fill((pressed ? YolkPalette.keyPressed : PilotColor.keyFace)
-                .shadow(.inner(color: PilotColor.keyHighlight.opacity(pressed ? 0.5 : 1), radius: 0, x: 0, y: 1))
-                .shadow(.inner(color: Color.black.opacity(pressed ? 0.35 : 0), radius: 2, x: 0, y: 2)))
+            shape.fill(Self.face(pressed: pressed))
                 .offset(y: Self.travel(pressed: pressed, small: small))
         }
     }
@@ -153,8 +162,10 @@ struct YolkSecondaryFace: View {
             shape.fill(YolkPalette.secondaryLip).offset(y: pressed ? 1 : lip)
                 .shadow(color: YolkPalette.shadowInk.opacity(pressed ? 0 : 0.05), radius: 11, x: 0, y: 12)
                 .shadow(color: YolkPalette.shadowInk.opacity(pressed ? 0 : 0.06), radius: 5, x: 0, y: 6)
-            shape.fill(PilotColor.canvas.shadow(.inner(color: YolkPalette.shadowInk.opacity(pressed ? 0.08 : 0),
-                                                        radius: 1.5, x: 0, y: 2)))
+            shape.fill(pressed
+                       ? AnyShapeStyle(PilotColor.canvas.shadow(.inner(color: YolkPalette.shadowInk.opacity(0.08),
+                                                                      radius: 1.5, x: 0, y: 2)))
+                       : AnyShapeStyle(PilotColor.canvas))
                 .overlay { shape.strokeBorder(pressed ? YolkPalette.secondaryLipPressed : YolkPalette.secondaryLip,
                                               lineWidth: 1.5) }
                 .offset(y: travel)
