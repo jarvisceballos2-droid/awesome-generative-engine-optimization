@@ -53,7 +53,7 @@ enum KBDesign: String, CaseIterable, Identifiable {
 
     static var isYolk: Bool { current == .yolk }
 
-    /// Saves `design` and makes it current. KBDesignRoot watches the saved value and re-renders the whole app, so
+    /// Saves `design` and makes it current. KBDesignRoot hears `didChange` and re-renders the whole app, so
     /// nothing needs a relaunch. The tab on screen and an open Settings sheet come back after the re-render.
     @MainActor
     static func set(_ design: KBDesign, defaults: UserDefaults = .standard) {
@@ -64,7 +64,11 @@ enum KBDesign: String, CaseIterable, Identifiable {
         pendingRestore = restore
         lock.unlock()
         defaults.set(design.rawValue, forKey: defaultsKey)
+        NotificationCenter.default.post(name: didChange, object: nil)
     }
+
+    /// Posted by `set(_:)` after the choice changes; KBDesignRoot re-renders the app on it.
+    static let didChange = Notification.Name("KBDesign.didChange")
 
     /// What the re-rendered app opens on after a switch (the tab, and Settings when it was open). Read once.
     struct Restore {
@@ -107,17 +111,22 @@ enum KBDesign: String, CaseIterable, Identifiable {
     }
 }
 
-/// Wraps the app's root: re-renders everything under it when the saved design changes (`.id(design)`), so every
-/// token is read again. KitchenBrainApp puts it around the first-run gate and the DEBUG shot harness.
+/// Wraps the app's root: re-renders everything under it when the design changes (`.id(design)`), so every token is
+/// read again. KitchenBrainApp puts it around the first-run gate and the DEBUG shot harness.
+///
+/// It listens for `KBDesign.didChange` rather than watching UserDefaults: an `@AppStorage` here re-ran this body on
+/// every UserDefaults write, and a screen that saves to UserDefaults while it is built (the DEBUG shots' sample
+/// household) then rebuilt itself without end.
 struct KBDesignRoot<Content: View>: View {
-    @AppStorage(KBDesign.defaultsKey) private var saved: String = KBDesign.yolk.rawValue
+    @State private var design = KBDesign.current
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        // `saved` is read so this view depends on it; the id is the resolved design (the DEBUG override included).
-        let _ = saved
         content()
-            .id(KBDesign.current)
+            .id(design)
+            .onReceive(NotificationCenter.default.publisher(for: KBDesign.didChange)) { _ in
+                design = KBDesign.current
+            }
     }
 }
 
