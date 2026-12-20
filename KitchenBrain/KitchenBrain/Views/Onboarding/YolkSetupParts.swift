@@ -158,10 +158,10 @@ struct YolkSegments<Item: Hashable>: View {
 /// #D5D5D8 ring and its 3 pt lip; it goes down onto the lip while pressed. "Add someone".
 struct YolkSmallSecondaryStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        Body(configuration: configuration)
+        SmallSecondaryFace(configuration: configuration)
     }
 
-    private struct Body: View {
+    private struct SmallSecondaryFace: View {
         let configuration: ButtonStyleConfiguration
         @Environment(\.isEnabled) private var isEnabled
 
