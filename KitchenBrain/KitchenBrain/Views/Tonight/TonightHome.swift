@@ -563,12 +563,15 @@ extension TonightHome {
                 .padding(3)
                 .background(edge.fill(Color.white))
                 .pilotShadow(.e1, in: edge)
+            // The label may run wider than the crop (as in 05c); it is never cut to "From your frid...".
             Text(f.label)
                 .pilotText(.meta)
                 .foregroundStyle(deep)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
         }
-        .frame(width: 110)
+        .frame(minWidth: 110)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(f.label): \(f.ingredient)"))
     }
