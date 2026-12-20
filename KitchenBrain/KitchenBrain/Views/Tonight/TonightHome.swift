@@ -667,7 +667,9 @@ extension TonightHome {
                 Text(line)
                     .pilotText(.body)
                     .foregroundStyle(PilotColor.ink)
-                    .lineLimit(3)
+                    // Two lines (more at accessibility sizes) keep the whole "Cook this" key above the tab bar at
+                    // rest; the recipe shows the summary in full.
+                    .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                     .truncationMode(.tail)
                     .fixedSize(horizontal: false, vertical: true)
             }

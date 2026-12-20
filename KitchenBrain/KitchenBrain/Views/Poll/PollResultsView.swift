@@ -136,7 +136,7 @@ struct PollResultsView: View {
             if !facts.isEmpty {
                 PollFactsBlock(facts: facts, look: look, canChange: poll.status == .open) { id in answer(id) }
                     .padding(.horizontal, PilotLayout.margin)
-                    .padding(.top, PilotSpace.l)
+                    .padding(.top, yolk ? PilotSpace.m : PilotSpace.l)
             }
             if closed && !yolk, let winner = poll.winner {
                 PollClosedHead(title: DishText.itIs(winner.dish.title)) { cook() }
@@ -174,8 +174,12 @@ struct PollResultsView: View {
                 if stage == .closed, let winner = poll.winner {
                     yolkClosedHeader(poll, winner: winner, line: line)
                 } else {
+                    // 06 (c-yolk 06-poll) opens on the question: once everyone has answered, the asker line gives
+                    // way so every row, Lucy's and Dad's included, sits above the verdict footer.
                     VStack(alignment: .leading, spacing: PilotSpace.m) {
-                        YolkPollAskedLine(name: look.cookName, tint: look.cookTint)
+                        if stage != .results {
+                            YolkPollAskedLine(name: look.cookName, tint: look.cookTint)
+                        }
                         PollQuestionHeader(question: poll.question, line: line)
                     }
                 }

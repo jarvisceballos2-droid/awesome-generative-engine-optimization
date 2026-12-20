@@ -420,10 +420,12 @@ private struct GalleryTypePage: View {
                     }
                 }
                 GallerySection("YolkWordmark at 24 and 40 pt, YolkDot") {
-                    HStack(alignment: .lastTextBaseline, spacing: 16) {
-                        YolkWordmark(size: 24)
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(alignment: .lastTextBaseline, spacing: 16) {
+                            YolkWordmark(size: 24)
+                            YolkDot(size: 12)
+                        }
                         YolkWordmark(size: 40)
-                        YolkDot(size: 12)
                     }
                 }
             } else {
