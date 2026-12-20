@@ -115,16 +115,18 @@ struct DietSetupView: View {
         }
     }
 
-    /// The names on Yolk's grey capsule, the shown person on the yolk face; past four people it scrolls.
+    /// The names on Yolk's grey capsule across the content width, the shown person on the yolk face (04-diet); past
+    /// five people it scrolls.
     @ViewBuilder private func yolkSwitcher(_ members: [HouseholdMember]) -> some View {
         let ids = members.map(\.id)
+        let fits = members.count <= 5 && !typeSize.isAccessibilitySize
         let switcher = YolkSegments(items: ids, selected: shownID,
                                     title: { id in SetupText.yolkDisplayName(members.first { $0.id == id }?.name ?? "") },
-                                    fills: members.count <= 4 && !typeSize.isAccessibilitySize,
+                                    fills: fits,
                                     accessibilityLabel: SetupText.pillsLabel) { id in
             selected = id
         }
-        if members.count <= 4 && !typeSize.isAccessibilitySize {
+        if fits {
             switcher
         } else {
             ScrollView(.horizontal, showsIndicators: false) { switcher }
@@ -567,6 +569,7 @@ private struct YolkDietForm: View {
         let cookName = SetupText.yolkDisplayName(cook.name)
         return Button(action: onSameAs) {
             HStack(spacing: 10) {
+                PilotSymbol(.copy).foregroundStyle(PilotColor.ink)
                 Text(SetupText.yolkSameAs).pilotText(.chip).foregroundStyle(PilotColor.ink)
                 YolkNameTag(name: cookName, tint: cookTint, size: .small)
             }
@@ -620,7 +623,7 @@ private struct YolkDietForm: View {
             ForEach(Array(extras.enumerated()), id: \.offset) { _, label in
                 PilotChip(label, isOn: true, action: onAllergies)
             }
-            PilotChip(SetupText.more, kind: .more, action: onAllergies)
+            PilotChip(SetupText.more, kind: .add, action: onAllergies)   // "+ More" (04-diet)
                 .accessibilityHint(Text(SetupText.yolkMoreAllergiesHint))
         }
         .padding(.horizontal, PilotLayout.margin)

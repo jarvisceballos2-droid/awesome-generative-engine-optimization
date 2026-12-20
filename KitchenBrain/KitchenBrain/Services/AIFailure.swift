@@ -65,19 +65,19 @@ enum AIFailure: Error, Equatable, Sendable {
         case .noKey:
             return "Add an AI key in Settings → AI to use this."
         case .keyRejected:
-            return "\(provider) didn't accept your key. Check it in Settings → AI."
+            return "\(provider) didn’t accept your key. Check it in Settings → AI."
         case .quotaUsedUp:
-            return "You've used today's free \(provider) requests. Cookbook ideas still work; try again tomorrow."
+            return "You’ve used today’s free \(provider) requests. Cookbook ideas still work; try again tomorrow."
         case .rateLimited:
             return "\(provider) is getting too many requests. Try again in a minute."
         case .offline:
-            return "You're offline. Check your connection and try again."
+            return "You’re offline. Check your connection and try again."
         case .timedOut:
             return "\(provider) took too long to answer. Try again."
         case .busy:
             return "\(provider) is busy right now. Try again shortly."
         case .unreadable:
-            return "Kitchen Brain couldn't read \(provider)'s answer. Try again."
+            return "Kitchen Brain couldn’t read \(provider)’s answer. Try again."
         case .declined:
             return "\(provider) declined this request. Try rephrasing it."
         case .cancelled:
@@ -138,11 +138,11 @@ enum AIFailure: Error, Equatable, Sendable {
             let daily = lower.contains("per day") || lower.contains("perday") || lower.contains("daily")
             return daily ? .quotaUsedUp : .rateLimited
         case 404:
-            return .other("This \(provider) model isn't available for your key. Pick another model in Settings → AI.")
+            return .other("This \(provider) model isn’t available for your key. Pick another model in Settings → AI.")
         case 500...599:
             return .busy
         default:
-            return .other("Kitchen Brain couldn't reach \(provider) (code \(status)).")
+            return .other("Kitchen Brain couldn’t reach \(provider) (code \(status)).")
         }
     }
 

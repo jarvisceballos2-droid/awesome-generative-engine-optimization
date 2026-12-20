@@ -136,18 +136,17 @@ private struct PilotButtonBody: View {
 
     /// The Yolk Key: radius 14, a graphite face on a 4 pt black lip (3 pt small), 700 white words; pressed it goes
     /// down 3 pt onto a 1 pt lip. Its lip sits under the 56 (44) pt face, so the key takes 4 (3) pt more below.
-    /// Disabled: the whole key at 35%.
+    /// Disabled: a flat surface-2 face, no lip, ink-3 words (YolkKeyFace).
     private var yolkKey: some View {
         let shape = PilotRadius.shape(PilotRadius.key)
         let small = !large
-        return label(PilotColor.onInk, text: large ? .label : .tag, gap: large ? 10 : 8, box: large ? 22 : 18,
-                     trim: large ? 0 : 4)
+        return label(isEnabled ? PilotColor.onInk : YolkKeyFace.disabledWords, text: large ? .label : .tag,
+                     gap: large ? 10 : 8, box: large ? 22 : 18, trim: large ? 0 : 4)
             .padding(.horizontal, large ? 20 : 16)
             .frame(maxWidth: large ? .infinity : nil, minHeight: large ? PilotLayout.keyHeight : PilotLayout.smallKeyHeight)
             .offset(y: YolkKeyFace.travel(pressed: pressed, small: small))
-            .background { YolkKeyFace(shape: shape, pressed: pressed, small: small) }
+            .background { YolkKeyFace(shape: shape, pressed: pressed, small: small, enabled: isEnabled) }
             .padding(.bottom, YolkKeyFace.lip(small: small))
-            .opacity(isEnabled ? 1 : 0.35)
             .contentShape(shape)
             .animation(pressed ? .easeOut(duration: 0.06) : (full ? .easeOut(duration: 0.09) : PilotMotion.fade),
                        value: pressed)
@@ -156,13 +155,12 @@ private struct PilotButtonBody: View {
     /// The secondary Yolk Key: a white face, a 1.5 pt #D5D5D8 ring and lip, 700 ink words; the same travel.
     private var yolkSecondary: some View {
         let shape = PilotRadius.shape(PilotRadius.key)
-        return label(PilotColor.ink, text: .label, gap: 10, box: 22)
+        return label(isEnabled ? PilotColor.ink : YolkKeyFace.disabledWords, text: .label, gap: 10, box: 22)
             .padding(.horizontal, 20)
             .frame(maxWidth: .infinity, minHeight: PilotLayout.keyHeight)
             .offset(y: YolkKeyFace.travel(pressed: pressed))
-            .background { YolkSecondaryFace(shape: shape, pressed: pressed) }
+            .background { YolkSecondaryFace(shape: shape, pressed: pressed, enabled: isEnabled) }
             .padding(.bottom, YolkKeyFace.lip(small: false))
-            .opacity(isEnabled ? 1 : 0.35)
             .contentShape(shape)
             .animation(pressed ? .easeOut(duration: 0.06) : (full ? .easeOut(duration: 0.09) : PilotMotion.fade),
                        value: pressed)

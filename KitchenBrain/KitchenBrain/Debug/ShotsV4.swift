@@ -24,9 +24,9 @@ extension ShotHarness {
     @MainActor static func shotV4(_ name: String) -> AnyView? {
         switch name {
         case "intro-a":
-            return AnyView(v4IntroStill(IntroBeat.stillA))
+            return AnyView(v4IntroStill(KBDesign.isYolk ? YolkIntroBeat.stillA : IntroBeat.stillA))
         case "intro-b":
-            return AnyView(v4IntroStill(IntroBeat.stillB))
+            return AnyView(v4IntroStill(KBDesign.isYolk ? YolkIntroBeat.stillB : IntroBeat.stillB))
         case "table":
             return AnyView(v4Flow(.table))
         case "diet":

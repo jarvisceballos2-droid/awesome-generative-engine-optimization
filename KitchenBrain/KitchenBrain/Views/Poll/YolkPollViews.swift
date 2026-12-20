@@ -180,6 +180,8 @@ struct YolkPlatesLine: View {
     var saved: Int = 0
     var shown: Bool = true
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         HStack(spacing: 10) {
             if total > 0 {
@@ -188,6 +190,8 @@ struct YolkPlatesLine: View {
             Text(text)
                 .pilotText(.body)
                 .foregroundStyle(PilotColor.ink)
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                .minimumScaleFactor(0.8)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
@@ -239,7 +243,7 @@ struct YolkPollCallFooter: View {
             VStack(alignment: .leading, spacing: 0) {
                 if !closed {
                     verdict
-                        .padding(.bottom, PilotSpace.l)
+                        .padding(.bottom, PilotSpace.m)
                         .transition(AnyTransition.opacity.animation(PilotMotion.fade))
                 }
                 PilotSlider(restLabel, seatedLabel: seatedLabel, isSeated: .constant(closed), seatFeedback: .success,
@@ -269,7 +273,7 @@ struct YolkPollCallFooter: View {
                     .padding(.top, PilotSpace.xs)
             }
             YolkPlatesLine(text: platesText, total: plates, saved: saved)
-                .padding(.top, PilotSpace.m)
+                .padding(.top, PilotSpace.s10)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -494,6 +498,7 @@ struct YolkQuickTile: View {
             VStack(spacing: 4) {
                 Text(kind.pilotEmoji)
                     .font(.system(size: 24))
+                    .frame(height: 26)
                     .accessibilityHidden(true)
                 Text(kind.pilotWords)
                     .pilotText(.tag)
@@ -505,7 +510,7 @@ struct YolkQuickTile: View {
             .foregroundStyle(YolkPalette.onYolk)
             .padding(.horizontal, 6)
             .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: 84)
+            .frame(maxWidth: .infinity, minHeight: 76, maxHeight: .infinity, alignment: .top)
             .background {
                 let shape = PilotRadius.shape(20)
                 ZStack {

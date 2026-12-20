@@ -284,12 +284,13 @@ enum ScanText {
             .joined(separator: " ")
     }
 
-    /// The row's detail line as shown: it may only wrap after a dot, so a part ("Dairy & Eggs", "Keeps 7 days") is
-    /// never split across lines. The spaces inside each part and before each dot become no-break spaces.
+    /// The row's detail line as shown: it may only wrap before a dot, so a part ("Dairy & Eggs", "Keeps 7 days") is
+    /// never split across lines and no line ends on a dot. The spaces inside each part and after each dot become
+    /// no-break spaces.
     static func lineBreakingBetweenParts(_ detail: String) -> String {
         detail.components(separatedBy: " \u{00B7} ")
             .map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }
-            .joined(separator: "\u{00A0}\u{00B7} ")
+            .joined(separator: " \u{00B7}\u{00A0}")   // a line breaks before a dot, never leaves one hanging
     }
 }
 

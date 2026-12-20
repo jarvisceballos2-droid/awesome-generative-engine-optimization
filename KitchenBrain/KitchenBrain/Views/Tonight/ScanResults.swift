@@ -379,12 +379,15 @@ private struct ScanItemRow: View {
 }
 
 /// The row's check: `SelectionCheck` when in; when left out, the same 24 pt circle as a 2 pt ring in the line grey.
+/// Yolk: the list tick (`YolkTick`), a yolk rounded square with an ink ring and check.
 struct ScanIncludeMark: View {
     let isOn: Bool
 
     var body: some View {
         ZStack {
-            if isOn {
+            if KBDesign.isYolk {
+                YolkTick(isOn: isOn)
+            } else if isOn {
                 SelectionCheck().transition(.opacity)
             } else {
                 Circle()

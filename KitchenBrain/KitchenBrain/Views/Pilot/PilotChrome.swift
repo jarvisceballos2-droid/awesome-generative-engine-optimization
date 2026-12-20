@@ -523,7 +523,7 @@ struct PilotInlineError: View {
 
 // MARK: - 3.24 Effects row
 
-/// The one Effects switch (Settings): "Effects and haptics", its subtitle (the hint for VoiceOver) and an ink Toggle,
+/// The one Effects switch (Settings): "Effects and haptics", its subtitle (the hint for VoiceOver) and the Settings switch,
 /// stored in `Effects.settingKey`. Turning it on plays `.light`; turning it off is silent (2.11, 2.13).
 struct EffectsRow: View {
     @AppStorage(Effects.settingKey) private var effectsOn = true
@@ -539,7 +539,7 @@ struct EffectsRow: View {
                 Text(subtitle).pilotText(.meta).foregroundStyle(PilotColor.ink2).accessibilityHidden(true)
             }
         }
-        .tint(PilotColor.ink)
+        .settingsSwitchStyle()
         .padding(.horizontal, PilotLayout.margin)
         .padding(.vertical, 12)
         .frame(minHeight: 64)

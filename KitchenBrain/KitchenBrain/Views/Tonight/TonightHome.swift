@@ -436,10 +436,11 @@ struct TonightHome: View {
 // MARK: - Yolk: the dish fills the top, the words ride a sheet (yolk.css "Recipes home", 05 / 05c)
 
 extension TonightHome {
-    /// The rows of the hero over the status bar: the dish spans them, so a long name grows the picture (web grid rows
-    /// safe + 272, the lead row, the name). Below 436 + safe it never shrinks.
-    fileprivate static let yolkLeadTop: CGFloat = 272
-    fileprivate static let yolkHeroMin: CGFloat = 436
+    /// The rows of the hero under the status bar: the dish spans them, so a long name grows the picture (the lead row
+    /// at safe + 228 at the earliest, then the name). Below 380 + safe it never shrinks. The web's rows (272, 436) have
+    /// no status bar over them; on the phone these keep the whole "Cook this" key, lip included, above the tab bar.
+    fileprivate static let yolkLeadTop: CGFloat = 228
+    fileprivate static let yolkHeroMin: CGFloat = 380
     /// How far the white sheet climbs over the dish, and its top corners.
     fileprivate static let yolkOverlap: CGFloat = 26
 
@@ -534,20 +535,21 @@ extension TonightHome {
     /// rgba(10, 8, 6): the warm black of the bottom scrim.
     private static let scrim = Color(red: 10 / 255, green: 8 / 255, blue: 6 / 255)
 
-    /// 05c: the food tint, the sticker big in the top half (safe + 76, 200 tall); the kitchen's own crop beside it.
+    /// 05c: the food tint, the sticker big in the top half (safe + 72, 140 tall, clear of the lead row at safe + 228);
+    /// the kitchen's own crop beside it.
     private func yolkTileGround(_ tile: (hero: YolkHero, tint: YolkFoodTint), safeTop: CGFloat) -> some View {
         ZStack(alignment: .top) {
             tile.tint.field
             HStack(alignment: .center, spacing: PilotSpace.l) {
                 YolkSticker(hero: tile.hero)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 200)
+                    .frame(height: 140)
                 if let fridge = model.fromFridge {
                     yolkFridge(fridge, deep: tile.tint.deep)
                 }
             }
             .padding(.horizontal, PilotLayout.margin)
-            .padding(.top, safeTop + 76)
+            .padding(.top, safeTop + 72)
         }
         .accessibilityHidden(model.fromFridge == nil)
     }

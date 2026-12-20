@@ -71,6 +71,29 @@ struct YolkDot: View {
     }
 }
 
+// MARK: - The tick
+
+/// Yolk's include tick for a list row (yolk.css .tick): a 24 pt rounded square (radius 8). Off: a 1.5 pt line-grey
+/// ring. On: the yolk with a 1.5 pt ink ring and an ink check. (`SelectionCheck` is the selected card's mark.)
+struct YolkTick: View {
+    let isOn: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        ZStack {
+            if isOn {
+                shape.fill(YolkPalette.yolk)
+                shape.strokeBorder(YolkPalette.onYolk, lineWidth: 1.5)
+                PilotSymbol(.check).foregroundStyle(YolkPalette.onYolk)
+            } else {
+                shape.strokeBorder(PilotColor.line, lineWidth: 1.5)
+            }
+        }
+        .frame(width: 24, height: 24)
+        .accessibilityHidden(true)
+    }
+}
+
 // MARK: - The mark
 
 /// Yolk's mark (kbweb img/yolk-mark.svg, design/c-yolk/mark.svg): the thinking egg, its yolk cut out, and two trailing
@@ -113,11 +136,16 @@ enum YolkPathText {
 /// The Yolk Key behind its label (css/yolk.css .key-primary): a graphite face (#2B2B2B) with a 16% white top line on a
 /// 4 pt black lip (3 pt small), shadows 0 6 8 .16 and 0 14 24 .12. Pressed: down 3 pt onto a 1 pt lip, face #262626,
 /// an inner shade. The label sits on the face: offset it by `YolkKeyFace.travel(pressed:)` with the face.
-/// Disabled: the whole key at 35% (the caller sets the opacity).
+/// Disabled: a flat surface-2 face with no lip and no shadow (the caller sets ink-3 words), like the web's waiting
+/// key ("Pick one above"); the lip's space stays, so nothing moves when it turns on.
 struct YolkKeyFace: View {
     let shape: RoundedRectangle
     let pressed: Bool
     var small: Bool = false
+    var enabled: Bool = true
+
+    /// The words on a disabled key.
+    static var disabledWords: Color { PilotColor.ink3 }
 
     static func lip(small: Bool) -> CGFloat { small ? 3 : 4 }
     /// How far the face goes down when pressed.
@@ -136,6 +164,9 @@ struct YolkKeyFace: View {
 
     var body: some View {
         let lip = Self.lip(small: small)
+        if !enabled {
+            shape.fill(PilotColor.surface2)
+        } else {
         ZStack {
             // Far shadow and near shadow, cast by the lip (it is the key's lowest edge).
             shape.fill(PilotColor.keyLip).offset(y: lip)
@@ -145,19 +176,25 @@ struct YolkKeyFace: View {
             shape.fill(Self.face(pressed: pressed))
                 .offset(y: Self.travel(pressed: pressed, small: small))
         }
+        }
     }
 }
 
 /// The secondary key (css/yolk.css .key-secondary): a white face, a 1.5 pt #D5D5D8 ring and a 4 pt #D5D5D8 lip
 /// (3 pt small), soft shadows 0 6 10 .06 and 0 12 22 .05. Pressed: down 3 pt onto a 1 pt lip, a faint inner shade.
+/// Disabled: flat, the hair ring only, no lip.
 struct YolkSecondaryFace: View {
     let shape: RoundedRectangle
     let pressed: Bool
     var small: Bool = false
+    var enabled: Bool = true
 
     var body: some View {
         let lip = YolkKeyFace.lip(small: small)
         let travel = YolkKeyFace.travel(pressed: pressed, small: small)
+        if !enabled {
+            shape.fill(PilotColor.canvas).overlay { shape.strokeBorder(PilotColor.hair, lineWidth: 1.5) }
+        } else {
         ZStack {
             shape.fill(YolkPalette.secondaryLip).offset(y: pressed ? 1 : lip)
                 .shadow(color: YolkPalette.shadowInk.opacity(pressed ? 0 : 0.05), radius: 11, x: 0, y: 12)
@@ -169,6 +206,7 @@ struct YolkSecondaryFace: View {
                 .overlay { shape.strokeBorder(pressed ? YolkPalette.secondaryLipPressed : YolkPalette.secondaryLip,
                                               lineWidth: 1.5) }
                 .offset(y: travel)
+        }
         }
     }
 }
@@ -250,6 +288,7 @@ struct YolkDecisionKeyStyle: ButtonStyle {
                     .fill(YolkPalette.yolk.shadow(.inner(color: YolkPalette.selShadow.opacity(0.35), radius: 0, x: 0, y: -1.5)))
                     .frame(width: 16, height: 16)
                     .scaleEffect(x: down ? 1.22 : 1, y: down ? 0.78 : 1)
+                    .opacity(isEnabled ? 1 : 0.5)
                     .accessibilityHidden(true)
                 configuration.label
                     .pilotText(.label)
@@ -257,13 +296,12 @@ struct YolkDecisionKeyStyle: ButtonStyle {
                     .minimumScaleFactor(0.85)
                     .multilineTextAlignment(.center)
             }
-            .foregroundStyle(PilotColor.onInk)
+            .foregroundStyle(isEnabled ? PilotColor.onInk : YolkKeyFace.disabledWords)
             .padding(.horizontal, 20)
             .frame(maxWidth: .infinity, minHeight: PilotLayout.keyHeight)
             .offset(y: YolkKeyFace.travel(pressed: down))
-            .background { YolkKeyFace(shape: shape, pressed: down) }
+            .background { YolkKeyFace(shape: shape, pressed: down, enabled: isEnabled) }
             .padding(.bottom, YolkKeyFace.lip(small: false))
-            .opacity(isEnabled ? 1 : 0.35)
             .contentShape(shape)
             .animation(full ? .easeOut(duration: 0.09) : nil, value: down)
         }

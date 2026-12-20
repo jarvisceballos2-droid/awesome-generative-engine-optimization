@@ -34,8 +34,10 @@ extension ShotHarness {
             // Stew first (05's hero), then 05's rail: grain bowls, Kaddo bourani, the rest.
             return AnyView(v1Tonight(order: [0, 3, 4, 1, 2, 5, 6, 7], opensAsk: false, stock: V1ShotKitchen.stew))
         case "home-plain":
-            // Shakshuka first (05c's tile hero), then 05c's rail: the stew, the rest.
-            return AnyView(v1Tonight(order: [5, 0, 3, 4, 1, 2, 6, 7], opensAsk: false, stock: V1ShotKitchen.shakshuka))
+            // A cookbook dish with no photo first (05c's sticker hero, "From your fridge" with the crop when it uses
+            // the kale, eggs or peppers), then 05c's rail: the stew, the rest.
+            return AnyView(v1Tonight(order: [5, 0, 3, 4, 1, 2, 6, 7], opensAsk: false, stock: V1ShotKitchen.shakshuka,
+                                     plainFirst: true))
         case "ask":
             return AnyView(v1Tonight(order: [0, 3, 4, 1, 2, 5, 6, 7], opensAsk: true))
         case "search":
@@ -49,12 +51,25 @@ extension ShotHarness {
     /// `askText` typed in its field for "search". `stock` joins the sample kitchen first: ShotData drafts its dishes
     /// against the kitchen the first time they are asked for.
     @MainActor private static func v1Tonight(order: [Int], opensAsk: Bool, askText: String? = nil,
-                                             stock: [V1ShotItem] = []) -> some View {
+                                             stock: [V1ShotItem] = [], plainFirst: Bool = false) -> some View {
         ShotData.useSampleHousehold()
         let container = ShotData.container()
         v1Crops(in: container.mainContext)
         v1Stock(stock, in: container.mainContext)
-        let dishes = ShotData.dishes(8)
+        var order = order
+        let dishes = ShotData.dishes(plainFirst ? 40 : 8)
+        if plainFirst {
+            let plain = dishes.indices.filter { TonightPhotos.asset(for: dishes[$0].title) == nil }
+            let cropped = plain.first { i in
+                dishes[i].ingredients.contains { ing in
+                    let n = ing.name.lowercased()
+                    return n.contains("kale") || n.contains("egg") || n.contains("bell pepper")
+                }
+            }
+            if let first = cropped ?? plain.first {
+                order = [first] + order.filter { $0 != first }
+            }
+        }
         let ideas = order.compactMap { dishes.indices.contains($0) ? dishes[$0] : nil }
         let state = TonightFixedState(ideas: ideas, opensAsk: opensAsk, askText: askText,
                                       now: opensAsk ? v1Clock() : nil)

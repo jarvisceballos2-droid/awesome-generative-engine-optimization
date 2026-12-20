@@ -239,23 +239,18 @@ private struct GalleryTileWall: View {
         let beside = Array(motifs.prefix(4))
         let rest = Array(motifs.dropFirst(4))
         let fit = GalleryTileFit.fit(count: rest.count, width: GalleryTileFit.wallWidth, height: GalleryTileFit.restHeight)
-        let lastRowFull = fit.columns > 0 && rest.count % fit.columns == 0
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 12) {
                 DishCard(title: "Beef & broccoli", detail: "Needs flank steak", media: beef, tag: "35 min") {}
                 GalleryTiles(motifs: beside, size: 72, columns: 2, gap: 16)
             }
             GalleryTiles(motifs: rest, size: fit.size, columns: fit.columns, gap: fit.gap)
-                .overlay(alignment: .bottomTrailing) {
-                    if !lastRowFull {
-                        VStack(alignment: .trailing, spacing: 0) {
-                            Text(verbatim: "gallery-3")
-                            Text(verbatim: "\(motifs.count) motifs at \(Int(fit.size)) pt")
-                        }
-                        .pilotText(.caption)
-                        .foregroundStyle(PilotColor.ink2)
-                    }
-                }
+            // Under the tiles, never over the last one.
+            Text(verbatim: "gallery-3 \u{00B7} \(motifs.count) motifs at \(Int(fit.size)) pt")
+                .pilotText(.caption)
+                .foregroundStyle(PilotColor.ink2)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.top, -8)
         }
     }
 }
@@ -416,21 +411,38 @@ private struct GalleryTypePage: View {
                     }
                 }
             }
-            GallerySection("OvenMark at 28 and 120 pt, then lit with OvenGlow") {
-                HStack(alignment: .bottom, spacing: 16) {
-                    OvenMark().frame(width: 28)
-                    OvenMark().frame(width: 120)
-                    GalleryGlowingOven().frame(width: 120)
+            if KBDesign.isYolk {
+                GallerySection("YolkMark at 32 and 120 pt, then with its yolk") {
+                    HStack(alignment: .bottom, spacing: 16) {
+                        YolkMark().frame(width: 32)
+                        YolkMark().frame(width: 120)
+                        YolkMark(yolk: true).frame(width: 120)
+                    }
                 }
-            }
-            GallerySection("Wordmark at 40 pt, Flame") {
-                HStack(alignment: .bottom, spacing: 16) {
-                    Wordmark().frame(height: 40)
-                    Flame()
-                        .fill(PilotColor.red)
-                        .aspectRatio(BrandBox.flameAspect, contentMode: .fit)
-                        .frame(height: 40)
-                        .accessibilityHidden(true)
+                GallerySection("YolkWordmark at 24 and 40 pt, YolkDot") {
+                    HStack(alignment: .lastTextBaseline, spacing: 16) {
+                        YolkWordmark(size: 24)
+                        YolkWordmark(size: 40)
+                        YolkDot(size: 12)
+                    }
+                }
+            } else {
+                GallerySection("OvenMark at 28 and 120 pt, then lit with OvenGlow") {
+                    HStack(alignment: .bottom, spacing: 16) {
+                        OvenMark().frame(width: 28)
+                        OvenMark().frame(width: 120)
+                        GalleryGlowingOven().frame(width: 120)
+                    }
+                }
+                GallerySection("Wordmark at 40 pt, Flame") {
+                    HStack(alignment: .bottom, spacing: 16) {
+                        Wordmark().frame(height: 40)
+                        Flame()
+                            .fill(PilotColor.red)
+                            .aspectRatio(BrandBox.flameAspect, contentMode: .fit)
+                            .frame(height: 40)
+                            .accessibilityHidden(true)
+                    }
                 }
             }
             GalleryFontLine()
@@ -446,7 +458,7 @@ private struct GalleryTypeRow: View {
 
     private var spec: String {
         var s = "\(Int(style.size))/\(Int(style.lineHeight)) \(style.face.cssWeight)"
-        if style.tracking != 0 { s += " \(style.tracking)" }
+        if style.tracking != 0 { s += " \((Double(style.tracking) * 1000).rounded() / 1000)" }
         return s
     }
 

@@ -116,6 +116,10 @@ struct KitchenView: View {
                         KitchenWelcomeHeader(status: status, compact: !pantry.isEmpty, photo: shown?.image,
                                              onScan: openScan)
                             .padding(.top, PilotLayout.rootContentTop)
+                            // Yolk: the Scan key's shadow fades out before the pinned list bar's opaque ground
+                            // when the bar comes straight after it.
+                            .padding(.bottom, KBDesign.isYolk && checking.isEmpty && groups.useFirst.isEmpty
+                                     && groups.pastDate.isEmpty ? PilotSpace.margin : 0)
                         if !checking.isEmpty {
                             KitchenConfirmRow(count: checking.count) { sheet = .confirm }
                         }
@@ -131,8 +135,11 @@ struct KitchenView: View {
                         }
                         Section {
                             placeList(actions: actions)
-                            KitchenMissedCard { focusField(proxy) }
-                                .padding(.top, PilotSpace.s)
+                            // Yolk: an empty place's note already says "Type it above, or scan it" (08-kitchen-empty).
+                            if !(KBDesign.isYolk && placeIsEmpty) {
+                                KitchenMissedCard { focusField(proxy) }
+                                    .padding(.top, PilotSpace.s)
+                            }
                         } header: {
                             listBar
                                 .id(KitchenView.listBarID)
@@ -179,6 +186,11 @@ struct KitchenView: View {
 
     /// The place's items, searched by what is typed, grouped by category in aisle order; each group soonest date
     /// first, then by name. With nothing to show: a note, and while searching, where else it is.
+    /// This place has nothing in it and nothing is typed: the list shows only its empty note.
+    private var placeIsEmpty: Bool {
+        typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !pantry.contains { $0.kitchenTab == place }
+    }
+
     @ViewBuilder private func placeList(actions: KitchenItemActions) -> some View {
         let here = pantry.filter { $0.kitchenTab == place }
         let query = typed.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -84,6 +84,8 @@ struct PlanMemberTag: View {
             if isAdmin {
                 Text(HouseholdText.admin)
                     .font(.pilot(.medium, size: 13, relativeTo: .footnote))
+                    .lineLimit(1)
+                    .fixedSize()
                     .padding(.horizontal, 8)
                     .padding(.vertical, 1)
                     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)

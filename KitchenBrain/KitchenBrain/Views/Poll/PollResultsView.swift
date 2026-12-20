@@ -276,7 +276,8 @@ struct PollResultsView: View {
             let seated: String = PollResultsRules.seatedLabel(poll, shown: shown, seatedAt: seatedAt, now: context.date)
             if KBDesign.isYolk {
                 YolkPollCallFooter(head: head, meta: meta,
-                                   platesText: PollResultsRules.platesText(poll, household: look.household, closed: false),
+                                   platesText: PollResultsRules.platesText(poll, household: look.household, closed: false,
+                                                                          short: true),
                                    plates: PollResultsRules.plateMarks(poll.tally().plates),
                                    saved: PollResultsRules.laterVoters(poll).count,
                                    restLabel: rest, seatedLabel: seated, closed: closed, enabled: option != nil,

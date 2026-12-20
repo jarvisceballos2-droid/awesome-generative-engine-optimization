@@ -228,7 +228,9 @@ private struct CookedUsedRowButton: View {
             HStack(spacing: PilotSpace.m) {
                 // 24 wide, as the check draws: its ink circle starts on the 20 pt margin (the canvas ring hangs out).
                 Group {
-                    if isTicked {
+                    if KBDesign.isYolk {
+                        YolkTick(isOn: isTicked)
+                    } else if isTicked {
                         SelectionCheck()
                     } else {
                         CookedOpenCircle()

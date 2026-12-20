@@ -206,13 +206,14 @@ enum PollResultsRules {
     /// Open (06): "4 plates, 1 of them saved for Dad." ("4 plates so far, …" while someone is waiting and the poll is
     /// still open: once the engine has decided it, at its deadline, no answer can come in). Closed (x2):
     /// "4 plates, 1 saved for Dad." `tally.plates`, "1 plate" for one; the names are `TableText.names`.
-    static func platesText(_ poll: DinnerPoll, household: Household, closed: Bool) -> String {
+    /// `short` keeps "so far" but says "1 saved for Dad." while open too (Yolk's one-line plates line, 37-poll-closed).
+    static func platesText(_ poll: DinnerPoll, household: Household, closed: Bool, short: Bool = false) -> String {
         let plates = poll.tally().plates
         var head = plates == 0 ? "No plates" : (plates == 1 ? "1 plate" : "\(plates) plates")
         if !closed && poll.status == .open && !PollVoteRules.waiting(poll).isEmpty { head += " so far" }
         let later = laterVoters(poll)
         guard !later.isEmpty else { return head + "." }
-        let saved = closed ? "\(later.count) saved" : "\(later.count) of them saved"
+        let saved = closed || short ? "\(later.count) saved" : "\(later.count) of them saved"
         let names = TableText.names(later, in: household)
         return names.isEmpty ? "\(head), \(saved)." : "\(head), \(saved) for \(names)."
     }

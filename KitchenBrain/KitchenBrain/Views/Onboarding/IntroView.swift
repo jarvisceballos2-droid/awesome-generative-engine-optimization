@@ -1,5 +1,6 @@
 // IntroView.swift
 // Kitchen Brain, direction "Pilot": the first-launch intro, 01 and 02 (design-system.md 2.10, screens spec 2.1).
+// Under Yolk the stage plays YolkIntro.swift instead: the thought on ink, the yolk lands, the mark flies to 03.
 // The oven arrives with its lights off, its lamp clicks red, its window flashes and settles to lamplight, the wordmark
 // rises under it, then it flies onto screen 03's own header mark while 03 rises in under it. Package V4.
 //
@@ -78,7 +79,33 @@ struct IntroStage<Content: View>: View {
         }
     }
 
+    @ViewBuilder
     private func stage(at date: Date, in proxy: GeometryProxy) -> some View {
+        if KBDesign.isYolk {
+            yolkStage(at: date, in: proxy)
+        } else {
+            pilotStage(at: date, in: proxy)
+        }
+    }
+
+    /// Yolk: the thought on ink, the yolk lands, the mark flies to 03's header (YolkIntro.swift).
+    private func yolkStage(at date: Date, in proxy: GeometryProxy) -> some View {
+        let layout = YolkIntroLayout(g: geometry(proxy))
+        let frame: YolkIntroFrame? = playing ? YolkIntroFrame.at(elapsed(at: date), layout) : nil
+        return ZStack {
+            content
+                .opacity(frame?.revealOpacity ?? 1)
+                .offset(y: frame?.revealY ?? 0)
+                .allowsHitTesting(frame?.interactive ?? true)
+                .accessibilityHidden(!(frame?.interactive ?? true))
+            if let frame {
+                YolkIntroView(frame: frame, layout: layout, onSkip: { skip() })
+            }
+        }
+        .frame(width: proxy.size.width, height: proxy.size.height)
+    }
+
+    private func pilotStage(at date: Date, in proxy: GeometryProxy) -> some View {
         let plan: IntroPlan? = playing ? plans.plan(for: geometry(proxy)) : nil
         let frame: IntroFrame = plan?.frame(at: elapsed(at: date)) ?? IntroPlan.resting
         return ZStack {
@@ -118,8 +145,13 @@ struct IntroStage<Content: View>: View {
 
     private var overdue: Bool {
         guard playing, still == nil, let start else { return false }
-        return Date().timeIntervalSince(start) * 1000 >= plans.end
+        return Date().timeIntervalSince(start) * 1000 >= endMs
     }
+
+    /// When the intro ends (ms).
+    private var endMs: Double { KBDesign.isYolk ? YolkIntroBeat.end : plans.end }
+    /// A skip jumps to the fly.
+    private var skipTo: Double { KBDesign.isYolk ? YolkIntroBeat.fly0 : IntroBeat.dock0 }
 
     /// The side effects; the frames come from the clock. Starts the clock, clicks the lamp at 464 ms (not when a skip
     /// jumped over it), then ends the intro.
@@ -133,17 +165,28 @@ struct IntroStage<Content: View>: View {
             start = begin
             PilotSound.shared.prepare()
         }
-        let toLamp = IntroBeat.red / 1000 - Date().timeIntervalSince(begin)
-        if toLamp > -0.1 {
-            if toLamp > 0 {
-                try? await Task.sleep(nanoseconds: UInt64(toLamp * 1_000_000_000))
+        if KBDesign.isYolk {
+            // The yolk lands (medium), the mark lands in the header (selection).
+            for (ms, haptic) in [(YolkIntroBeat.yolkLands, Haptic.primary), (YolkIntroBeat.land, Haptic.selection)] {
+                let wait = ms / 1000 - Date().timeIntervalSince(begin)
+                if wait <= -0.1 { continue }
+                if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+                if Task.isCancelled { return }
+                Effects.play(haptic)
             }
-            if Task.isCancelled { return }
-            Effects.play(.light)
-            PilotSound.shared.play(.tick)
+        } else {
+            let toLamp = IntroBeat.red / 1000 - Date().timeIntervalSince(begin)
+            if toLamp > -0.1 {
+                if toLamp > 0 {
+                    try? await Task.sleep(nanoseconds: UInt64(toLamp * 1_000_000_000))
+                }
+                if Task.isCancelled { return }
+                Effects.play(.light)
+                PilotSound.shared.play(.tick)
+            }
         }
         while !Task.isCancelled {
-            let left = plans.end / 1000 - Date().timeIntervalSince(begin)
+            let left = endMs / 1000 - Date().timeIntervalSince(begin)
             if left <= 0 { break }
             try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000) + 1_000_000)
         }
@@ -156,8 +199,8 @@ struct IntroStage<Content: View>: View {
         guard playing, still == nil else { return }
         let now = Date()
         let t = start.map { now.timeIntervalSince($0) * 1000 } ?? 0
-        guard t < IntroBeat.dock0 else { return }
-        start = now.addingTimeInterval(-IntroBeat.dock0 / 1000)
+        guard t < skipTo else { return }
+        start = now.addingTimeInterval(-skipTo / 1000)
         UserDefaults.standard.set(true, forKey: FirstRunRules.introSeenKey)
         run += 1
     }

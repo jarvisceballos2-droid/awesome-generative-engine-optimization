@@ -32,18 +32,21 @@ extension ShotHarness {
             return AnyView(
                 SettingsView(shotKeys: .noKeys, startAt: .design)
                     .modelContainer(ShotData.container())
+                    .overlay(alignment: .top) { v6StatusBarGround }
             )
         case "settings-ai":
             ShotData.useSampleHousehold()
             return AnyView(
                 SettingsView(shotKeys: .noKeys, startAt: .ai)
                     .modelContainer(ShotData.container())
+                    .overlay(alignment: .top) { v6StatusBarGround }
             )
         case "settings-end":
             ShotData.useSampleHousehold()
             return AnyView(
                 SettingsView(shotKeys: .noKeys, startAt: .end)
                     .modelContainer(ShotData.container())
+                    .overlay(alignment: .top) { v6StatusBarGround }
             )
         case "check":
             ShotData.useSampleHousehold()
@@ -56,6 +59,15 @@ extension ShotHarness {
         default:
             return nil
         }
+    }
+
+    /// The shots show the Settings sheet full screen, so rows scrolled to the top would sit under the clock; a canvas
+    /// strip over the status bar stands in for the sheet's own top edge (the app presents it as a sheet).
+    @MainActor private static var v6StatusBarGround: some View {
+        Color.clear
+            .frame(height: 0)
+            .background(PilotColor.canvas.ignoresSafeArea(edges: .top))
+            .allowsHitTesting(false)
     }
 
     /// The BrainLines for the saved (sample) household and the "Cookbook" value, from the loaded cookbook.

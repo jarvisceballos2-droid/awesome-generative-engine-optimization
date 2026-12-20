@@ -118,20 +118,20 @@ struct PollVoteView: View {
                 header(poll)
                     .padding(.horizontal, PilotLayout.margin)
                     .padding(.top, PilotLayout.contentTopUnderBar)
-                VStack(spacing: KBDesign.isYolk ? PilotSpace.m : PilotSpace.s10) {
+                VStack(spacing: PilotSpace.s10) {
                     ForEach(poll.options) { option in
                         card(option, poll: poll, shown: shown)
                     }
                 }
                 .padding(.horizontal, PilotLayout.margin)
-                .padding(.top, KBDesign.isYolk ? PilotSpace.xl : PilotSpace.margin)
+                .padding(.top, KBDesign.isYolk ? PilotSpace.l : PilotSpace.margin)
                 if KBDesign.isYolk {
                     Text("Or just say")
                         .pilotText(.label)
                         .foregroundStyle(Color.white)
                         .accessibilityAddTraits(.isHeader)
                         .padding(.horizontal, PilotLayout.margin)
-                        .padding(.top, PilotSpace.xxl)
+                        .padding(.top, PilotSpace.margin)
                     yolkQuickAnswers(shown: shown)
                         .padding(.horizontal, PilotLayout.margin)
                         .padding(.top, PilotSpace.m)
@@ -251,18 +251,20 @@ struct PollVoteView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Yolk (35-vote): the quick answers as three tiles in a row, 10 apart (yolk.css .vote-sheet .quick-chips).
-    /// "Anything" shows only while it is this person's answer: picking a dish already says it.
+    /// Yolk (35-vote): the quick answers as tiles in one row, 10 apart, all as tall as the tallest and top-aligned
+    /// (yolk.css .vote-sheet .quick-chips). "Anything" shows only while it is this person's answer: picking a dish
+    /// already says it.
     private func yolkQuickAnswers(shown: PollAnswer?) -> some View {
         let kinds: [PollAnswer.Kind] = PollAnswer.Kind.pilotQuickAnswers.filter { $0 != .anything || shown?.kind == .anything }
-        let columns: [GridItem] = Array(repeating: GridItem(.flexible(), spacing: PilotSpace.s10), count: 3)
-        return LazyVGrid(columns: columns, alignment: .leading, spacing: PilotSpace.s10) {
+        return HStack(alignment: .top, spacing: PilotSpace.s10) {
             ForEach(kinds, id: \.self) { kind in
                 YolkQuickTile(kind: kind, isOn: shown?.kind == kind) {
                     choose(PollAnswer(kind: kind))
                 }
+                .frame(maxHeight: .infinity)
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.bottom, 3)                              // the chosen tile's lip
     }
 
@@ -298,7 +300,7 @@ struct PollVoteView: View {
     private func yolkFooter(line: String, title: String, waiting: Bool) -> some View {
         VStack(spacing: 0) {
             Rectangle().fill(YolkTurn.line).frame(height: PilotLine.hairline).accessibilityHidden(true)
-            VStack(spacing: PilotSpace.m) {
+            VStack(spacing: PilotSpace.s10) {
                 Text(line)
                     .pilotText(.meta)
                     .foregroundStyle(YolkTurn.soft)
@@ -309,9 +311,9 @@ struct PollVoteView: View {
                     .buttonStyle(YolkTurnKeyStyle())
                     .disabled(waiting)
             }
-            .padding(.top, PilotSpace.m)
+            .padding(.top, PilotSpace.s10)
             .padding(.horizontal, PilotLayout.margin)
-            .padding(.bottom, 12)
+            .padding(.bottom, PilotSpace.s)
         }
         .background { YolkTurn.ground(look.person(voter).tint).ignoresSafeArea(edges: .bottom) }
     }

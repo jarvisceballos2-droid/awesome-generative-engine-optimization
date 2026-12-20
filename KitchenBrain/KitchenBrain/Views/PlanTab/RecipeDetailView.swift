@@ -368,6 +368,9 @@ struct RecipeDetailView: View {
                 // Yolk (yolk.css .serv-ctl): the stepper sits on a surface field, radius 14.
                 if KBDesign.isYolk { PilotRadius.shape(PilotRadius.small).fill(PilotColor.surface) }
             }
+            // SectionHeader pulls its trailing view 12 past the margin for a quiet button's padding; the Yolk field
+            // is visible, so it ends flush with the margin instead.
+            .padding(.trailing, KBDesign.isYolk ? 12 : 0)
             .padding(.vertical, -overhang(.label))
         }
         .accessibilityElement(children: .ignore)
