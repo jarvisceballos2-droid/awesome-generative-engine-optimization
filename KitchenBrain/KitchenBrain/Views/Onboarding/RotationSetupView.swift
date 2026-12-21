@@ -39,9 +39,14 @@ struct RotationSetupView: View {
     var body: some View {
         ScrollViewReader { proxy in
             page
-                .onAppear {
+                .task {
                     #if DEBUG
-                    if Self.shotStartsAtSpice { proxy.scrollTo(Self.spiceID, anchor: .top) }
+                    // The grid's photos settle its height after the first frame, so scroll again once they have.
+                    guard Self.shotStartsAtSpice else { return }
+                    for wait in [150, 600, 1_200] {
+                        try? await Task.sleep(for: .milliseconds(wait))
+                        proxy.scrollTo(Self.spiceID, anchor: .top)
+                    }
                     #endif
                 }
         }
