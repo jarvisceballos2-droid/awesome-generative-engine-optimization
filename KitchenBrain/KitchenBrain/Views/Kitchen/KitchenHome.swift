@@ -20,6 +20,8 @@ import UIKit
 
 struct KitchenWelcomeHeader: View {
     let status: String
+    /// What is in the kitchen: the title says it ("15 things in your kitchen").
+    var count: Int = 0
     /// A shorter band once the kitchen has items, so the Fridge · Freezer · Pantry list starts higher.
     var compact: Bool = false
     /// The cook's own last scan, when there is one; else the bundled fridge photo.
@@ -69,8 +71,9 @@ struct KitchenWelcomeHeader: View {
             }
             .clipped()
             .overlay {
-                LinearGradient(colors: [Color.black.opacity(0), Color.black.opacity(0.62)],
-                               startPoint: UnitPoint(x: 0.5, y: 0.25), endPoint: .bottom)
+                // A deeper scrim than before, so the white words read on a bright fridge.
+                LinearGradient(colors: [Color.black.opacity(0.08), Color.black.opacity(0.74)],
+                               startPoint: UnitPoint(x: 0.5, y: 0.05), endPoint: .bottom)
             }
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: compact ? PilotSpace.xxs : PilotSpace.xs) {
@@ -93,11 +96,11 @@ struct KitchenWelcomeHeader: View {
     /// both sizes (`.welcome-title`), so the compact line is the label's 17/22 in the 800 face.
     @ViewBuilder private var welcomeTitle: some View {
         if compact && KBDesign.isYolk {
-            Text(KitchenHomeText.welcome)
+            Text(KitchenHomeText.headline(count: count))
                 .font(.pilot(.extraBold, size: 17, relativeTo: .headline))
                 .tracking(-0.17)
         } else {
-            Text(KitchenHomeText.welcome)
+            Text(KitchenHomeText.headline(count: count))
                 .pilotText(compact ? .label : .head)
         }
     }

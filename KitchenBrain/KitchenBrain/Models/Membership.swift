@@ -11,7 +11,7 @@ enum AIFeature: String, CaseIterable, Identifiable {
         switch self {
         case .recipeIdeas: return "Dinner ideas"
         case .photoScan: return "Photo scan"
-        case .chat: return "Ask the kitchen"
+        case .chat: return "Chat with Sous"
         }
     }
 
@@ -116,7 +116,7 @@ enum Plan: String, CaseIterable, Identifiable {
     var perks: [String] {
         var list = ["\(monthlyCredits) AI credits a month", "Dinner ideas, \(recipesPerAsk) at a time", "Photo scan of fridge and receipts"]
         if includes(.chat) {
-            list.append("Ask the kitchen anything")
+            list.append("Chat with Sous about anything")
         }
         list.append(profileLimit == 1 ? "1 household profile" : "Up to \(profileLimit) household profiles")
         if includesHouseRules {

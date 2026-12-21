@@ -16,8 +16,6 @@ struct PlanHouseholdSection: View {
     let holder: HouseholdMember?
     let holderIsAdmin: Bool
     let onSwitch: () -> Void
-    let onManage: () -> Void
-    let onInvite: () -> Void
 
     @State private var tints: [UUID: PersonTint] = [:]
 
@@ -25,7 +23,17 @@ struct PlanHouseholdSection: View {
         let members = household.members
         let adminID = household.adminID
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(HouseholdText.householdHead, kind: .head, detail: HouseholdText.kindLine(household))
+            // Sous round: one compact block, so the week is on screen first. Who uses the phone is in the line, with
+            // "Switch"; members are managed in Settings → At the table.
+            SectionHeader(HouseholdText.householdHead, kind: .head,
+                          detail: HouseholdText.compactLine(household, holder: holder?.name)) {
+                if members.count > 1 {
+                    Button(HouseholdText.switchPerson, action: onSwitch)
+                        .buttonStyle(.pilotQuiet(.small))
+                        .accessibilityLabel(Text(HouseholdText.usingPhone))
+                        .accessibilityValue(Text(holder?.name ?? ""))
+                }
+            }
             PilotFlowLayout(spacing: KBDesign.isYolk ? 10 : 6, lineSpacing: KBDesign.isYolk ? 10 : 6) {
                 ForEach(members) { member in
                     PlanMemberTag(name: member.name, tint: tints[member.id] ?? .honey, isAdmin: member.id == adminID)
@@ -36,15 +44,6 @@ struct PlanHouseholdSection: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(members.map { HouseholdText.memberLabel($0, isAdmin: $0.id == adminID) }
                 .joined(separator: ", ")))
-            VStack(spacing: 0) {
-                PilotValueRow(title: HouseholdText.usingPhone, value: holder?.name ?? "", action: onSwitch)
-                if holderIsAdmin {
-                    PilotValueRow(title: HouseholdText.manageMembers, value: "", action: onManage)
-                }
-                PlanDetailRow(title: HouseholdText.invite, detail: HouseholdText.inviteDetail, action: onInvite)
-            }
-            .padding(.horizontal, PilotLayout.margin)
-            .padding(.top, PilotSpace.l)
             if !holderIsAdmin {
                 Text(HouseholdText.onlyAdminMembers(HouseholdHolder.adminName(household)))
                     .pilotText(.meta)

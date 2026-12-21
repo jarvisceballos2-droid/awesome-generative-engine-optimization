@@ -8,7 +8,19 @@ import Foundation
 enum KitchenHomeText {
     // MARK: Welcome header
 
-    static let welcome = "Welcome to the home of your kitchen."
+    static let welcome = "Your kitchen"
+
+    /// The photo band's title: "15 things in your kitchen", "1 thing in your kitchen", or "Your kitchen" when empty.
+    static func headline(count: Int) -> String {
+        switch count {
+        case 0: return welcome
+        case 1: return "1 thing in your kitchen"
+        default: return "\(count) things in your kitchen"
+        }
+    }
+
+    /// Under the title when everything is checked.
+    static let upToDate = "Take photos any time to keep it up to date."
     /// The fridge photo in Assets.xcassets (the same one the scan's sample uses). The lead may swap the picture.
     static let photoAsset = "scan-sample-fridge"
     static let scanKey = "Scan the fridge"
@@ -19,9 +31,8 @@ enum KitchenHomeText {
     /// dates were removed); the parameters stay so callers compile.
     static func status(count: Int, useSoon: Int, pastDate: Int, toCheck: Int) -> String {
         guard count > 0 else { return emptyStatus }
-        var parts = [count == 1 ? "1 thing" : "\(count) things"]
-        if toCheck > 0 { parts.append("\(toCheck) to check") }
-        return parts.joined(separator: " \u{00B7} ")
+        // The count is the title now (`headline`), so the line under it says what to do next.
+        return toCheck > 0 ? "\(toCheck) to check" : upToDate
     }
 
     // MARK: Tabs

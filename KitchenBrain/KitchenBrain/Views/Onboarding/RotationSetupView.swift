@@ -31,7 +31,25 @@ struct RotationSetupView: View {
         GridItem(.flexible(), spacing: PilotLayout.gridGap),
     ]
 
+    #if DEBUG
+    /// The "setup-rotation-spice" shot: open scrolled to "Spice it up?".
+    @MainActor static var shotStartsAtSpice = false
+    #endif
+
     var body: some View {
+        ScrollViewReader { proxy in
+            page
+                .onAppear {
+                    #if DEBUG
+                    if Self.shotStartsAtSpice { proxy.scrollTo(Self.spiceID, anchor: .top) }
+                    #endif
+                }
+        }
+    }
+
+    private static let spiceID = "rotation.spice"
+
+    private var page: some View {
         SetupPage(bar: bar, key: key, onKey: onKey) {
             VStack(alignment: .leading, spacing: 0) {
                 SetupHeading(title: RotationText.title, subtitle: RotationText.subtitle)
@@ -47,6 +65,7 @@ struct RotationSetupView: View {
                 }
                 SectionHeader(RotationText.spiceHead, kind: .head, detail: RotationText.spiceDetail)
                     .padding(.top, PilotSpace.xxl)
+                    .id(Self.spiceID)
                 dayChips
                     .padding(.top, PilotSpace.m)
                 if let day = rules.spiceDayName {

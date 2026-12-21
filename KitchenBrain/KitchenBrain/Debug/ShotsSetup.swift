@@ -5,6 +5,7 @@
 //     "setup-rotation"         step 4 of the first run with the sample household: four everyday dinners picked
 //                              (tacos, spaghetti, sheet-pan chicken, pizza) and Friday as the spice-it-up night
 //     "setup-rotation-empty"   the same step as a new household meets it: nothing picked, "No thanks" on
+//     "setup-rotation-spice"   "setup-rotation" scrolled down to "Spice it up?": the day chips with Friday on
 //     "scan-photos"            the photo scan's camera with three photos in the tray and "Read 3 photos"
 //     "scan-photos-found"      the three photos read together: the boxes on the cover photo, the crops, the add key
 //     "plan-spice"             the Plan tab with the spice-it-up night two days out, empty: "Try something new"
@@ -25,6 +26,9 @@ extension ShotHarness {
             return AnyView(setupRotation(picked: true))
         case "setup-rotation-empty":
             return AnyView(setupRotation(picked: false))
+        case "setup-rotation-spice":
+            RotationSetupView.shotStartsAtSpice = true
+            return AnyView(setupRotation(picked: true))
         case "scan-photos":
             return AnyView(setupScan(.photos))
         case "scan-photos-found":
@@ -56,11 +60,10 @@ extension ShotHarness {
             .modelContainer(ShotData.container())
     }
 
-    /// The Plan tab with the sample household's spice-it-up night two days from today.
+    /// The Plan tab with the sample household's spice-it-up night on Friday, as the sample household has it.
     @MainActor private static func setupPlanSpice() -> some View {
         var sample = Household.sample
-        let inTwo = Calendar.current.date(byAdding: .day, value: 2, to: Date()) ?? Date()
-        sample.rules.spiceDay = Calendar.current.component(.weekday, from: inTwo)
+        sample.rules.spiceDay = 6
         Household.save(sample)
         Household.markSetupCompleted()
         return PlanView()

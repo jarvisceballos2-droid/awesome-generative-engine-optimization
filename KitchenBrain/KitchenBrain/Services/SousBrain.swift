@@ -37,6 +37,7 @@ struct SousReply: Codable, Equatable, Sendable {
             case startPoll = "start_poll"
             case openRecipe = "open_recipe"
             case openGroceries = "open_groceries"
+            case openDelivery = "open_delivery"
             case scanKitchen = "scan_kitchen"
         }
 

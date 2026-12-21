@@ -31,7 +31,7 @@ enum RotationStaples {
         RotationStaple(id: "tacos", label: "Taco night", emoji: "🌮", photo: "dish-black-bean-pepper-tacos",
                        cookbookTitles: ["Black bean & pepper tacos", "Crispy beef tacos", "Baja fish tacos"],
                        promptName: "tacos"),
-        RotationStaple(id: "spaghetti", label: "Spaghetti night", emoji: "🍝", photo: "dish-baked-ziti",
+        RotationStaple(id: "spaghetti", label: "Pasta night", emoji: "🍝", photo: "dish-baked-ziti",
                        cookbookTitles: ["Spaghetti and meatballs", "Baked ziti", "Lemony pasta with peas"],
                        promptName: "spaghetti and pasta"),
         RotationStaple(id: "grilled-chicken", label: "Grilled chicken", emoji: "🍗",

@@ -239,7 +239,7 @@ enum KitchenAI {
 enum DemoAIError: LocalizedError, Equatable, Sendable {
     case needsKey
 
-    var errorDescription: String? { "Photo scanning needs an AI key. Add one in Settings → AI." }
+    var errorDescription: String? { "Photo scanning needs an AI key. Add one in Settings → Advanced." }
 }
 
 /// Numbers with their unit for lists and rows: 2 → "2", 1.5 lb → "1.5 lb". Moved here from Models/Helpers.swift

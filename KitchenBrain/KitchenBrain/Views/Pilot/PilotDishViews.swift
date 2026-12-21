@@ -214,6 +214,8 @@ struct DishRow: View {
     var style: Style = .card
     /// What a photo fades in over: the dish's tint ground.
     var placeholder: Color = PilotColor.surface
+    /// The household's spice-it-up night: a flame chip under the detail.
+    var spice: Bool = false
     let action: () -> Void
 
     var body: some View {
@@ -226,6 +228,7 @@ struct DishRow: View {
                     Text(title).pilotText(.label).foregroundStyle(PilotColor.ink)
                     Text(detail).pilotText(.meta).foregroundStyle(PilotColor.ink2)
                     if let count { Text(count).pilotText(.metaStrong).foregroundStyle(PilotColor.ink) }
+                    if spice { SpiceNightChip().padding(.top, 4) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -237,7 +240,31 @@ struct DishRow: View {
                                        rest: card ? PilotColor.surface : PilotColor.canvas,
                                        pressed: card ? PilotColor.surface2 : PilotColor.surface,
                                        outlined: card))
-        .accessibilityLabel(Text([title, detail, count].compactMap { $0 }.map(pilotSentence).joined(separator: " ")))
+        .accessibilityLabel(Text([title, detail, count, spice ? SpiceNightChip.defaultText : nil].compactMap { $0 }
+            .map(pilotSentence).joined(separator: " ")))
+    }
+}
+
+/// The spice-it-up night: a 28 pt surface capsule led by the red pilot flame, ink words ("Spice night", or
+/// "Spice night: Friday" on the Sous home). Not a button.
+struct SpiceNightChip: View {
+    static let defaultText = "Spice night"
+    var text: String = SpiceNightChip.defaultText
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Flame()
+                .fill(PilotColor.red)
+                .aspectRatio(BrandBox.flameAspect, contentMode: .fit)
+                .frame(height: 15)
+                .accessibilityHidden(true)
+            Text(text).pilotText(.tag).lineLimit(1)
+        }
+        .foregroundStyle(PilotColor.ink)
+        .padding(.horizontal, 10)
+        .frame(minHeight: 28)
+        .background(Capsule().fill(PilotColor.surface))
+        .fixedSize()
     }
 }
 

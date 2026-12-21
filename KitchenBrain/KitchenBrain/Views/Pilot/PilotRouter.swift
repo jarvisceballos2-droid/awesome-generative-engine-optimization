@@ -28,6 +28,11 @@ import Observation
     var showsSous = false
     /// The question the Sous sheet sends as it opens; nil opens the conversation as it is.
     var sousSheetPrompt: String? = nil
+    /// Sous asks Groceries to open "Get it delivered" (Groceries takes it and sets it back to false).
+    var showsDelivery = false
+    /// Bumped when Sous leaves for another place (the camera, a tab): every recipe or cooking sheet that Sous was
+    /// opened over closes itself, so the place she opens is not hidden behind them.
+    var closeSheetsToken = 0
 
     /// "Ask Sous" from anywhere: brings up the Sous tab and, with a question, has her answer it there.
     func askSous(_ prompt: String? = nil) {

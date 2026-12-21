@@ -20,7 +20,8 @@ enum AmountScaler {
             if fixed.contains(where: { $0.overlaps(number.range) }) { continue }
             let scaled = number.value * factor
             guard number.value > 0, scaled < 1_000_000 else { continue }
-            output.replaceSubrange(number.range, with: Array(format(scaled)))
+            let kind = kind(after: number.range.upperBound, in: text)
+            output.replaceSubrange(number.range, with: Array(format(scaled, kind: kind)))
         }
         return String(output)
     }
@@ -45,7 +46,63 @@ enum AmountScaler {
         return "\(wholeNumber)\(nearest.glyph)"
     }
 
+    /// What a scaled number counts, read from the word after it.
+    enum Kind {
+        /// Cups, spoons, weights and volumes: simple kitchen fractions (¼ ⅓ ½ ⅔ ¾; ⅛ only under 1).
+        case measure
+        /// Cloves, slices, eggs, an onion: whole things. Under 2 it may be a half ("½ onion", "1½ lemons"); from 2 up
+        /// it is a whole number ("8 cloves", never "7½ cloves").
+        case count
+    }
+
+    /// The scaled number as a cook would read it for `kind`.
+    static func format(_ value: Double, kind: Kind) -> String {
+        guard value.isFinite, value > 0 else { return format(value) }
+        switch kind {
+        case .count:
+            if value >= 2 { return String(Int(value.rounded())) }
+            let halves = max(1, (value * 2).rounded())
+            return format(halves / 2)
+        case .measure:
+            let whole = value.rounded(.towardZero)
+            let remainder = value - whole
+            let simple: [(value: Double, glyph: String)] = whole == 0
+                ? [(0.125, "⅛"), (0.25, "¼"), (1.0 / 3, "⅓"), (0.5, "½"), (2.0 / 3, "⅔"), (0.75, "¾"), (1, "")]
+                : [(0, ""), (0.25, "¼"), (1.0 / 3, "⅓"), (0.5, "½"), (2.0 / 3, "⅔"), (0.75, "¾"), (1, "")]
+            var nearest = simple[0]
+            for step in simple.dropFirst() where abs(step.value - remainder) < abs(nearest.value - remainder) {
+                nearest = step
+            }
+            let wholeNumber = Int(whole)
+            if nearest.value == 1 { return String(wholeNumber + 1) }
+            if wholeNumber == 0 { return nearest.glyph }
+            return "\(wholeNumber)\(nearest.glyph)"
+        }
+    }
+
     // MARK: - Private
+
+    /// Units that are measured, not counted (lower case, singular and plural, with and without a full stop).
+    private static let measureUnits: Set<String> = [
+        "cup", "cups", "c", "tbsp", "tbs", "tablespoon", "tablespoons", "tsp", "teaspoon", "teaspoons",
+        "oz", "ounce", "ounces", "lb", "lbs", "pound", "pounds", "g", "gram", "grams", "kg", "kilogram", "kilograms",
+        "ml", "milliliter", "milliliters", "millilitre", "millilitres", "l", "liter", "liters", "litre", "litres",
+        "pint", "pints", "quart", "quarts", "gallon", "gallons", "stick", "sticks", "can", "cans", "pinch", "pinches",
+        "dash", "dashes", "handful", "handfuls", "bunch", "bunches",
+    ]
+
+    /// `.measure` when the first word after the number (letters only, right after it or after spaces or a hyphen)
+    /// is a unit; else `.count`.
+    private static func kind(after end: Int, in text: [Character]) -> Kind {
+        var index = end
+        while index < text.count, text[index].isWhitespace || text[index] == "-" { index += 1 }
+        var word = ""
+        while index < text.count, text[index].isLetter {
+            word.append(text[index])
+            index += 1
+        }
+        return measureUnits.contains(word.lowercased()) ? .measure : .count
+    }
 
     private static let steps: [(value: Double, glyph: String)] = [
         (0, ""), (0.125, "⅛"), (0.25, "¼"), (1.0 / 3, "⅓"), (0.375, "⅜"), (0.5, "½"),

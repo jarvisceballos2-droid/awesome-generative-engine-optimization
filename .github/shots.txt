@@ -12,12 +12,12 @@ diet
 weeknights
 setup-rotation
 setup-rotation-empty
+setup-rotation-spice
 household
 home
 home-plain
 ask
 search
-chat
 kitchen
 kitchen-empty
 item

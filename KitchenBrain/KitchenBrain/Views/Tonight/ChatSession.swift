@@ -390,7 +390,7 @@ enum ChatTurns {
 // MARK: - The sheet's words (screens spec 4.3)
 
 enum ChatText {
-    static let title = "Ask the kitchen"
+    static let title = "Chat with Sous"
     static let close = "Close"
     static let emptyTitle = "Ask anything about tonight."
     static let starters = [

@@ -164,7 +164,7 @@ struct KitchenItemColumn: View {
     }
 
     private var spokenLabel: String {
-        [name, freshness.pilotStatus?.text, useFirst ? "Use first" : nil]
+        [name, freshness.pilotStatus?.text]
             .compactMap { $0 }
             .map(pilotSentence)
             .joined(separator: " ")

@@ -18,8 +18,16 @@ enum SousText {
         return "Hi \(who). What are we cooking?"
     }
 
-    static let intro = "I\u{2019}m Sous. I know your table, your kitchen and your week."
-    static let demoIntro = "I\u{2019}m Sous. Add an AI key in Settings and I\u{2019}ll know your whole kitchen."
+    /// "I'm Sous. I know Rosa, Mateo, Lucy and Dad, and what's in your kitchen." `others` is everyone at the table
+    /// but the cook; with nobody else: "I'm Sous. I know your kitchen and your week."
+    static func intro(others: [String]) -> String {
+        let names = list(others)
+        guard !names.isEmpty else { return "I\u{2019}m Sous. I know your kitchen and your week." }
+        return "I\u{2019}m Sous. I know \(names), and what\u{2019}s in your kitchen."
+    }
+
+    /// The household line's spice-it-up chip: "Spice night: Friday".
+    static func spiceNight(_ day: String) -> String { "Spice night: \(day)" }
     static let placeholder = "Ask Sous anything\u{2026}"
     static let send = "Send"
     static let stop = "Stop"
@@ -78,6 +86,13 @@ enum SousText {
     static let pollNeedsDishes = "A poll needs at least two different dinners"
     static let openedGroceries = "Opened your grocery list"
     static let openedScan = "Opened the camera"
+    /// "Opened delivery for 7 things"
+    static func openedDelivery(_ count: Int) -> String {
+        count == 1 ? "Opened delivery for 1 thing" : "Opened delivery for \(count) things"
+    }
+    static let nothingToDeliver = "Your list is empty, so there\u{2019}s nothing to send yet"
+    /// A planned dish the cookbook doesn't have, while the AI writes it.
+    static let writingRecipe = "Sous is writing this recipe\u{2026}"
     static func openedRecipe(_ dish: String) -> String { "Opened \(dish)" }
 
     /// "Today", "Tomorrow", or the weekday ("Friday").

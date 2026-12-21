@@ -138,17 +138,21 @@ struct AskView: View {
         case .fromKitchen:
             DishRow(title: AskText.fromKitchen, detail: kitchenDetail(item), count: countText(item),
                     media: firstMedia(item), placeholder: firstPlaceholder(item)) { choose(item) }
+                .overlay(alignment: .leading) { waitingIcon(item, .tabKitchen) }
         case .useUp(let name):
             useUpCard(item, name: name, context: context)
         case .readyBy:
             DishRow(title: item.title, detail: readyDetail(item, context: context), count: countText(item),
                     media: firstMedia(item), placeholder: firstPlaceholder(item)) { choose(item) }
+                .overlay(alignment: .leading) { waitingIcon(item, .timer) }
         case .everyoneCanEat:
             DishRow(title: AskText.everyoneCanEat, detail: everyoneDetail, count: countText(item),
                     media: firstMedia(item), placeholder: firstPlaceholder(item)) { choose(item) }
+                .overlay(alignment: .leading) { waitingIcon(item, .people) }
         case .somethingNew:
             DishRow(title: AskText.somethingNew, detail: newDetail(item), media: firstMedia(item),
                     placeholder: firstPlaceholder(item)) { choose(item) }
+                .overlay(alignment: .leading) { waitingIcon(item, .sparkle) }
         case .askTheTable:
             AskTableCard(people: tablePeople) { askTable() }
         }
@@ -171,6 +175,21 @@ struct AskView: View {
                     media: itemMedia(name)) { choose(item) }
                 .overlay(alignment: .leading) { itemGlyph(name) }
                 .accessibilityHint(Text(item.title))
+        }
+    }
+
+    /// Until a card's dishes arrive (or when it has none), its picture slot shows the card's Pilot icon on a
+    /// surface 2 tile instead of an empty square.
+    @ViewBuilder
+    private func waitingIcon(_ item: AskShortcut, _ icon: PilotIcon) -> some View {
+        if shownDishes(item)?.first == nil {
+            PilotRadius.shape(PilotRadius.small)
+                .fill(PilotColor.surface2)
+                .overlay { PilotSymbol(icon).foregroundStyle(PilotColor.ink) }
+                .frame(width: 72, height: 72)
+                .padding(.leading, 12)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 
@@ -481,10 +500,10 @@ struct AskView: View {
 
     // MARK: - Pictures
 
-    /// A dish's bundled photo once loaded, the surface while it loads, else its tile (3.6, 3.13).
+    /// A dish's bundled photo once loaded, else its tile (3.6, 3.13). While the photo loads the tile shows, so no
+    /// blank square is ever on screen; the photo takes its place when it arrives.
     private func media(for draft: RecipeDraft) -> DishMedia {
         if let photo = hooks.images.photo(for: draft.title) { return .photo(photo) }
-        if hooks.images.photoPending(for: draft.title) { return .photo(AskMedia.surface) }
         let art = DishArt.of(draft)
         return .tile(art.motif, tint: art.tint)
     }

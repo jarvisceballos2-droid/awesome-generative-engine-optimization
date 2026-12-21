@@ -124,9 +124,16 @@ enum DeliveryKeyStore {
         KeychainStore.delete(account)
     }
 
-    /// Development keys only work on Instacart's test server; Settings has the switch.
+    /// Development keys only work on Instacart's test server; Debug builds' Settings has the switch. Release builds
+    /// always use the live server.
     static var usesTestServer: Bool {
-        get { UserDefaults.standard.bool(forKey: testServerKey) }
+        get {
+            #if DEBUG
+            return UserDefaults.standard.bool(forKey: testServerKey)
+            #else
+            return false
+            #endif
+        }
         set { UserDefaults.standard.set(newValue, forKey: testServerKey) }
     }
 }
@@ -192,26 +199,22 @@ struct InstacartClient {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401 || status == 403 { throw InstacartError.keyRefused }
         guard (200..<300).contains(status) else { throw InstacartError.http(status) }
-        guard let url = Self.link(from: data) else { throw InstacartError.noLink }
+        guard let url = Self.link(from: data, allowsTestHost: usesTestServer) else { throw InstacartError.noLink }
         return url
     }
 
-    /// `products_link_url` from the answer, also under a few likely spellings or one level down; https only.
-    static func link(from data: Data) -> URL? {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        let names = ["products_link_url", "productsLinkUrl", "link_url", "url"]
-        func find(_ dict: [String: Any]) -> String? {
-            for name in names {
-                if let value = dict[name] as? String { return value }
-            }
-            for value in dict.values {
-                if let inner = value as? [String: Any], let found = find(inner) { return found }
-            }
-            return nil
-        }
-        guard let text = find(object), let url = URL(string: text), url.scheme?.lowercased() == "https" else {
-            return nil
-        }
+    /// `products_link_url` from the top level of the answer, and only an https link on Instacart's own site
+    /// (`instacart.com` or a subdomain; with the test server, also `instacart.tools`). Anything else (another key, an
+    /// image link, another host) is refused, so the app never opens a page Instacart didn't make.
+    static func link(from data: Data, allowsTestHost: Bool = false) -> URL? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let text = object["products_link_url"] as? String,
+              let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased()
+        else { return nil }
+        func on(_ domain: String) -> Bool { host == domain || host.hasSuffix("." + domain) }
+        guard on("instacart.com") || (allowsTestHost && on("instacart.tools")) else { return nil }
         return url
     }
 }

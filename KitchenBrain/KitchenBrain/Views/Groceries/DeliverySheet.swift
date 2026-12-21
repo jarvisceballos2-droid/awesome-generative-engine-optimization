@@ -59,7 +59,7 @@ struct DeliverySheet: View {
             guard shotKey == nil else { return }
             hasKey = await Task.detached(priority: .userInitiated) { DeliveryKeyStore.key() != nil }.value
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         .pilotSheet()
     }
 

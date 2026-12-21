@@ -25,7 +25,7 @@ enum DeliveryText {
     static let sending = "Sending to Instacart\u{2026}"
 
     /// Under the key when there is no Instacart key: honest about what one-tap needs.
-    static let noKeyNote = "One-tap carts need an Instacart developer key. Add one in Settings \u{2192} Delivery. Until then I\u{2019}ll copy your list so you can paste it."
+    static let noKeyNote = "One-tap carts need an Instacart developer key. Add one in Settings \u{2192} Advanced. Until then I\u{2019}ll copy your list so you can paste it."
     /// Under the key when there is one.
     static let withKeyNote = "Instacart opens with your list ready. Pick a store, check it over and pay there."
 
@@ -42,7 +42,7 @@ enum DeliveryText {
         "Copied your list. Paste it in \(partner)\u{2019}s search."
     }
     static let failed = "Instacart didn\u{2019}t answer. Your list is copied instead."
-    static let keyRefused = "Instacart didn\u{2019}t accept the key in Settings \u{2192} Delivery. Your list is copied instead."
+    static let keyRefused = "Instacart didn\u{2019}t accept the key in Settings \u{2192} Advanced. Your list is copied instead."
     static let tryAgain = "Try again"
 
     // MARK: Settings → Delivery
@@ -58,7 +58,7 @@ enum DeliveryText {
     static let keyConnected = "Instacart key saved"
     static let keyConnectedDetail = "Your list goes straight to an Instacart cart."
     static let noKey = "No key yet"
-    static let noKeyDetail = "Without one I copy your list and open the store, so you can paste it."
+    static let noKeyDetail = "Without one, Sous copies your list and opens the store, so you can paste it."
     static let removeKey = "Remove Instacart key"
     static let removeKeyTitle = "Remove your Instacart key?"
     static let removedKey = "Removed your Instacart key."
@@ -66,7 +66,7 @@ enum DeliveryText {
     static let cancel = "Cancel"
     static let testServer = "Use Instacart test server"
     static let testServerDetail = "For development keys. Leave it off for a live key."
-    static let howTo = "Get a key at instacart.com/company/business/developers"
+    static let howTo = "Get an Instacart key"
     static let howToURL = "https://www.instacart.com/company/business/developers"
     static let keyPrivacy = "Your key stays in this iPhone\u{2019}s Keychain and is only sent to Instacart."
 }

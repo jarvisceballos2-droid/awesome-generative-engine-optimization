@@ -63,9 +63,9 @@ enum AIFailure: Error, Equatable, Sendable {
     func message(provider: String) -> String {
         switch self {
         case .noKey:
-            return "Add an AI key in Settings → AI to use this."
+            return "Add an AI key in Settings → Advanced to use this."
         case .keyRejected:
-            return "\(provider) didn’t accept your key. Check it in Settings → AI."
+            return "\(provider) didn’t accept your key. Check it in Settings → Advanced."
         case .quotaUsedUp:
             return "You’ve used today’s free \(provider) requests. Cookbook ideas still work; try again tomorrow."
         case .rateLimited:
@@ -138,7 +138,7 @@ enum AIFailure: Error, Equatable, Sendable {
             let daily = lower.contains("per day") || lower.contains("perday") || lower.contains("daily")
             return daily ? .quotaUsedUp : .rateLimited
         case 404:
-            return .other("This \(provider) model isn’t available for your key. Pick another model in Settings → AI.")
+            return .other("This \(provider) model isn’t available for your key. Pick another model in Settings → Advanced.")
         case 500...599:
             return .busy
         default:

@@ -34,6 +34,7 @@ struct RecipeDetailView: View {
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(PilotRouter.self) private var router: PilotRouter?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(Effects.settingKey) private var effectsOn = true
@@ -106,6 +107,11 @@ struct RecipeDetailView: View {
             .task(id: isPresenting) { await settlePresentation() }
             .sheet(isPresented: $showsDays) { daySheet }
             .sheet(isPresented: $showsSous) { SousChatView(startPrompt: RecipeScreenText.askSousPrompt(draft.title)) }
+            // Sous, opened over this recipe, is going somewhere else (the camera, a tab): step out of her way.
+            .onChange(of: router?.closeSheetsToken) { _, _ in
+                showsSous = false
+                dismiss()
+            }
             .fullScreenCover(item: $cover, onDismiss: coverClosed) { which in coverView(which) }
             .sensoryFeedback(trigger: servings) { _, _ in Effects.feedback(.selection) }
     }

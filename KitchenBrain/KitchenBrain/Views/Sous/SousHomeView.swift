@@ -71,7 +71,6 @@ struct SousSurface: View {
     @AppStorage(Household.storageKey) private var household = Household()
 
     @FocusState private var typing: Bool
-    @State private var isDemo: Bool? = nil
     @State private var sentStart = false
     @State private var sends = 0
 
@@ -109,7 +108,6 @@ struct SousSurface: View {
                 sentStart = true
                 send(prompt)
             }
-            isDemo = await Task.detached(priority: .utility) { KitchenAI.isUsingDemo }.value
         }
     }
 
@@ -131,12 +129,10 @@ struct SousSurface: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            if !session.isEmpty || !isHome {
-                SousMark(size: 32)
-                Text(SousText.name).pilotText(.head).foregroundStyle(PilotColor.ink)
-                    .accessibilityLabel(Text(SousText.spokenName))
-                    .accessibilityAddTraits(.isHeader)
-            }
+            SousMark(size: 36)
+            Text(SousText.name).pilotText(.head).foregroundStyle(PilotColor.ink)
+                .accessibilityLabel(Text(SousText.spokenName))
+                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             if !session.isEmpty {
                 PilotIconButton(.newChat, label: SousText.newChat) {
@@ -160,23 +156,25 @@ struct SousSurface: View {
     private var fresh: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                SousMark(size: 64)
-                    .padding(.top, 12)
                 Text(SousText.greeting(name: household.admin?.name))
                     .pilotText(.display)
                     .foregroundStyle(PilotColor.ink)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 20)
+                    .padding(.top, 8)
                     .accessibilityAddTraits(.isHeader)
-                Text(isDemo == true ? SousText.demoIntro : SousText.intro)
+                Text(SousText.intro(others: others))
                     .pilotText(.body)
                     .foregroundStyle(PilotColor.ink2)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 8)
+                if !household.members.isEmpty {
+                    SousHouseholdLine(members: household.members, spiceDay: household.rules.spiceDayName)
+                        .padding(.top, 14)
+                }
                 Text(SousText.tryThese)
                     .pilotText(.metaStrong)
                     .foregroundStyle(PilotColor.ink2)
-                    .padding(.top, 28)
+                    .padding(.top, 24)
                 SousPromptGrid(prompts: prompts) { send($0) }
                     .padding(.top, 12)
             }
@@ -184,6 +182,12 @@ struct SousSurface: View {
             .padding(.bottom, 24)
         }
         .scrollDismissesKeyboard(.interactively)
+    }
+
+    /// Everyone at the table but the cook, by name, for Sous's intro.
+    private var others: [String] {
+        let cook = household.admin?.id
+        return household.members.filter { $0.id != cook }.map(\.name)
     }
 
     private var prompts: [SousText.Prompt] {
@@ -277,7 +281,8 @@ struct SousSurface: View {
 
     private var world: SousWorld {
         SousWorld(household: household, context: context, groceries: groceries, recipes: recipes,
-                  pantryNames: pantry.map(\.name), router: router)
+                  pantryNames: pantry.map(\.name), router: router, inSheet: !isHome,
+                  closeSheet: isHome ? nil : { dismiss() })
     }
 
     private var snapshot: SousSnapshot {

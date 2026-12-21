@@ -339,11 +339,14 @@ private struct ScanItemRow: View {
                             .pilotText(.label)
                             .foregroundStyle(item.include ? PilotColor.ink : PilotColor.ink2)
                             .lineLimit(2)
-                        // CEO round: the brand and type ("Tillamook · Medium cheddar"), or a nudge to add them.
-                        Text(item.brandLine.isEmpty ? ScanText.noBrandYet : item.brandLine)
-                            .pilotText(.meta)
-                            .foregroundStyle(item.brandLine.isEmpty ? PilotColor.ink2 : PilotColor.ink)
-                            .lineLimit(2)
+                        // CEO round: the brand and type ("Tillamook · Medium cheddar") when there is one; the
+                        // editor still offers to add them.
+                        if !item.brandLine.isEmpty {
+                            Text(item.brandLine)
+                                .pilotText(.meta)
+                                .foregroundStyle(PilotColor.ink)
+                                .lineLimit(2)
+                        }
                         // Wraps only after a dot, so "Dairy & Eggs" never splits.
                         Text(ScanText.lineBreakingBetweenParts(item.detailLine))
                             .pilotText(.meta)

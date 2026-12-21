@@ -46,9 +46,12 @@ struct SettingsDeliverySection: View {
                         .padding(.horizontal, PilotLayout.margin)
                         .padding(.top, PilotSpace.s)
                 }
+                #if DEBUG
+                // Development keys only: never shown in a release build.
                 SettingsToggleRow(title: DeliveryText.testServer, detail: DeliveryText.testServerDetail,
                                   isOn: $testServer)
                     .padding(.top, PilotSpace.l)
+                #endif
                 footer.padding(.top, PilotSpace.m)
             } else {
                 Color.clear.frame(height: 120).accessibilityHidden(true)
@@ -136,6 +139,7 @@ struct SettingsDeliverySection: View {
                 }
                 .buttonStyle(.pilotQuiet(.small))
                 .padding(.leading, -12)
+                .accessibilityAddTraits(.isLink)
             }
             SettingsNoteLine(text: DeliveryText.keyPrivacy)
         }

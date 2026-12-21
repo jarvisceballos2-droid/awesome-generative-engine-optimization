@@ -19,6 +19,12 @@ enum HouseholdText {
     /// "Family · 4 people", from the shared words.
     static func kindLine(_ household: Household) -> String { ShoppingText.householdLine(household) }
 
+    /// The Plan tab's one household line: "Family · 5 people · On Elena's phone".
+    static func compactLine(_ household: Household, holder: String?) -> String {
+        guard let holder, !holder.isEmpty, household.members.count > 1 else { return kindLine(household) }
+        return kindLine(household) + " \u{00B7} On \(holder)\u{2019}s phone"
+    }
+
     /// "Mom, admin" for VoiceOver; "Lucy" for everyone else.
     static func memberLabel(_ member: HouseholdMember, isAdmin: Bool) -> String {
         isAdmin ? "\(member.name), \(admin.lowercased())" : member.name

@@ -28,6 +28,8 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var toast: PilotToastItem?
     @State private var showsCheck = false
+    /// Keys, models and Delivery's key live folded under "Advanced"; most families never open it.
+    @State private var showsAdvanced = false
 
     init() {
         startKeys = nil
@@ -42,6 +44,7 @@ struct SettingsView: View {
         startKeys = shotKeys
         self.startAt = startAt
         shotDeliveryKey = deliveryKey
+        _showsAdvanced = State(initialValue: startAt.map { $0 != .end } ?? false)
     }
     #endif
 
@@ -54,17 +57,20 @@ struct SettingsView: View {
                         SettingsTableSection().padding(.top, 24)
                         SettingsHouseSection().padding(.top, 32)
                         SettingsShoppingSection().padding(.top, 32)
-                        deliverySection
-                            .padding(.top, 32)
-                            .id(SettingsScrollStart.delivery)
-                        SettingsAISection(toast: $toast, startKeys: startKeys)
-                            .padding(.top, 32)
-                            .id(SettingsScrollStart.ai)
                         SettingsRemindersSection().padding(.top, 32)
                         SettingsDataSection(toast: $toast).padding(.top, 32)
                         SettingsAboutSection { showsCheck = true }
                             .padding(.top, 32)
                             .id(SettingsScrollStart.end)
+                        advancedHeader.padding(.top, 32)
+                        if showsAdvanced {
+                            deliverySection
+                                .padding(.top, 24)
+                                .id(SettingsScrollStart.delivery)
+                            SettingsAISection(toast: $toast, startKeys: startKeys)
+                                .padding(.top, 32)
+                                .id(SettingsScrollStart.ai)
+                        }
                     }
                     .padding(.bottom, 32)
                 }
@@ -78,6 +84,20 @@ struct SettingsView: View {
         }
         .presentationDetents([.large])
         .pilotSheet()
+    }
+
+    /// "Advanced", then one row that unfolds the Delivery key and the AI keys and models under it.
+    private var advancedHeader: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeader(SettingsText.advancedHead, kind: SettingsLook.head, detail: SettingsText.advancedDetail)
+            PilotValueRow(title: SettingsText.advancedRow,
+                          value: showsAdvanced ? SettingsText.advancedHide : SettingsText.advancedShow) {
+                withAnimation(.easeInOut(duration: 0.2)) { showsAdvanced.toggle() }
+            }
+            .padding(.horizontal, PilotLayout.margin)
+            .padding(.top, 12)
+            .accessibilityAddTraits(.isButton)
+        }
     }
 
     /// Delivery, with the shot's key state in DEBUG shots.

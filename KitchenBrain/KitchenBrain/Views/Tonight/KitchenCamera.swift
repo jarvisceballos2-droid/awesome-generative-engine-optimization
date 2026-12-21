@@ -133,9 +133,16 @@ struct KitchenCameraView: View {
 
     @ViewBuilder private var preview: some View {
         if let still {
-            Image(uiImage: still)
-                .resizable()
-                .scaledToFill()
+            // A clear frame the size of the screen carries the photo, so a wide photo is cropped to the screen and
+            // never widens the controls laid out on top of it.
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay {
+                    Image(uiImage: still)
+                        .resizable()
+                        .scaledToFill()
+                }
+                .clipped()
                 .ignoresSafeArea()
                 .accessibilityHidden(true)
         } else {
@@ -302,16 +309,17 @@ private struct CameraChrome: View {
                     .frame(minHeight: PilotLayout.minTarget)
                     Spacer(minLength: 0)
                     if mode == .photos {
-                                        PhotosBottomBar(shots: shots, pendingShots: pendingShots, note: note,
-                                                        canShoot: canShoot, onShutter: onShutter,
-                                                        onLibrary: onLibrary, onSample: onSample,
-                                                        onRemoveShot: onRemoveShot, onRead: onRead)
-                                    } else {
-                                        CameraBottomBar(mode: mode, isRecording: isRecording, elapsed: elapsed, cue: cue,
-                                                        canShoot: canShoot, onShutter: onShutter, onLibrary: onLibrary,
-                                                        onSample: onSample, onMode: onMode)
-                                    }
+                        PhotosBottomBar(shots: shots, pendingShots: pendingShots, note: note,
+                                        canShoot: canShoot, onShutter: onShutter,
+                                        onLibrary: onLibrary, onSample: onSample,
+                                        onRemoveShot: onRemoveShot, onRead: onRead)
+                    } else {
+                        CameraBottomBar(mode: mode, isRecording: isRecording, elapsed: elapsed, cue: cue,
+                                        canShoot: canShoot, onShutter: onShutter, onLibrary: onLibrary,
+                                        onSample: onSample, onMode: onMode)
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transition(.opacity)
             }
         }
@@ -473,6 +481,7 @@ private struct PhotosBottomBar: View {
             Text(hint)
                 .pilotText(note == nil ? .meta : .label)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, note == nil ? 0 : PilotSpace.m)
                 .padding(.vertical, note == nil ? 0 : PilotSpace.xs)
                 .background {
@@ -480,6 +489,7 @@ private struct PhotosBottomBar: View {
                 }
                 .frame(minHeight: 28)
                 .padding(.horizontal, PilotLayout.margin)
+                .frame(maxWidth: .infinity)
                 .id(hint)
                 .transition(.opacity)
             if total > 0 {

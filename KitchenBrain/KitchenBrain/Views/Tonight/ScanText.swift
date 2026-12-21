@@ -229,8 +229,8 @@ enum ScanText {
 
     // 7.4 Found items
     static let foundMeta = "Tap any to leave it out."
-    static let addMode = "Add to what\u{2019}s there"
-    static let replaceMode = "Replace amounts"
+    static let addMode = "Add to it"
+    static let replaceMode = "Replace it"
     static let addModeMeta = "Amounts are added to the ones listed."
     static let replaceModeMeta = "Amounts in the photos replace the ones listed."
     static let sampleBanner = "Sample items, not from your photos."

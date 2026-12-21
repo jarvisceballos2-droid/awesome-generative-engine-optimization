@@ -328,7 +328,7 @@ private struct GalleryChromePage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PilotNavBar(.flow(step: 2, of: 4, onSkip: {}))
-            SectionHeader("Use the kale today.", detail: "It goes in tonight\u{2019}s stew.")
+            SectionHeader("Cook with the kale.", detail: "It goes in tonight\u{2019}s stew.")
                 .padding(.top, 8)
             GalleryMeters(eggs: art.crop(.eggs))
                 .padding(.horizontal, PilotLayout.margin)

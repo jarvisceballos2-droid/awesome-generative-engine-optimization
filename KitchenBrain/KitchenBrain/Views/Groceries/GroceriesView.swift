@@ -98,6 +98,11 @@ struct GroceriesView: View {
         .sheet(isPresented: $showsDelivery) {
             DeliverySheet(lines: DeliveryService.lines(from: toBuy), shareText: share)
         }
+        .onChange(of: router?.showsDelivery, initial: true) { _, asked in
+            guard asked == true else { return }
+            router?.showsDelivery = false
+            if !toBuy.isEmpty { showsDelivery = true }
+        }
         .sensoryFeedback(trigger: ticks) { _, _ in Effects.feedback(.light) }
         .sensoryFeedback(trigger: sends) { _, _ in Effects.feedback(.primary) }
         .sheet(isPresented: $showsBudget) {

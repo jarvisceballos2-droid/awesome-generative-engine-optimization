@@ -118,9 +118,7 @@ struct PlanView: View {
         let isAdmin = holderIsAdmin
         return VStack(alignment: .leading, spacing: 0) {
             PlanHouseholdSection(household: household, holder: holder, holderIsAdmin: isAdmin,
-                                 onSwitch: { groupSheet = .holder },
-                                 onManage: { groupSheet = .manage },
-                                 onInvite: { groupSheet = .invite })
+                                 onSwitch: { groupSheet = .holder })
             SectionHeader(HouseholdText.weekHead, kind: .head, detail: PlanText.countLine(planned: week.plannedCount))
                 .padding(.top, PilotSpace.xxl)
             if !isAdmin {
@@ -165,7 +163,8 @@ struct PlanView: View {
         // Sous round: the household's spice-it-up night says so on its day line, and an empty one asks for something new.
         let isSpice = household.rules.isSpiceNight(entry.date)
         let plainLine = PlanText.dayLine(entry.date, now: now)
-        let dayLine = isSpice ? PlanText.spiceDayLine(plainLine) : plainLine
+        // Pilot draws the spice night as a flame chip; Yolk keeps it on the day line.
+        let dayLine = isSpice && KBDesign.isYolk ? PlanText.spiceDayLine(plainLine) : plainLine
         let isToday = Calendar.current.isDate(entry.date, inSameDayAs: now)
         let isFirst = entry.id == RecipeScreenText.weekDays(from: now).first
         if let recipe = entry.recipe {
@@ -175,13 +174,14 @@ struct PlanView: View {
                            onOpen: { open(recipe) },
                            onSwap: { sheetDay = PlanSheetDay(date: entry.date, currentID: recipe.persistentModelID) },
                            onUnplan: holderIsAdmin ? { unplan(recipe) } : nil,
-                           time: PlanText.timeTag(minutes: recipe.minutes), isToday: isToday, isFirst: isFirst)
+                           time: PlanText.timeTag(minutes: recipe.minutes), isToday: isToday, isFirst: isFirst,
+                           spice: isSpice)
         } else {
             PlanEmptyDayRow(detail: dayLine,
                             label: isSpice ? PlanText.emptySpiceDayLabel(entry.date, now: now)
                                            : PlanText.emptyDayLabel(entry.date, now: now),
                             heading: isSpice ? PlanText.emptySpiceDay : PlanText.emptyDay,
-                            isToday: isToday, isFirst: isFirst) {
+                            isToday: isToday, isFirst: isFirst, spice: isSpice) {
                 sheetDay = PlanSheetDay(date: entry.date, currentID: nil)
             }
         }
@@ -596,6 +596,7 @@ private struct PlanPlannedRow: View {
     var time: String? = nil
     var isToday: Bool = false
     var isFirst: Bool = false
+    var spice: Bool = false
 
     var body: some View {
         row
@@ -640,7 +641,8 @@ private struct PlanPlannedRow: View {
             .accessibilityLabel(Text([title, detail, time].compactMap { $0 }.map(pilotSentence).joined(separator: " ")))
             .accessibilityAddTraits(.isButton)
         } else {
-            DishRow(title: title, detail: detail, media: media, style: .plain, placeholder: placeholder, action: onOpen)
+            DishRow(title: title, detail: detail, media: media, style: .plain, placeholder: placeholder, spice: spice,
+                    action: onOpen)
         }
     }
 }
@@ -678,6 +680,7 @@ private struct PlanEmptyDayRow: View {
     var heading: String = PlanText.emptyDay
     var isToday: Bool = false
     var isFirst: Bool = false
+    var spice: Bool = false
     let action: () -> Void
 
     var body: some View {
@@ -692,6 +695,7 @@ private struct PlanEmptyDayRow: View {
                         PlanYolkDayLine(text: detail, isToday: isToday)
                     } else {
                         Text(detail).pilotText(.meta).foregroundStyle(PilotColor.ink2)
+                        if spice { SpiceNightChip().padding(.top, 4) }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

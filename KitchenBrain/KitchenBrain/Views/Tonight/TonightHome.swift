@@ -287,13 +287,13 @@ struct TonightHome: View {
         .padding(.horizontal, PilotLayout.margin)
     }
 
-    /// "Tonight, I'd make" in body ink 2, and "Not tonight" pulled 12 toward the edge like SectionHeader's trailing
-    /// button. The row keeps the body line's height; the button keeps its 44 pt target.
+    /// "Tonight, I'd make" in Pilot red, label weight (as the Pilot reference 03-recipes draws it), and "Not tonight"
+    /// pulled 12 toward the edge like SectionHeader's trailing button. The button keeps its 44 pt target.
     private func leadInRow(showsNotTonight: Bool) -> some View {
         HStack(alignment: .center, spacing: PilotSpace.s) {
             Text(TonightText.leadIn)
-                .pilotText(.body)
-                .foregroundStyle(PilotColor.ink2)
+                .pilotText(.label)
+                .foregroundStyle(PilotColor.red)
             Spacer(minLength: PilotSpace.s)
             if showsNotTonight {
                 Button(TonightText.notTonight, action: actions.notTonight)

@@ -113,7 +113,7 @@ struct KitchenView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: PilotSpace.xl, pinnedViews: [.sectionHeaders]) {
-                        KitchenWelcomeHeader(status: status, compact: !pantry.isEmpty, photo: shown?.image,
+                        KitchenWelcomeHeader(status: status, count: pantry.count, compact: !pantry.isEmpty, photo: shown?.image,
                                              onScan: openScan)
                             .padding(.top, PilotLayout.rootContentTop)
                             // Yolk: the Scan key's shadow fades out before the pinned list bar's opaque ground
@@ -257,7 +257,8 @@ struct KitchenView: View {
     /// the item (`router.tonightPick`, which Recipes keeps): by name (`usesExpiring`) or standing in for one of its
     /// ingredients (the kale for the stew's spinach).
     private func useFirstLead(_ first: KitchenEntry?) -> KitchenLead? {
-        guard let first else { return nil }
+        // Expiry dates are gone (the Sous round): there is never a date-driven lead.
+        guard let first, first.days != nil else { return nil }
         let pick = router?.tonightPick
         let uses = (pick?.usesExpiring ?? []) + (pick?.ingredients.compactMap(\.standIn) ?? [])
         return KitchenLead(
@@ -435,10 +436,8 @@ struct KitchenView: View {
         }
     }
 
-    /// "Still good" (KB-11): the date moves to 3 days from today, in one save.
+    /// "Still good" (KB-11). Expiry dates are gone (the Sous round), so nothing is written: the item simply stays.
     private func stillGood(_ item: PantryItem) {
-        item.expiresOn = KitchenDates.stillGood(now: Date())
-        try? context.save()
         toast = PilotToastItem(text: KitchenText.movedOn(item.name))
     }
 

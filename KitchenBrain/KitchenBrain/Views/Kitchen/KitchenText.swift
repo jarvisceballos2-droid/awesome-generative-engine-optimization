@@ -78,13 +78,9 @@ enum KitchenText {
 
     // MARK: Use first (6.1)
 
-    /// From the first, soonest use-first item: 0 days "Use the kale today.", 1 "Use the kale by tomorrow.",
-    /// 2 to 3 "Use the kale soon."
+    /// "Cook with the kale." No dates: expiry dates were removed (the Sous round), so `days` is ignored.
     static func useFirstHead(name: String, days: Int) -> String {
-        let word = sentenceName(name)
-        if days <= 0 { return "Use the \(word) today." }
-        if days == 1 { return "Use the \(word) by tomorrow." }
-        return "Use the \(word) soon."
+        "Cook with the \(sentenceName(name))."
     }
 
     /// "It goes in tonight's stew." when tonight's pick uses the item; otherwise "Tap it for dinners that use it."

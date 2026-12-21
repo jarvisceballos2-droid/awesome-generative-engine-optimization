@@ -22,6 +22,7 @@ struct CookingModeView: View {
     }
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(PilotRouter.self) private var router: PilotRouter?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(Effects.settingKey) private var effectsOn = true
@@ -72,6 +73,11 @@ struct CookingModeView: View {
             Button(RecipeScreenText.keepIt, role: .cancel) {}
         }
         .sheet(isPresented: $showsSous) { SousChatView(startPrompt: RecipeScreenText.askSousPrompt(dish.title)) }
+        // Sous, opened over cooking, is going somewhere else (the camera, a tab): step out of her way.
+        .onChange(of: router?.closeSheetsToken) { _, _ in
+            showsSous = false
+            dismiss()
+        }
         .sheet(isPresented: $showsCooked, onDismiss: cookedClosed) {
             CookedSheet(dish: dish) { toast in
                 finishedToast = toast

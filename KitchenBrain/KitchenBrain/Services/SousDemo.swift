@@ -64,7 +64,14 @@ enum SousDemo {
             )
         }
 
-        if text.contains("deliver") || text.contains("order") || text.contains("groceries") {
+        if text.contains("deliver") || text.contains("order") {
+            return SousReply(
+                reply: "Here's your list, ready to send. Pick a store and check it over before you pay.",
+                actions: [SousReply.Action(type: .openDelivery)]
+            )
+        }
+
+        if text.contains("groceries") {
             return SousReply(
                 reply: "Here's your list. Tap \u{201C}Get it delivered\u{201D} to send it to a store.",
                 actions: [SousReply.Action(type: .openGroceries)]
@@ -119,7 +126,7 @@ enum SousDemo {
         }
 
         return SousReply(
-            reply: "I'm in sample mode, so I can only do the basics. Add an AI key in Settings and I can answer anything about your kitchen.",
+            reply: "I can't answer that one yet. I can find dinners from your kitchen, plan your week, add things to your list and start a family vote.",
             suggestions: ["What can I make tonight?", "Plan my week", "Add milk to my list"]
         )
     }

@@ -248,7 +248,15 @@ enum SettingsText {
     /// "Removed your Claude key."
     static func removedKey(_ provider: String) -> String { "Removed your \(provider) key." }
 
-    static let footerLead = "Without a key, Kitchen Brain uses free sample answers."
+    static let footerLead = "Without a key, Sous answers from your cookbook and your kitchen."
+
+    // MARK: Advanced (keys and models, folded away)
+
+    static let advancedHead = "Advanced"
+    static let advancedDetail = "Your own keys for Sous and Instacart. Most families never need these."
+    static let advancedRow = "Keys and models"
+    static let advancedShow = "Show"
+    static let advancedHide = "Hide"
 
     /// The key site's link: "Get a Gemini key at aistudio.google.com".
     static func getKey(provider: String, site: String) -> String { "Get a \(provider) key at \(site)" }

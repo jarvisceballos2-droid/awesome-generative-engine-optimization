@@ -27,6 +27,21 @@ struct SousWorld {
     let pantryNames: [String]
     let router: PilotRouter?
     var now: Date = .now
+    /// True when Sous is a sheet (over a recipe, cooking, or any tab): before she opens another place, her sheet and
+    /// the sheets under it close.
+    var inSheet = false
+    /// Closes Sous's own sheet (her `dismiss`); nil on the Sous tab.
+    var closeSheet: (@MainActor () -> Void)? = nil
+
+    /// The recipes as they are now in the store, not as they were when the question was sent.
+    var liveRecipes: [Recipe] {
+        (try? context.fetch(FetchDescriptor<Recipe>())) ?? recipes
+    }
+
+    /// The grocery list as it is now in the store.
+    var liveGroceries: [GroceryItem] {
+        (try? context.fetch(FetchDescriptor<GroceryItem>())) ?? groceries
+    }
 }
 
 /// A recipe Sous wants on screen (`open_recipe`).
@@ -54,19 +69,21 @@ final class SousActions {
         return true
     }
 
-    /// Carries out `actions` in order. Returns the receipts, and a recipe to open when one was asked for.
+    /// Carries out `actions` in order. Returns the receipts, and a recipe to open when one was asked for. Places Sous
+    /// opens (the camera, a tab, delivery) are opened after her sheet and any sheet under it are down, and only get a
+    /// receipt when there is a router to open them.
     func apply(_ actions: [SousReply.Action], in world: SousWorld) -> (receipts: [SousReceipt], open: SousRecipeRequest?) {
         var receipts: [SousReceipt] = []
         var open: SousRecipeRequest?
-        var plannedTitles: [String] = []
+        /// Days planned in this turn: a second plan_dinner for the same day is dropped, so one dinner a day sticks.
+        var plannedDays: Set<Date> = []
         for action in actions {
             switch action.type {
             case .addToList:
                 receipts += addToList(action.items, in: world)
             case .planDinner:
-                if let receipt = planDinner(action.dish, day: action.day, in: world, alsoPlanned: plannedTitles) {
+                if let receipt = planDinner(action.dish, day: action.day, in: world, plannedDays: &plannedDays) {
                     receipts.append(receipt)
-                    plannedTitles.append(action.dish)
                 }
             case .startPoll:
                 receipts.append(startPoll(action.dishes, in: world))
@@ -77,23 +94,53 @@ final class SousActions {
                     receipts.append(SousReceipt(text: SousText.openedRecipe(draft.title)))
                 }
             case .openGroceries:
-                world.router?.tab = .groceries
-                world.router?.showsSous = false
-                receipts.append(SousReceipt(text: SousText.openedGroceries))
+                if leave(world, then: { $0.tab = .groceries }) {
+                    receipts.append(SousReceipt(text: SousText.openedGroceries))
+                }
+            case .openDelivery:
+                let count = world.liveGroceries.filter { !$0.isChecked }.count
+                if count == 0 {
+                    receipts.append(SousReceipt(text: SousText.nothingToDeliver, isNote: true))
+                } else if leave(world, then: { router in
+                    router.tab = .groceries
+                    router.showsDelivery = true
+                }) {
+                    receipts.append(SousReceipt(text: SousText.openedDelivery(count)))
+                }
             case .scanKitchen:
-                world.router?.showsSous = false
-                world.router?.showsScan = true
-                receipts.append(SousReceipt(text: SousText.openedScan))
+                if leave(world, then: { $0.showsScan = true }) {
+                    receipts.append(SousReceipt(text: SousText.openedScan))
+                }
             }
         }
         try? world.context.save()
         return (receipts, open)
     }
 
+    /// Opens another place through the router. In a sheet, Sous's sheet and the recipe or cooking sheets under it
+    /// close first (`closeSheetsToken`) and `go` runs once they are down, so the camera or a tab is never opened
+    /// behind them. False when there is no router (a preview), so no receipt claims it happened.
+    @discardableResult
+    private func leave(_ world: SousWorld, then go: @escaping @MainActor (PilotRouter) -> Void) -> Bool {
+        guard let router = world.router else { return false }
+        guard world.inSheet || router.showsSous else {
+            go(router)
+            return true
+        }
+        router.showsSous = false
+        router.closeSheetsToken += 1
+        world.closeSheet?()
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            go(router)
+        }
+        return true
+    }
+
     // MARK: - add_to_list
 
     private func addToList(_ items: [SousReply.Item], in world: SousWorld) -> [SousReceipt] {
-        var onList = Set(world.groceries.filter { !$0.isChecked }.map { Self.key($0.name) })
+        var onList = Set(world.liveGroceries.filter { !$0.isChecked }.map { Self.key($0.name) })
         var added: [GroceryItem] = []
         var already: [String] = []
         for item in items {
@@ -129,35 +176,47 @@ final class SousActions {
     // MARK: - plan_dinner
 
     /// One dinner a day, as the Plan tab does: what was on that day comes off (and goes when it isn't saved);
-    /// Undo puts it back.
-    private func planDinner(_ dish: String, day text: String, in world: SousWorld, alsoPlanned: [String]) -> SousReceipt? {
+    /// Undo puts it back. Reads the recipes as they are now (earlier actions of this turn included). A dish that is
+    /// neither saved nor in the cookbook is saved as "Sous is writing this recipe…" and filled in by the AI.
+    private func planDinner(_ dish: String, day text: String, in world: SousWorld,
+                            plannedDays: inout Set<Date>) -> SousReceipt? {
         let title = dish.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return nil }
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: world.now)
         let day = calendar.startOfDay(for: Self.parseDay(text, calendar: calendar) ?? today)
-        guard day >= today else { return nil }
+        guard day >= today, !plannedDays.contains(day) else { return nil }
 
+        let recipes = world.liveRecipes
         // Reuse a saved recipe with this title when there is one.
-        let existing = world.recipes.first { $0.title.caseInsensitiveCompare(title) == .orderedSame }
+        let existing = recipes.first { $0.title.caseInsensitiveCompare(title) == .orderedSame }
         let recipe: Recipe
         var inserted = false
+        var needsWriting = false
         if let existing {
             recipe = existing
         } else {
-            guard let draft = draft(for: title, in: world) else { return nil }
+            guard var draft = draft(for: title, in: world) else { return nil }
+            if draft.ingredients.isEmpty {
+                draft.summary = SousText.writingRecipe
+                needsWriting = true
+            }
             recipe = Recipe(draft: draft)
             world.context.insert(recipe)
             inserted = true
         }
         let previousDay = recipe.plannedFor
-        var displaced: [(recipe: Recipe, wasDeleted: Bool)] = []
-        for other in world.recipes where other !== recipe {
+        var displaced: [Recipe] = []
+        for other in recipes where other !== recipe {
             guard let date = other.plannedFor, calendar.isDate(date, inSameDayAs: day) else { continue }
             other.plannedFor = nil
-            displaced.append((other, false))
+            displaced.append(other)
         }
         recipe.plannedFor = day
+        plannedDays.insert(day)
+        if needsWriting {
+            writeRecipe(recipe, household: world.household, context: world.context)
+        }
 
         let receipt = SousReceipt(text: SousText.planned(recipe.title, day: SousText.dayName(day, now: world.now)))
         let context = world.context
@@ -167,12 +226,48 @@ final class SousActions {
             } else {
                 recipe.plannedFor = previousDay
             }
-            for entry in displaced {
-                entry.recipe.plannedFor = day
+            for other in displaced {
+                other.plannedFor = day
             }
             try? context.save()
         }
         return receipt
+    }
+
+    /// Asks the AI for the full recipe of a dish the cookbook doesn't have and fills the saved row in. With no key
+    /// (or no answer) the placeholder line is cleared, so the recipe reads as a title to cook from, not as stuck.
+    private func writeRecipe(_ recipe: Recipe, household: Household, context: ModelContext) {
+        let title = recipe.title
+        let inventory = ((try? context.fetch(FetchDescriptor<PantryItem>())) ?? []).promptInventory
+        Task { @MainActor in
+            let written: RecipeDraft? = await Task.detached(priority: .userInitiated) { () async -> RecipeDraft? in
+                guard !KitchenAI.isUsingDemo else { return nil }
+                var request = RecipeRequest(mealType: .dinner,
+                                            preferences: "Write the full recipe for exactly this dish: \(title).",
+                                            prioritizeExpiring: false)
+                request.count = 1
+                let drafts = try? await KitchenAI.make().suggestRecipes(inventory: inventory, household: household,
+                                                                         request: request)
+                return drafts?.first { !$0.ingredients.isEmpty }
+            }.value
+            guard recipe.modelContext != nil, recipe.summary == SousText.writingRecipe else { return }
+            if let written {
+                recipe.summary = written.summary
+                recipe.minutes = written.minutes
+                recipe.servings = written.servings
+                recipe.difficulty = written.difficulty
+                recipe.ingredientsData = (try? JSONEncoder().encode(written.ingredients)) ?? Data()
+                recipe.steps = written.steps
+                recipe.tip = written.tip
+                recipe.style = written.style
+                recipe.adaptations = written.adaptations
+                recipe.estimatedCost = written.estimatedCost
+                recipe.cuisine = written.cuisine ?? ""
+            } else {
+                recipe.summary = ""
+            }
+            try? context.save()
+        }
     }
 
     // MARK: - start_poll
@@ -192,9 +287,10 @@ final class SousActions {
         let poll = PollStarter.start(options: options, voterIDs: voters, cookID: cook)
         let receipt = SousReceipt(text: SousText.pollStarted(options.count))
         undos[receipt.id] = { PollStore.shared.cancel(poll.id) }
-        world.router?.showsSous = false
-        world.router?.openPollID = poll.id
-        world.router?.tab = .plan
+        leave(world) { router in
+            router.openPollID = poll.id
+            router.tab = .plan
+        }
         return receipt
     }
 

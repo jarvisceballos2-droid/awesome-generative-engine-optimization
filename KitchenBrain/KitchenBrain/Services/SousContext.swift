@@ -70,7 +70,8 @@ enum SousContext {
     week, first propose the dinners in "reply" and "dishes" and only add plan_dinner actions after the cook says yes.
     - start_poll: let the family vote on 2 or 3 "dishes" tonight.
     - open_recipe: show the recipe for "dish".
-    - open_groceries: show the grocery list (also for "order groceries" or "get it delivered").
+    - open_groceries: show the grocery list.
+    - open_delivery: send the grocery list to a delivery store ("order groceries", "get it delivered").
     - scan_kitchen: open the camera to photograph the fridge, freezer and pantry.
     Only add an action when the cook asked for it or agreed to it. Never claim you did something without its action.
 

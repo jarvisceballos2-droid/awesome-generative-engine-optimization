@@ -26,7 +26,7 @@ enum GroceryTripText {
     static let sourcesHead = "Pages checked"
     static let cheapestTag = "Cheapest"
     static let bestTag = "Best pick"
-    static let sampleDetail = "These are typical prices, not checked today. Add an AI key in Settings \u{2192} AI to check real prices at your stores."
+    static let sampleDetail = "These are typical prices, not checked today. Add an AI key in Settings \u{2192} Advanced to check real prices at your stores."
     static let nothingPricedTitle = "No prices found."
     static let nothingPricedMessage = "The search didn\u{2019}t find prices for your list at your stores. Try again later, or add another store."
     static let shareTrip = "Share this trip"

@@ -6,44 +6,114 @@ import SwiftUI
 
 // MARK: - The mark
 
-/// Sous's face: the Pilot oven mark on a soft surface tile. 64 on the fresh home, 32 in the header.
+/// Sous's face: the Pilot oven mark, lit (its window glowing, the red lamp on), on a soft surface tile.
 struct SousMark: View {
     var size: CGFloat = 64
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let c = colorScheme == .dark ? OvenPalette.dark : OvenPalette.light
         PilotRadius.shape(size >= 48 ? 20 : 10)
             .fill(PilotColor.surface)
             .frame(width: size, height: size)
-            .overlay { OvenMark().frame(width: size * 0.62) }
+            .overlay {
+                ZStack {
+                    OvenBody().fill(c.body)
+                    OvenKnobs().fill(c.knob)
+                    OvenLamp().fill(c.lamp)
+                    OvenHandle().fill(c.handle)
+                    OvenGlow(amount: 1)
+                    OvenWindow().fill(c.window)
+                    OvenPot().fill(c.pot)
+                }
+                .aspectRatio(BrandBox.ovenAspect, contentMode: .fit)
+                .frame(width: size * 0.62)
+            }
             .accessibilityHidden(true)
+    }
+}
+
+// MARK: - The household line
+
+/// Who Sous cooks for, under the greeting: everyone at the table as a Pilot name tag in their colour, then the
+/// spice-it-up night as a chip with the red flame. Not interactive; it reads as one line to VoiceOver.
+struct SousHouseholdLine: View {
+    let members: [HouseholdMember]
+    let spiceDay: String?
+
+    var body: some View {
+        let ids = members.map(\.id)
+        let tints = PersonTints.peek(ids, cook: ids.first)
+        PilotFlowLayout(spacing: 6, lineSpacing: 8) {
+            ForEach(members) { member in
+                WhoPill(name: member.name, tint: tints[member.id] ?? .honey)
+            }
+            if let spiceDay {
+                SousSpiceChip(day: spiceDay)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(label))
+    }
+
+    private var label: String {
+        var words = "Cooking for " + SousText.list(members.map(\.name))
+        if let spiceDay { words += ". " + SousText.spiceNight(spiceDay) }
+        return words
+    }
+}
+
+/// "Spice night: Friday", the Pilot flame chip.
+struct SousSpiceChip: View {
+    let day: String
+
+    var body: some View {
+        SpiceNightChip(text: SousText.spiceNight(day))
     }
 }
 
 // MARK: - Sample prompts
 
-/// One sample prompt: a surface tile, at least 96 tall, its icon on top and the words under it. Tap sends it.
+/// One sample prompt: a surface tile 76 tall, its icon beside the words. Tap sends it. The spice-it-up prompt's icon
+/// is the red flame.
 struct SousPromptTile: View {
     let prompt: SousText.Prompt
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 12) {
-                PilotSymbol(Self.icon(prompt.icon))
-                    .foregroundStyle(PilotColor.ink)
+            HStack(alignment: .center, spacing: 10) {
+                icon
+                    .frame(width: 24, height: 24)
                 Text(prompt.title)
                     .pilotText(.label)
                     .foregroundStyle(PilotColor.ink)
                     .multilineTextAlignment(.leading)
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.85)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
         }
         .buttonStyle(ShadeOnPressStyle())
         .accessibilityLabel(Text(prompt.title))
         .accessibilityHint(Text("Asks \(SousText.spokenName)"))
+    }
+
+    @ViewBuilder private var icon: some View {
+        if prompt.icon == .spice {
+            Flame()
+                .fill(PilotColor.red)
+                .aspectRatio(BrandBox.flameAspect, contentMode: .fit)
+                .frame(height: 22)
+                .accessibilityHidden(true)
+        } else {
+            PilotSymbol(Self.icon(prompt.icon))
+                .foregroundStyle(PilotColor.ink)
+        }
     }
 
     static func icon(_ icon: SousText.Prompt.Icon) -> PilotIcon {
@@ -58,7 +128,7 @@ struct SousPromptTile: View {
     }
 }
 
-/// The six prompts in two columns, 12 apart.
+/// The six prompts in two columns, 12 apart: three rows that fit above the input on a 6.1-inch phone.
 struct SousPromptGrid: View {
     let prompts: [SousText.Prompt]
     let send: (String) -> Void

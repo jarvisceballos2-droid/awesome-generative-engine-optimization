@@ -95,6 +95,6 @@ struct DemoKitchenAI: KitchenAIService {
         if question.contains("plan") || question.contains("dinners") || question.contains("week") {
             return "Three dinners to start a week:\n1. Za'atar chicken and crushed potatoes\n2. Black bean and pepper tacos\n3. Spinach and cheddar frittata\nWith an AI key, Kitchen Brain plans around what you actually have."
         }
-        return "Kitchen Brain can't read your question without an AI key. Add a free Gemini key in Settings → AI and it will answer anything about cooking with what's in your kitchen."
+        return "Kitchen Brain can't read your question without an AI key. Add a free Gemini key in Settings → Advanced and it will answer anything about cooking with what's in your kitchen."
     }
 }
