@@ -280,9 +280,14 @@ struct SousSurface: View {
     // MARK: What Sous reads and acts on
 
     private var world: SousWorld {
-        SousWorld(household: household, context: context, groceries: groceries, recipes: recipes,
-                  pantryNames: pantry.map(\.name), router: router, inSheet: !isHome,
-                  closeSheet: isHome ? nil : { dismiss() })
+        var close: (@MainActor () -> Void)? = nil
+        if !isHome {
+            let dismissSheet = dismiss
+            close = { dismissSheet() }
+        }
+        return SousWorld(household: household, context: context, groceries: groceries, recipes: recipes,
+                         pantryNames: pantry.map(\.name), router: router, now: .now, inSheet: !isHome,
+                         closeSheet: close)
     }
 
     private var snapshot: SousSnapshot {
