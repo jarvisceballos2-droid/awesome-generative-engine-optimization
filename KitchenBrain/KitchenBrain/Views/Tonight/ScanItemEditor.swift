@@ -6,7 +6,8 @@
 // kitchen until "Add <n> to Kitchen".
 //
 // DECISION (V2): `[.medium, .large]` (`.large` only at accessibility sizes), so the keyboard and the category chips
-// always have room; at `.medium` the name, the amount and "Good for" show above the key, the chips just below.
+// always have room; at `.medium` the name and the amount show above the key, the chips just below. "Sous" round: no
+// "Good for" row (no expiry dates anywhere).
 //
 // CEO round (package SCAN): this is where the confirm step fixes an item. It adds the type and the brand (typed, or
 // picked from common ones for the cook's stores: `itemOptions`, the demo's built-in answers without a key) and
@@ -63,8 +64,6 @@ struct ScanItemEditor: View {
                                     onBrand: { draft.brand = $0 })
                     .padding(.top, PilotSpace.m)
                 ScanEditorSection(label: ScanText.amountLabel, labelIsSpoken: false) { amountRow }
-                    .padding(.top, PilotSpace.margin)
-                ScanEditorSection(label: ScanText.goodForLabel, labelIsSpoken: false) { daysStepper }
                     .padding(.top, PilotSpace.margin)
                 ScanEditorSection(label: ScanText.categoryLabel, labelIsSpoken: true) { categoryChips }
                     .padding(.top, PilotSpace.margin)
@@ -194,18 +193,6 @@ struct ScanItemEditor: View {
             .focused($focus, equals: .unit)
             .submitLabel(.done)
             .onSubmit { focus = nil }
-    }
-
-    private var daysStepper: some View {
-        ScanEditorStepper(
-            label: ScanText.goodForLabel,
-            value: ScanText.goodFor(days: draft.shelfLifeDays),
-            spokenValue: ScanText.goodFor(days: draft.shelfLifeDays),
-            canLess: draft.shelfLifeDays > 0,
-            canMore: draft.shelfLifeDays < 999,
-            less: { draft.shelfLifeDays = ScanEditSteps.days(draft.shelfLifeDays, up: false) },
-            more: { draft.shelfLifeDays = ScanEditSteps.days(draft.shelfLifeDays, up: true) }
-        )
     }
 
     /// Single select, like the item editor's category chips (6.3).

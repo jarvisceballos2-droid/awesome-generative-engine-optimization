@@ -13,9 +13,10 @@ import UIKit
 
 /// The camera with its chrome. `ScanGroceriesView` shows it while `ScanSession.showsCamera` is true.
 ///
-/// CEO round (package SCAN): a "Video" / "Photo" switch, Video first. In video mode the shutter records a short video
-/// with no sound (so only camera access is asked for): a timer, a ring that fills to 20 s, and live coaching from
-/// `ScanVideoCoach` ("Slow down" when the phone turns too fast, "Hold steady on the shelf" between pans).
+/// "Sous" round: photos, not video. The camera takes several photos in a row (`.photos`, the default and the only mode
+/// it offers): the shutter keeps the camera live, a counter on it says how many are in, a tray along the bottom shows
+/// each one with a remove button, and "Read 3 photos" sends them together. There is no Video / Photo switch any more.
+/// The video mode (CEO round) still compiles and still works if a caller asks for it, but nothing in the app does.
 struct KitchenCameraView: View {
     /// The shutter and the buttons show only while the camera waits for a photo (7.1).
     var showsControls: Bool = true
@@ -32,18 +33,30 @@ struct KitchenCameraView: View {
     /// No camera could start.
     let onUnavailable: () -> Void
     /// Photo or video. The session owns the choice; the switch asks for a change through `onMode`.
-    var mode: ScanCaptureMode = .photo
+    var mode: ScanCaptureMode = .photos
     var onMode: (ScanCaptureMode) -> Void = { _ in }
     /// A video started recording.
     var onRecordStarted: () -> Void = {}
     /// The finished video's file (the caller deletes it), or nil when the recording failed.
     var onVideo: (URL?) -> Void = { _ in }
+    /// Photos mode ("Sous" round): the photos in the tray, in order.
+    var shots: [ScanShot] = []
+    /// Photos between the shutter and the tray.
+    var pendingShots: Int = 0
+    /// One line about a photo that didn't work, or nil.
+    var note: String? = nil
+    /// The tray's remove button.
+    var onRemoveShot: (ScanShot.ID) -> Void = { _ in }
+    /// "Read N photos".
+    var onRead: () -> Void = {}
 
     @StateObject private var camera = CameraController()
     @StateObject private var motion = ScanMotionWatcher()
     @State private var focus: CameraFocusMark?
     @State private var elapsed: Double = 0
     @State private var coach = ScanVideoCoach()
+    /// A quick white blink over the preview when a photo is taken in photos mode (the camera stays live).
+    @State private var blink = false
     @AppStorage(Effects.settingKey) private var effectsOn = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -58,9 +71,19 @@ struct KitchenCameraView: View {
                     .transition(.opacity)
                     .id(focus.id)
             }
+            Color.white
+                .opacity(blink ? 0.55 : 0)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             CameraChrome(
                 showsControls: showsControls,
                 mode: mode,
+                shots: shots,
+                pendingShots: pendingShots,
+                note: note,
+                onRemoveShot: onRemoveShot,
+                onRead: onRead,
                 isRecording: camera.isRecording,
                 elapsed: elapsed,
                 cue: coach.cue,
@@ -142,6 +165,10 @@ struct KitchenCameraView: View {
     }
 
     private func shoot() {
+        if mode == .photos {
+            guard shots.count + pendingShots < ScanPhotosTiming.maxPhotos else { return }
+            showBlink()
+        }
         if still != nil {
             onShutter()
             return
@@ -149,6 +176,14 @@ struct KitchenCameraView: View {
         guard camera.state == .running, !camera.isCapturing else { return }
         onShutter()
         camera.capture()
+    }
+
+    /// Photos mode: a short white blink says "got it" while the camera stays live (none with Effects off or Reduce
+    /// Motion; the counter still moves).
+    private func showBlink() {
+        guard PilotMotion.isFull(effectsOn: effectsOn, reduceMotion: reduceMotion) else { return }
+        blink = true
+        withAnimation(.easeOut(duration: 0.25)) { blink = false }
     }
 
     /// Start, or stop once the video is long enough (before that, the coach asks for a few more seconds).
@@ -217,6 +252,11 @@ enum ScanScrim {
 private struct CameraChrome: View {
     let showsControls: Bool
     let mode: ScanCaptureMode
+    let shots: [ScanShot]
+    let pendingShots: Int
+    let note: String?
+    let onRemoveShot: (ScanShot.ID) -> Void
+    let onRead: () -> Void
     let isRecording: Bool
     let elapsed: Double
     let cue: ScanVideoCoach.Cue
@@ -238,7 +278,7 @@ private struct CameraChrome: View {
                 Spacer(minLength: 0)
                 LinearGradient(colors: [ScanScrim.bottom.opacity(0), ScanScrim.bottom], startPoint: .top,
                                endPoint: .bottom)
-                    .frame(height: ScanScrim.bottomHeight + (mode == .video ? 40 : 0))
+                    .frame(height: ScanScrim.bottomHeight + scrimExtra)
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)
@@ -261,14 +301,30 @@ private struct CameraChrome: View {
                     }
                     .frame(minHeight: PilotLayout.minTarget)
                     Spacer(minLength: 0)
-                    CameraBottomBar(mode: mode, isRecording: isRecording, elapsed: elapsed, cue: cue,
-                                    canShoot: canShoot, onShutter: onShutter, onLibrary: onLibrary,
-                                    onSample: onSample, onMode: onMode)
+                    if mode == .photos {
+                                        PhotosBottomBar(shots: shots, pendingShots: pendingShots, note: note,
+                                                        canShoot: canShoot, onShutter: onShutter,
+                                                        onLibrary: onLibrary, onSample: onSample,
+                                                        onRemoveShot: onRemoveShot, onRead: onRead)
+                                    } else {
+                                        CameraBottomBar(mode: mode, isRecording: isRecording, elapsed: elapsed, cue: cue,
+                                                        canShoot: canShoot, onShutter: onShutter, onLibrary: onLibrary,
+                                                        onSample: onSample, onMode: onMode)
+                                    }
                 }
                 .transition(.opacity)
             }
         }
         .foregroundStyle(PilotColor.onInk)
+    }
+
+    /// The bottom scrim grows with what sits on it: the tray and the read key in photos mode, the coach in video.
+    private var scrimExtra: CGFloat {
+        switch mode {
+        case .video: return 40
+        case .photos: return shots.isEmpty && pendingShots == 0 ? 0 : 150
+        case .photo: return 0
+        }
     }
 
     private var lightSymbol: String {
@@ -328,10 +384,6 @@ private struct CameraBottomBar: View {
                 .padding(.horizontal, PilotLayout.margin)
                 .animation(PilotMotion.gated(PilotMotion.fade, effectsOn: effectsOn, reduceMotion: reduceMotion),
                            value: cue)
-            if !isRecording {
-                CaptureModeSwitch(mode: mode, onMode: onMode)
-                    .transition(.opacity)
-            }
             ZStack {
                 if !isRecording {
                     HStack(spacing: 0) {
@@ -391,48 +443,157 @@ private struct CameraBottomBar: View {
     }
 }
 
-/// "Video  Photo": two words over the shutter, the chosen one in full white with a dot under it, the other dimmed.
-/// One adjustable element for VoiceOver ("Capture, Video").
-private struct CaptureModeSwitch: View {
-    let mode: ScanCaptureMode
-    let onMode: (ScanCaptureMode) -> Void
+// MARK: - Photos mode ("Sous" round)
+
+/// Photos mode's bottom: the coach line, the tray of photos taken (each with a remove button), "Photos" (library),
+/// the shutter with its counter and "Sample", then "Read N photos" once there is one. Before the first photo it is
+/// as calm as the old camera: one line, the shutter, two quiet words.
+private struct PhotosBottomBar: View {
+    let shots: [ScanShot]
+    let pendingShots: Int
+    let note: String?
+    let canShoot: Bool
+    let onShutter: () -> Void
+    let onLibrary: () -> Void
+    let onSample: () -> Void
+    let onRemoveShot: (ScanShot.ID) -> Void
+    let onRead: () -> Void
+
+    @AppStorage(Effects.settingKey) private var effectsOn = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var total: Int { shots.count + pendingShots }
+    private var isFull: Bool { total >= ScanPhotosTiming.maxPhotos }
+    private var motion: Animation? {
+        PilotMotion.gated(PilotMotion.select, effectsOn: effectsOn, reduceMotion: reduceMotion)
+    }
 
     var body: some View {
-        HStack(spacing: PilotSpace.xl) {
-            ForEach(ScanCaptureMode.allCases, id: \.self) { option in
-                Button {
-                    guard option != mode else { return }
-                    Effects.play(.selection)
-                    onMode(option)
-                } label: {
-                    VStack(spacing: PilotSpace.xs) {
-                        Text(CaptureModeSwitch.title(option))
-                            .pilotText(.tag)
-                            .textCase(.uppercase)
-                            .kerning(0.6)
-                        Circle()
-                            .fill(PilotColor.onInk)
-                            .frame(width: 4, height: 4)
-                            .opacity(option == mode ? 1 : 0)
+        VStack(spacing: PilotSpace.l) {
+            Text(hint)
+                .pilotText(note == nil ? .meta : .label)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, note == nil ? 0 : PilotSpace.m)
+                .padding(.vertical, note == nil ? 0 : PilotSpace.xs)
+                .background {
+                    if note != nil { Capsule().fill(Color.black.opacity(0.45)) }
+                }
+                .frame(minHeight: 28)
+                .padding(.horizontal, PilotLayout.margin)
+                .id(hint)
+                .transition(.opacity)
+            if total > 0 {
+                PhotoTray(shots: shots, pendingShots: pendingShots, onRemove: onRemoveShot)
+                    .transition(.opacity)
+            }
+            ZStack {
+                HStack(spacing: 0) {
+                    CameraTextButton(title: ScanText.photos, action: onLibrary)
+                        .disabled(isFull)
+                        .opacity(isFull ? 0.5 : 1)
+                    Spacer(minLength: 0)
+                    if total == 0 {
+                        CameraTextButton(title: ScanText.sample, action: onSample)
+                            .accessibilityLabel(Text(ScanText.trySample))
                     }
-                    .opacity(option == mode ? 1 : 0.6)
-                    .frame(minWidth: PilotLayout.minTarget, minHeight: PilotLayout.minTarget)
+                }
+                .padding(.horizontal, PilotLayout.margin)
+                ShutterButton(count: total, action: onShutter)
+                    .disabled(!canShoot || isFull)
+                    .opacity(isFull ? 0.5 : 1)
+            }
+            if total > 0 {
+                Button(ScanText.readKey(max(shots.count, 1)), action: onRead)
+                    .buttonStyle(.pilotKey(loading: pendingShots > 0))
+                    .disabled(shots.isEmpty)
+                    // The ink key, drawn in the dark scheme: a white face with ink words, so it reads on the camera.
+                    .environment(\.colorScheme, .dark)
+                    .padding(.horizontal, PilotLayout.margin)
+                    .transition(.opacity)
+            }
+        }
+        .padding(.bottom, total > 0 ? PilotSpace.l : PilotSpace.xxl)
+        .animation(motion, value: total)
+        .animation(PilotMotion.gated(PilotMotion.fade, effectsOn: effectsOn, reduceMotion: reduceMotion), value: hint)
+    }
+
+    private var hint: String {
+        if let note { return note }
+        if isFull { return ScanText.cameraHintFull }
+        return total == 0 ? ScanText.cameraHint : ScanText.cameraHintMore
+    }
+}
+
+/// The photos taken, left to right in the order taken: 56 pt rounded thumbnails, each with a 28 pt remove disc on its
+/// top-trailing corner (a 44 pt target), and a soft placeholder for one still being made. It scrolls sideways past
+/// what fits and keeps the newest in view.
+private struct PhotoTray: View {
+    let shots: [ScanShot]
+    let pendingShots: Int
+    let onRemove: (ScanShot.ID) -> Void
+
+    private let side: CGFloat = 56
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: PilotSpace.m) {
+                    ForEach(Array(shots.enumerated()), id: \.element.id) { index, shot in
+                        thumbnail(shot, number: index + 1)
+                            .id(shot.id)
+                    }
+                    ForEach(0..<pendingShots, id: \.self) { _ in
+                        PilotRadius.shape(PilotRadius.small)
+                            .fill(Color.white.opacity(0.18))
+                            .frame(width: side, height: side)
+                            .overlay { ProgressView().tint(PilotColor.onInk) }
+                            .padding(.top, PilotSpace.s)
+                            .padding(.trailing, PilotSpace.s)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .padding(.horizontal, PilotLayout.margin)
+            }
+            .onChange(of: shots.count) { _, _ in
+                guard let last = shots.last?.id else { return }
+                proxy.scrollTo(last, anchor: .trailing)
+            }
+        }
+        .frame(height: side + PilotSpace.s)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(ScanText.trayLabel))
+    }
+
+    private func thumbnail(_ shot: ScanShot, number: Int) -> some View {
+        Image(uiImage: shot.thumb)
+            .resizable()
+            .scaledToFill()
+            .frame(width: side, height: side)
+            .clipShape(PilotRadius.shape(PilotRadius.small))
+            .overlay {
+                PilotRadius.shape(PilotRadius.small)
+                    .strokeBorder(PilotColor.onInk.opacity(0.9), lineWidth: 1.5)
+            }
+            .accessibilityIgnoresInvertColors()
+            .accessibilityHidden(true)
+            .overlay(alignment: .topTrailing) {
+                Button { onRemove(shot.id) } label: {
+                    ZStack {
+                        Circle().fill(Color.black.opacity(0.7))
+                        Circle().strokeBorder(PilotColor.onInk, lineWidth: 1.5)
+                        PilotSymbol(.remove)
+                            .foregroundStyle(PilotColor.onInk)
+                    }
+                    .frame(width: 24, height: 24)
+                    .frame(width: PilotLayout.minTarget, height: PilotLayout.minTarget)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(DimOnPressStyle())
-                .foregroundStyle(PilotColor.onInk)
+                .offset(x: 18, y: -18)
+                .accessibilityLabel(Text(ScanText.removePhotoSpoken(number)))
             }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(ScanText.modeSpoken))
-        .accessibilityValue(Text(CaptureModeSwitch.title(mode)))
-        .accessibilityAdjustableAction { _ in
-            onMode(mode == .video ? .photo : .video)
-        }
-    }
-
-    static func title(_ mode: ScanCaptureMode) -> String {
-        mode == .video ? ScanText.modeVideo : ScanText.modePhoto
+            .padding(.top, PilotSpace.s)
+            .padding(.trailing, PilotSpace.s)
     }
 }
 
@@ -471,20 +632,35 @@ private struct RecordButton: View {
     }
 }
 
-/// 7.1: a 72 pt white ring (4 pt) around a 60 pt white disc. Reads "Take the photo".
+/// 7.1: a 72 pt white ring (4 pt) around a 60 pt white disc. Reads "Take a photo". Photos mode: from the first photo,
+/// the count sits on the disc in ink ("3"), so the cook always knows how many are in.
 private struct ShutterButton: View {
+    var count: Int = 0
     let action: () -> Void
+
+    @AppStorage(Effects.settingKey) private var effectsOn = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
             ZStack {
                 Circle().strokeBorder(PilotColor.onInk, lineWidth: 4).frame(width: 72, height: 72)
                 Circle().fill(PilotColor.onInk).frame(width: 60, height: 60)
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.pilot(.semibold, fixedSize: 22))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.black)
+                        .contentTransition(.numericText())
+                        .animation(PilotMotion.gated(PilotMotion.select, effectsOn: effectsOn,
+                                                     reduceMotion: reduceMotion), value: count)
+                }
             }
             .contentShape(Circle())
         }
         .buttonStyle(DimOnPressStyle())
         .accessibilityLabel(Text(ScanText.shutterSpoken))
+        .accessibilityValue(Text(ScanText.takenSpoken(count) ?? ""))
     }
 }
 
@@ -676,12 +852,12 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
     func setMode(_ newMode: ScanCaptureMode) {
         guard !isRecording else { return }
         mode = newMode
-        if newMode == .photo, torchOn { torchOn = false }
+        if newMode != .video, torchOn { torchOn = false }
         queue.async { [weak self] in
             guard let self else { return }
             self.queueMode = newMode
             guard self.configured else { return }
-            if newMode == .photo { self.setTorchOnQueue(false) }
+            if newMode != .video { self.setTorchOnQueue(false) }
             self.session.beginConfiguration()
             self.applyMode()
             self.session.commitConfiguration()
@@ -796,7 +972,8 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
     func capture() {
         guard state == .running, !isCapturing else { return }
         isCapturing = true
-        isFrozen = true
+        // "Sous" round: in photos mode the preview stays live for the next shelf.
+        isFrozen = mode != .photos
         let flashMode = flash.mode
         queue.async { [weak self] in
             guard let self else { return }
@@ -817,7 +994,8 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
         DispatchQueue.main.async {
             self.isCapturing = false
             self.captured = Captured(data: data)
-            self.stop()
+            // Photos mode keeps the session running for the next photo; the screen stops it when it goes away.
+            if self.mode != .photos { self.stop() }
         }
     }
 

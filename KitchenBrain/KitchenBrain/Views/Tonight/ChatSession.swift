@@ -449,8 +449,7 @@ extension ChatSession {
             ChatMessage(role: .user, text: "What can I make in 20 minutes?"),
             ChatMessage(role: .assistant, text: """
                 Salmon with lemony kale. Roast the salmon fillets at 425\u{00B0}F for 12 minutes, and meanwhile wilt \
-                the kale with garlic and a squeeze of lemon. Serve it with rice, and use the kale tonight, \
-                since it\u{2019}s the first thing to go.
+                the kale with garlic and a squeeze of lemon. Serve it with rice.
                 """),
             ChatMessage(role: .user, text: "How long does cooked rice keep?"),
             ChatMessage(role: .assistant, text: """

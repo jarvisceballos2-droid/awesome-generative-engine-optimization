@@ -33,6 +33,8 @@ struct CookingModeView: View {
     /// The last notification request, so two quick timers are scheduled in the order they were started.
     @State private var scheduling: Task<Void, Never>? = nil
     @State private var showsCooked = false
+    /// Sous over cooking mode (a sheet), asked about this dish; the page and the timer stay as they are.
+    @State private var showsSous = false
     @State private var finishedToast: PilotToastItem? = nil
 
     var body: some View {
@@ -40,7 +42,10 @@ struct CookingModeView: View {
         VStack(spacing: 0) {
             PilotNavBar(.back(RecipeScreenText.recipeBack,
                               middle: RecipeScreenText.pageTitle(page: page, stepCount: steps.count),
-                              onBack: close))
+                              onBack: close)) {
+                Button(RecipeScreenText.askSous) { showsSous = true }
+                    .buttonStyle(.pilotQuiet(.small))
+            }
             if KBDesign.isYolk {
                 CookYolkBars(current: page, total: RecipeScreenText.pageCount(stepCount: steps.count))
                     .padding(.horizontal, PilotLayout.margin)
@@ -66,6 +71,7 @@ struct CookingModeView: View {
             Button(RecipeScreenText.replace) { begin(step: ask.step, minutes: ask.minutes) }
             Button(RecipeScreenText.keepIt, role: .cancel) {}
         }
+        .sheet(isPresented: $showsSous) { SousChatView(startPrompt: RecipeScreenText.askSousPrompt(dish.title)) }
         .sheet(isPresented: $showsCooked, onDismiss: cookedClosed) {
             CookedSheet(dish: dish) { toast in
                 finishedToast = toast

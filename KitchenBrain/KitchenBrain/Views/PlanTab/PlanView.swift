@@ -162,7 +162,10 @@ struct PlanView: View {
     }
 
     @ViewBuilder private func dayRow(_ entry: PlanDay) -> some View {
-        let dayLine = PlanText.dayLine(entry.date, now: now)
+        // Sous round: the household's spice-it-up night says so on its day line, and an empty one asks for something new.
+        let isSpice = household.rules.isSpiceNight(entry.date)
+        let plainLine = PlanText.dayLine(entry.date, now: now)
+        let dayLine = isSpice ? PlanText.spiceDayLine(plainLine) : plainLine
         let isToday = Calendar.current.isDate(entry.date, inSameDayAs: now)
         let isFirst = entry.id == RecipeScreenText.weekDays(from: now).first
         if let recipe = entry.recipe {
@@ -174,7 +177,10 @@ struct PlanView: View {
                            onUnplan: holderIsAdmin ? { unplan(recipe) } : nil,
                            time: PlanText.timeTag(minutes: recipe.minutes), isToday: isToday, isFirst: isFirst)
         } else {
-            PlanEmptyDayRow(detail: dayLine, label: PlanText.emptyDayLabel(entry.date, now: now),
+            PlanEmptyDayRow(detail: dayLine,
+                            label: isSpice ? PlanText.emptySpiceDayLabel(entry.date, now: now)
+                                           : PlanText.emptyDayLabel(entry.date, now: now),
+                            heading: isSpice ? PlanText.emptySpiceDay : PlanText.emptyDay,
                             isToday: isToday, isFirst: isFirst) {
                 sheetDay = PlanSheetDay(date: entry.date, currentID: nil)
             }
@@ -668,6 +674,8 @@ private struct PlanEmptyDayRow: View {
     let detail: String
     /// "Plan a dinner for Thursday, Dec 11"
     let label: String
+    /// "Plan a dinner", or "Try something new" on the spice-it-up night.
+    var heading: String = PlanText.emptyDay
     var isToday: Bool = false
     var isFirst: Bool = false
     let action: () -> Void
@@ -679,7 +687,7 @@ private struct PlanEmptyDayRow: View {
                 PlanEmptySlot()
                 VStack(alignment: .leading, spacing: PilotSpace.xxs) {
                     // Yolk (31-plan-top): "Plan a dinner" is a quiet 400 line; the day under it, today in ink 700.
-                    Text(PlanText.emptyDay).pilotText(yolk ? .body : .label).foregroundStyle(PilotColor.ink2)
+                    Text(heading).pilotText(yolk ? .body : .label).foregroundStyle(PilotColor.ink2)
                     if yolk {
                         PlanYolkDayLine(text: detail, isToday: isToday)
                     } else {

@@ -33,7 +33,7 @@ enum KitchenText {
     // x4, the empty kitchen (6.2)
     static let emptyTitle = "Nothing here yet."
     static let emptyMessage =
-        "Open the fridge and take one photo. I\u{2019}ll name what\u{2019}s there and tell you what to use first."
+        "Open the fridge and take a few photos. I\u{2019}ll name what\u{2019}s there and what you can make with it."
     static let scanTheFridge = "Scan the fridge"
     static let typeItIn = "Type it in"
     static let sampleNote = "Or add the sample kitchen in Settings to look around."

@@ -43,6 +43,15 @@ enum ImagePrep {
         return jpeg(image, quality: 0.8)
     }
 
+    /// "Sous" round, the photos scan: one camera or library photo as its upload (`jpegForUpload(data:maxPixel:)`, the
+    /// 1600 px JPEG the AI reads and the crops are cut from) and a small tray thumbnail decoded from those same bytes.
+    /// Call it off the main thread, once per photo. Nil when `data` is not an image.
+    static func photoForScan(_ data: Data, maxPixel: CGFloat = 1600, thumbPixel: CGFloat = 240) -> (jpeg: Data, thumb: UIImage)? {
+        guard let jpeg = jpegForUpload(data: data, maxPixel: maxPixel),
+              let thumb = thumbnail(jpeg, maxPixel: thumbPixel) else { return nil }
+        return (jpeg, thumb)
+    }
+
     /// For display: `downsample` as a UIImage at scale 1, already upright.
     static func thumbnail(_ data: Data, maxPixel: CGFloat) -> UIImage? {
         guard let image = downsample(data, maxPixel: maxPixel) else { return nil }

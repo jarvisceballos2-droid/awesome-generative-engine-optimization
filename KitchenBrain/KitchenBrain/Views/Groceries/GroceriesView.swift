@@ -10,9 +10,12 @@
 // - Before a typed item goes on the list, the kitchen is checked (`KitchenHave`, the matching Plan uses too). When
 //   it is already there, a card says "You have this: Large brown eggs, 6 left" with "Skip" and "Add anyway"; rows
 //   whose item is in the kitchen carry a small "In your fridge" tag. Rows show the brand and type when known.
-// - The footer key is "I'm going grocery shopping today" (`ShoppingText.goingShopping`). It opens "Your trip"
-//   (GroceryTripView.swift): today's prices at the cook's stores near their area, and where to go. "Share list"
-//   (the old Send) stays under it, and in the title row.
+// - "I'm going grocery shopping today" (`ShoppingText.goingShopping`) opens "Your trip" (GroceryTripView.swift):
+//   today's prices at the cook's stores near their area, and where to go.
+//
+// "Sous" round (package groceries-ai): the footer key is "Get it delivered" (DeliverySheet.swift: Instacart, Walmart,
+// Amazon Fresh, Share list); "I'm going grocery shopping today" is the quiet button under it. "Share list" lives in
+// the sheet and in the title row. Running low reads amounts only: no dates.
 //
 // DECISION: a plain `List` holds the rows, for the system's swipe to delete (10); every row is edge to edge on the
 // canvas with no separator, and draws the Pilot spacing itself.
@@ -45,6 +48,7 @@ struct GroceriesView: View {
     /// A typed item that is already in the kitchen, waiting for "Skip" or "Add anyway".
     @State private var pending: PendingAdd? = nil
     @State private var showsTrip = false
+    @State private var showsDelivery = false
     /// "Which cheese?" for a typed generic item, or for a row's "Pick type and brand".
     @State private var choosing: GroceryChoosing? = nil
 
@@ -90,6 +94,9 @@ struct GroceriesView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { sendBar(count: toBuy.count, share: share) }
         .sheet(isPresented: $showsTrip) {
             GroceryTripView(items: priceLookups(toBuy), listCount: toBuy.count)
+        }
+        .sheet(isPresented: $showsDelivery) {
+            DeliverySheet(lines: DeliveryService.lines(from: toBuy), shareText: share)
         }
         .sensoryFeedback(trigger: ticks) { _, _ in Effects.feedback(.light) }
         .sensoryFeedback(trigger: sends) { _, _ in Effects.feedback(.primary) }
@@ -170,8 +177,7 @@ struct GroceriesView: View {
                 let kitchenItem = RecipeKitchenItem(name: item.name, category: item.category,
                                                     photoFileName: item.photoFileName)
                 GroceryLowRow(item: kitchenItem,
-                              reason: GroceriesText.lowReason(daysLeft: item.daysUntilExpiry,
-                                                              quantityText: item.quantityText),
+                              reason: GroceriesText.lowReason(quantityText: item.quantityText),
                               crop: crop(for: item)) {
                     addLow(item)
                 }
@@ -226,23 +232,32 @@ struct GroceriesView: View {
 
     // MARK: - Going shopping (CEO round; was Send, 10, KB-25)
 
-    /// The key "I'm going grocery shopping today", which opens "Your trip", and the quiet "Share list" under it (a
-    /// `ShareLink` of the list, the old Send). Hidden while the cook types and when nothing is left to buy.
+    /// The key "Get it delivered" (Instacart, Walmart, Amazon Fresh or share, in `DeliverySheet`), then the quiet
+    /// "I'm going grocery shopping today", which opens "Your trip". Hidden while the cook types and when nothing is
+    /// left to buy.
     @ViewBuilder private func sendBar(count: Int, share: String) -> some View {
         if !addFocused && count > 0 {
             PinnedFooter {
                 VStack(spacing: PilotSpace.xxs) {
                     Button {
                         sends += 1
+                        showsDelivery = true
+                    } label: {
+                        Label {
+                            Text(DeliveryText.getItDelivered)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        } icon: {
+                            PilotSymbol(.truck)
+                        }
+                    }
+                    .buttonStyle(.pilotKey)
+                    Button {
                         showsTrip = true
                     } label: {
                         Text(ShoppingText.goingShopping)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
-                    }
-                    .buttonStyle(.pilotKey)
-                    ShareLink(item: share) {
-                        Text(GroceriesText.shareList)
                     }
                     .buttonStyle(.pilotQuiet(.small))
                 }
@@ -285,12 +300,10 @@ struct GroceriesView: View {
 
     // MARK: - Words and pictures
 
-    /// Kitchen items not on the list that are past their date or due today, or have a unit and less than 1 left;
-    /// the first 3 (the old rule).
+    /// Kitchen items not on the list that have a unit and less than 1 left; the first 3.
     private var runningLow: [PantryItem] {
         let lines = pantry.map { item in
-            GroceriesText.KitchenLine(name: item.name, unit: item.unit, quantity: item.quantity,
-                                      daysLeft: item.daysUntilExpiry)
+            GroceriesText.KitchenLine(name: item.name, unit: item.unit, quantity: item.quantity)
         }
         return GroceriesText.runningLow(lines, listNames: items.map(\.name)).map { pantry[$0] }
     }
@@ -472,8 +485,8 @@ struct GroceriesView: View {
         toast = nil
     }
 
-    /// Put away (spec (d9), PERF-12, KB-21): one batch into the kitchen, a shelf life only where the category guess is
-    /// confident; then the ticked rows go, one save, the toast and `.success`.
+    /// Put away (spec (d9), PERF-12, KB-21): one batch into the kitchen (no dates); then the ticked rows go, one save,
+    /// the toast and `.success`.
     private func putAway(_ cart: [GroceryItem]) {
         guard !cart.isEmpty else { return }
         let incoming = cart.map { item -> StockIncoming in

@@ -35,19 +35,20 @@ enum ScanPhase: Equatable, Sendable {
     var meta: String {
         switch self {
         case .loadingPhoto, .preparing, .sending: return "One photo, read once."
-        case .reading: return "Naming what\u{2019}s there and checking what\u{2019}s fresh."
+        case .reading: return "Naming everything I can see."
         case .stillReading: return "You can stop and try again."
         }
     }
 
-    /// The head for a video scan (CEO round): the same phases, about frames and shelves.
+    /// The head when several pictures are read together ("Sous" round: the photos scan; the old video scan, which
+    /// the camera no longer offers, reads the same way).
     func head(video: Bool) -> String {
         guard video else { return head }
         switch self {
-        case .loadingPhoto: return "Opening the video"
-        case .preparing: return "Picking the clearest frames"
-        case .sending: return "Sending the frames"
-        case .reading: return "Reading your shelves"
+        case .loadingPhoto: return "Opening your photos"
+        case .preparing: return "Getting your photos ready"
+        case .sending: return "Sending your photos"
+        case .reading: return "Reading your kitchen"
         case .stillReading: return "Still reading"
         }
     }
@@ -55,9 +56,9 @@ enum ScanPhase: Equatable, Sendable {
     func meta(video: Bool) -> String {
         guard video else { return meta }
         switch self {
-        case .loadingPhoto, .preparing, .sending: return "About one sharp frame a second, nothing blurry."
+        case .loadingPhoto, .preparing, .sending: return "All your photos, read together."
         case .reading: return "Naming what\u{2019}s there, with brands and types."
-        case .stillReading: return "You can stop and try again."
+        case .stillReading: return "Lots of photos take a little longer. You can stop and try again."
         }
     }
 
@@ -124,10 +125,11 @@ enum ScanText {
     static let cueSlowDown = "Slow down"
     static let cueCanStop = "Stop when you\u{2019}ve covered every shelf."
     static let unreadableVideoMeta = "That video couldn\u{2019}t be read. Try again, a little slower."
-    static let videoTooDark = "It looked dark in there. Turn on the light or open the door wider next time."
-    static let recordAgain = "Record again"
+    static let videoTooDark = "Some photos looked dark. Turn on the light or open the door wider next time."
+    /// After a failed photos scan: back to the camera, with the photos still in the tray.
+    static let recordAgain = "Back to the camera"
     static let videoUnreadHead = "Couldn\u{2019}t read that video"
-    static let failedVideoHead = "Couldn\u{2019}t read those shelves"
+    static let failedVideoHead = "Couldn\u{2019}t read those photos"
 
     /// "A few more seconds" when Stop comes before the shortest useful video.
     static func cueKeepGoing(_ seconds: Int) -> String {
@@ -176,11 +178,33 @@ enum ScanText {
     static let optionsSample = "Sample suggestions. Add an AI key in Settings for any food."
     static let noOptions = "No suggestions for this one. Type it in."
 
-    // 7.1 Camera
-    static let cameraHint = "The fridge, a receipt or your shopping."
+    // 7.1 Camera ("Sous" round: several photos in a row, then one read)
+    static let cameraHint = "Take a photo of each shelf, the door, the freezer and the pantry."
+    /// Once a photo is in the tray.
+    static let cameraHintMore = "Next shelf. Take as many as you need, up to 8."
+    static let cameraHintFull = "That\u{2019}s 8. Read them, or remove one to take another."
+    static let photoFailed = "That photo didn\u{2019}t work. Take it again."
     static let photos = "Photos"
     static let sample = "Sample"
-    static let shutterSpoken = "Take the photo"
+    static let shutterSpoken = "Take a photo"
+    static let trayLabel = "Your photos"
+
+    /// The primary key once there is a photo: "Read 1 photo" / "Read 3 photos".
+    static func readKey(_ count: Int) -> String {
+        count == 1 ? "Read 1 photo" : "Read \(count) photos"
+    }
+
+    /// The shutter's spoken value: "3 photos taken" (nil before the first).
+    static func takenSpoken(_ count: Int) -> String? {
+        guard count > 0 else { return nil }
+        return count == 1 ? "1 photo taken" : "\(count) photos taken"
+    }
+
+    /// A tray thumbnail's remove button: "Remove photo 2".
+    static func removePhotoSpoken(_ number: Int) -> String { "Remove photo \(number)" }
+
+    /// VoiceOver after the shutter: "Photo 3 added".
+    static func photoAddedSpoken(_ number: Int) -> String { "Photo \(number) added" }
     static let close = "Close"
     static let flashOff = "Flash off"
     static let flashOn = "Flash on"
@@ -201,17 +225,20 @@ enum ScanText {
     static let trySample = "Try the sample fridge"
     /// After Settings closes with a key saved (7.3 "the sheet changes to Try again"). DECISION: the words are V2's.
     static let keySavedHead = "Your AI key is saved."
-    static let keySavedMeta = "Try again and I\u{2019}ll read this photo."
+    static let keySavedMeta = "Try again and I\u{2019}ll read your photos."
 
     // 7.4 Found items
     static let foundMeta = "Tap any to leave it out."
     static let addMode = "Add to what\u{2019}s there"
     static let replaceMode = "Replace amounts"
     static let addModeMeta = "Amounts are added to the ones listed."
-    static let replaceModeMeta = "Amounts in the photo replace the ones listed."
-    static let sampleBanner = "Sample items, not from your photo."
+    static let replaceModeMeta = "Amounts in the photos replace the ones listed."
+    static let sampleBanner = "Sample items, not from your photos."
     static let nothingHead = "Nothing found"
-    static let nothingMeta = "No groceries found in that photo. Try a clearer shot."
+    static let nothingMeta = "I couldn\u{2019}t find any food. Try brighter, closer photos."
+    /// "Sous" round: the found panel's way to the chat.
+    static let askSous = "Add and ask Sous what to make"
+    static let askSousPrompt = "What can I make with what I just scanned?"
     static let chooseFromPhotos = "Choose from Photos"
     static let showAll = "Show all items"
     static let showFewer = "Show fewer"

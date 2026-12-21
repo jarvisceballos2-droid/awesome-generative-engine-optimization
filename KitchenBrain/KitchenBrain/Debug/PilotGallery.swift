@@ -8,7 +8,7 @@
 //              choice cards, and a vote card at rest and selected
 //   gallery-3  the 05c hero with its crop, a DishRow, a 164 x 124 rail card, and DishTile for every DishMotif (72 pt
 //              while they fit; past 14 motifs the rows under the card shrink together, 48 pt for 27)
-//   gallery-4  a nav bar with step bars, a section header, freshness meters at each level and a fridge item, poll result
+//   gallery-4  a nav bar with step bars, a section header, progress meters and a fridge item, poll result
 //              rows with plates, an empty state, EffectsRow, a toast and the tab bar
 //   gallery-5  every PilotTextStyle by name, OvenMark at 28 and 120 pt, OvenGlow, Wordmark, Flame, and whether PilotFont
 //              registered the four Figtree faces
@@ -349,12 +349,13 @@ private struct GalleryChromePage: View {
     }
 }
 
-/// The meter at each level (past its date, today, 1 and 3 days left, 5, and 8 or more, which is full) beside a fridge item.
+/// The 6 pt meter as the app uses it now (scan progress; expiry meters were removed) beside a fridge item.
 private struct GalleryMeters: View {
     let eggs: UIImage
 
-    private static let levels: [Freshness] = [
-        .expired(daysAgo: 1), .today, .soon(daysLeft: 1), .soon(daysLeft: 3), .fresh(daysLeft: 5), .fresh(daysLeft: 8),
+    private static let levels: [(value: CGFloat, text: String)] = [
+        (0.10, "Reading photo 1 of 3"), (0.25, "Reading photo 1 of 3"), (0.45, "Reading photo 2 of 3"),
+        (0.62, "Reading photo 2 of 3"), (0.85, "Reading photo 3 of 3"), (1.0, "Done"),
     ]
 
     var body: some View {
@@ -369,15 +370,13 @@ private struct GalleryMeters: View {
     }
 
     private func cell(_ index: Int) -> some View {
-        let freshness = Self.levels[index]
+        let level = Self.levels[index]
         return VStack(alignment: .leading, spacing: 4) {
-            FreshnessMeter(freshness: freshness)
-            if let status = freshness.pilotStatus {
-                Text(status.text)
-                    .pilotText(status.strong ? .metaStrong : .meta)
-                    .foregroundStyle(status.strong ? PilotColor.ink : PilotColor.ink2)
-                    .lineLimit(1)
-            }
+            PilotMeter(value: level.value)
+            Text(level.text)
+                .pilotText(.meta)
+                .foregroundStyle(PilotColor.ink2)
+                .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

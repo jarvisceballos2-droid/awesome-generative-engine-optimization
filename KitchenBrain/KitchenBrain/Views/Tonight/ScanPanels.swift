@@ -169,7 +169,8 @@ struct ScanQuietRow<Content: View>: View {
 /// 7.2: the phase, the meter (it moves only when the phase changes), a quiet small "Stop" and the promise.
 struct ScanReadingPanel: View {
     let phase: ScanPhase
-    /// CEO round: a video scan's words ("Picking the clearest frames", "Reading your shelves").
+    /// Several pictures read together ("Sous" round: the photos scan): "Getting your photos ready", "Reading your
+    /// kitchen".
     var video: Bool = false
     let onStop: () -> Void
 
@@ -258,13 +259,16 @@ struct ScanStagePanel: View {
 private struct ScanStoppedPanel: View {
     let session: ScanSession
 
+    /// Photos ("Sous" round): back to the camera with the tray as it was.
+    private var retakeTitle: String { session.isVideoScan ? ScanText.recordAgain : ScanText.retake }
+
     var body: some View {
         ScanMessagePanel(head: ScanText.stoppedHead, meta: ScanText.stoppedMeta) {
             if session.photo != nil {
                 Button(ScanText.tryAgain) { session.retry() }.buttonStyle(.pilotKey)
-                Button(ScanText.retake) { session.retake() }.buttonStyle(.pilotQuiet())
+                Button(retakeTitle) { session.retake() }.buttonStyle(.pilotQuiet())
             } else {
-                Button(ScanText.retake) { session.retake() }.buttonStyle(.pilotKey)
+                Button(retakeTitle) { session.retake() }.buttonStyle(.pilotKey)
             }
         }
     }
@@ -281,7 +285,8 @@ private struct ScanFailedPanel: View {
                          meta: failure.message(provider: session.providerLabel)) {
             Button(ScanText.tryAgain) { session.retry() }.buttonStyle(.pilotKey)
             ScanQuietRow {
-                Button(ScanText.retake) { session.retake() }.buttonStyle(.pilotQuiet())
+                Button(session.isVideoScan ? ScanText.recordAgain : ScanText.retake) { session.retake() }
+                    .buttonStyle(.pilotQuiet())
                 if failure == .noKey || failure == .keyRejected {
                     Button(ScanText.openSettings) { session.openSettings() }.buttonStyle(.pilotQuiet())
                 }

@@ -19,6 +19,9 @@ enum PilotIcon: String, CaseIterable {
     case camera, cameraSmall, people, clear, pencil
     case tabRecipes, tabRecipesOn, tabKitchen, tabKitchenOn, tabPlan, tabPlanOn, tabGroceries, tabGroceriesOn
     case settings, share, more, timer, delete, minus
+    // Sous (the chat-first home) and the screens around her.
+    case tabSous, tabSousOn, send, stop, sparkle, sparkleFill, truck, images, checkCircle, checkCircleFill, undo
+    case forkKnife, calendarCheck, cart, smiley, lightning, pot, newChat
 
     var name: String {
         switch self {
@@ -49,6 +52,24 @@ enum PilotIcon: String, CaseIterable {
         case .timer: return "timer"
         case .delete: return "trash"
         case .minus: return "minus"
+        case .tabSous: return "message"
+        case .tabSousOn: return "message.fill"
+        case .send: return "arrow.up"
+        case .stop: return "stop.fill"
+        case .sparkle: return "sparkles"
+        case .sparkleFill: return "sparkles"
+        case .truck: return "box.truck"
+        case .images: return "photo.on.rectangle"
+        case .checkCircle: return "checkmark.circle"
+        case .checkCircleFill: return "checkmark.circle.fill"
+        case .undo: return "arrow.uturn.backward"
+        case .forkKnife: return "fork.knife"
+        case .calendarCheck: return "calendar.badge.checkmark"
+        case .cart: return "cart"
+        case .smiley: return "face.smiling"
+        case .lightning: return "bolt"
+        case .pot: return "frying.pan"
+        case .newChat: return "square.and.pencil"
         }
     }
 
@@ -56,7 +77,7 @@ enum PilotIcon: String, CaseIterable {
     var weight: Font.Weight {
         switch self {
         case .chevronForwardSmall, .plusLarge, .minus, .tabPlanOn: return .semibold
-        case .check, .remove: return .bold
+        case .check, .remove, .send: return .bold
         case .back, .plus, .plusSmall, .close, .search, .cameraSmall, .pencil: return .medium
         // .chevronForward and .copy are regular: the screenshot round measured the mockups' Phosphor caret-right
         // (03's person cards) and copy (04's "Same as Elena") with a thinner line than semibold and medium draw.
@@ -77,8 +98,12 @@ enum PilotIcon: String, CaseIterable {
         case .pencil, .people: return 18
         case .close: return 19
         case .back, .camera, .settings, .share, .more, .timer, .delete: return 20
-        case .tabRecipes, .tabRecipesOn, .tabKitchen, .tabKitchenOn, .tabPlan, .tabPlanOn, .tabGroceries, .tabGroceriesOn:
+        case .tabRecipes, .tabRecipesOn, .tabKitchen, .tabKitchenOn, .tabPlan, .tabPlanOn, .tabGroceries, .tabGroceriesOn,
+             .tabSous, .tabSousOn:
             return 21
+        case .send, .stop, .undo: return 16
+        case .sparkle, .sparkleFill, .checkCircle, .checkCircleFill: return 17
+        case .truck, .images, .forkKnife, .calendarCheck, .cart, .smiley, .lightning, .pot, .newChat: return 20
         }
     }
 
@@ -114,6 +139,24 @@ enum PilotIcon: String, CaseIterable {
         case .tabPlanOn: return "ph-calendar-blank-fill"
         case .tabGroceries: return "ph-basket"
         case .tabGroceriesOn: return "ph-basket-fill"
+        case .tabSous: return "ph-chat-circle-dots"
+        case .tabSousOn: return "ph-chat-circle-dots-fill"
+        case .send: return "ph-arrow-up-bold"
+        case .stop: return "ph-stop-fill"
+        case .sparkle: return "ph-sparkle"
+        case .sparkleFill: return "ph-sparkle-fill"
+        case .truck: return "ph-truck"
+        case .images: return "ph-images"
+        case .checkCircle: return "ph-check-circle"
+        case .checkCircleFill: return "ph-check-circle-fill"
+        case .undo: return "ph-arrow-counter-clockwise"
+        case .forkKnife: return "ph-fork-knife"
+        case .calendarCheck: return "ph-calendar-check"
+        case .cart: return "ph-shopping-cart"
+        case .smiley: return "ph-smiley"
+        case .lightning: return "ph-lightning"
+        case .pot: return "ph-cooking-pot"
+        case .newChat: return "ph-note-pencil"
         }
     }
 
@@ -122,7 +165,8 @@ enum PilotIcon: String, CaseIterable {
     /// and the stepper's minus (18 in its 20 pt box, the size of the plus beside it).
     var drawn: CGSize {
         switch self {
-        case .tabRecipes, .tabRecipesOn, .tabKitchen, .tabKitchenOn, .tabPlan, .tabPlanOn, .tabGroceries, .tabGroceriesOn:
+        case .tabRecipes, .tabRecipesOn, .tabKitchen, .tabKitchenOn, .tabPlan, .tabPlanOn, .tabGroceries, .tabGroceriesOn,
+             .tabSous, .tabSousOn:
             return CGSize(width: 24, height: 24)
         case .people: return CGSize(width: 26, height: 26)
         case .minus: return CGSize(width: 18, height: 18)
@@ -139,8 +183,11 @@ enum PilotIcon: String, CaseIterable {
         case .chevronForward, .search, .cameraSmall, .clear, .minus: return CGSize(width: 20, height: 20)
         case .pencil: return CGSize(width: 22, height: 22)
         case .people: return CGSize(width: 26, height: 28)
-        case .tabRecipes, .tabRecipesOn, .tabKitchen, .tabKitchenOn, .tabPlan, .tabPlanOn, .tabGroceries, .tabGroceriesOn:
+        case .tabRecipes, .tabRecipesOn, .tabKitchen, .tabKitchenOn, .tabPlan, .tabPlanOn, .tabGroceries, .tabGroceriesOn,
+             .tabSous, .tabSousOn:
             return CGSize(width: 26, height: 26)
+        case .send, .stop, .undo: return CGSize(width: 18, height: 18)
+        case .sparkle, .sparkleFill, .checkCircle, .checkCircleFill: return CGSize(width: 20, height: 20)
         default: return CGSize(width: 24, height: 24)
         }
     }

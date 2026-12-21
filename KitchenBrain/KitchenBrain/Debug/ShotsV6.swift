@@ -3,9 +3,11 @@
 // The integrator makes ShotHarness.view(for:) try `shotV6` first.
 //
 //     "settings"      11-settings: the top of Settings with the sample household and no key saved
-//     "settings-design" the same sheet opened at the Design block (Yolk / Pilot)
 //     "settings-ai"   the same sheet opened at the AI block (its head 32 under the top)
-//     "settings-end"  the same sheet opened at the end: Reminders and effects, Your data, About
+//     "settings-end"  the same sheet opened at the end: Sounds and effects, Your data, About
+//
+// "Sous" round: "settings-design" is gone with the Design section (Pilot is the only look). Delivery and the AI model
+// rows have their own shots in ShotsGroceries.swift.
 //     "check"         11c-check: "Check my kitchen brain" before any key test
 //
 // The two scrolled shots are new in the screenshot round; CI takes them once they are listed in .github-shots.txt.
@@ -26,13 +28,6 @@ extension ShotHarness {
             return AnyView(
                 SettingsView(shotKeys: .noKeys)
                     .modelContainer(ShotData.container())
-            )
-        case "settings-design":
-            ShotData.useSampleHousehold()
-            return AnyView(
-                SettingsView(shotKeys: .noKeys, startAt: .design)
-                    .modelContainer(ShotData.container())
-                    .overlay(alignment: .top) { v6StatusBarGround }
             )
         case "settings-ai":
             ShotData.useSampleHousehold()
@@ -63,7 +58,7 @@ extension ShotHarness {
 
     /// The shots show the Settings sheet full screen, so rows scrolled to the top would sit under the clock; a canvas
     /// strip over the status bar stands in for the sheet's own top edge (the app presents it as a sheet).
-    @MainActor private static var v6StatusBarGround: some View {
+    @MainActor static var v6StatusBarGround: some View {
         Color.clear
             .frame(height: 0)
             .background(PilotColor.canvas.ignoresSafeArea(edges: .top))

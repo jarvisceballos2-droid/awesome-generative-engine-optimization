@@ -91,44 +91,13 @@ enum PollReminder {
     private static let identifierPrefix = "kitchenbrain.poll."
 }
 
-/// The daily use-it-up reminder. `reschedule` removes any pending one, then, when `UseItText.settingKey` is on and
-/// `UseItText.message` is not nil, asks permission the first time and schedules one non-repeating notification for
-/// the next `UseItText.hour`:00 local ("Kitchen Brain" / the message). ContentView calls it when the scene becomes
-/// active (with the pantry's items 0–3 days from their date) and V1 calls it when the toggle changes. The message is
-/// written for the day the reminder fires: when that is tomorrow, each `daysLeft` is one less and food that will be
-/// past its date by then is left out.
+/// The daily use-it-up reminder, retired with expiry dates. `reschedule` only removes a pending one (an install that
+/// had the reminder on stops getting it); nothing is scheduled any more. ContentView calls `cancel()` at launch.
 enum UseItReminder {
     static let identifier = "kitchenbrain.useIt"
 
     static func reschedule(expiring: [ExpiringItem], now: Date = .now) async {
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: [identifier])
-        guard UseItText.isOn() else { return }
-
-        let calendar = Calendar.current
-        let atHour = DateComponents(hour: UseItText.hour, minute: 0, second: 0)
-        guard let fireDate = calendar.nextDate(after: now, matching: atHour, matchingPolicy: .nextTime) else { return }
-        // `daysLeft` counts from today, but the reminder is read when it fires: after 16:00 that is tomorrow, when food
-        // dated today is past its date (never "use first", KB-11) and food with 2 days left has 1.
-        let daysAhead = calendar.dateComponents(
-            [.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: fireDate)
-        ).day ?? 0
-        let atFireTime = expiring.compactMap { item -> ExpiringItem? in
-            let daysLeft = item.daysLeft - daysAhead
-            return daysLeft >= 0 ? ExpiringItem(name: item.name, daysLeft: daysLeft) : nil
-        }
-        guard let message = UseItText.message(expiring: atFireTime, now: fireDate) else { return }
-        guard await NotificationPermission.granted(center) else { return }
-
-        let content = UNMutableNotificationContent()
-        content.title = "Kitchen Brain"
-        content.body = message
-        content.sound = .default
-        let when = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: fireDate)
-        let trigger = UNCalendarNotificationTrigger(dateMatching: when, repeats: false)
-        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
-        // A reschedule that raced this one may have added its own; this request replaces it (same identifier).
-        try? await center.add(request)
+        cancel()
     }
 
     static func cancel() {

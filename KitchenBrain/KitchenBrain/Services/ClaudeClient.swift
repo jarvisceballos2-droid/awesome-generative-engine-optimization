@@ -18,7 +18,11 @@ enum ClaudeError: LocalizedError {
     }
 }
 
-/// The Claude models the app can use. Haiku is the default while testing because it costs the least.
+/// The Claude models the app can use. Each job has its own default, picked for accuracy where it matters and for
+/// speed and cost where it is called often (the reasoning is in the shipping notes):
+/// - photo scans: `scanModel`, the strongest reader of small labels across several photos;
+/// - chat with Sous: `chatModel`, fast and smart for the most frequent call;
+/// - recipe ideas, item types and price checks: `selected`.
 enum ClaudeModel: String, CaseIterable, Identifiable {
     case haiku = "claude-haiku-5-5"
     case sonnet = "claude-sonnet-5-5"
@@ -34,22 +38,53 @@ enum ClaudeModel: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The plain tier name shown on the Settings chips.
+    var tier: String {
+        switch self {
+        case .opus: return "Best"
+        case .sonnet: return "Balanced"
+        case .haiku: return "Saver"
+        }
+    }
+
     var note: String {
         switch self {
-        case .haiku: return "Cheapest and fastest. Best for testing."
-        case .sonnet: return "Balanced quality and cost."
-        case .opus: return "Best quality, highest cost."
+        case .haiku: return "Cheapest. Good enough for quick answers."
+        case .sonnet: return "Fast and smart for chat."
+        case .opus: return "Best for photos. Reads small labels."
         }
     }
 
     /// Haiku 5.5 has no server-side refusal fallback; the others accept `fallbacks: "default"`.
     var supportsFallbacks: Bool { self != .haiku }
 
-    private static let storageKey = "ai.model"
+    /// Tiers from best to cheapest, the order the Settings chips use.
+    static let tiers: [ClaudeModel] = [.opus, .sonnet, .haiku]
 
+    private static let storageKey = "ai.model"
+    private static let chatKey = "ai.chatModel"
+    private static let scanKey = "ai.scanModel"
+
+    /// Recipe ideas, item types and price checks.
     static var selected: ClaudeModel {
-        get { ClaudeModel(rawValue: UserDefaults.standard.string(forKey: storageKey) ?? "") ?? .haiku }
+        get { stored(storageKey) ?? .sonnet }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: storageKey) }
+    }
+
+    /// Every Sous turn: the most frequent call, so it has to feel instant.
+    static var chatModel: ClaudeModel {
+        get { stored(chatKey) ?? .sonnet }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: chatKey) }
+    }
+
+    /// Reading several kitchen photos at once: accuracy drives the kitchen, Sous and the list, and scans are rare.
+    static var scanModel: ClaudeModel {
+        get { stored(scanKey) ?? .opus }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: scanKey) }
+    }
+
+    private static func stored(_ key: String) -> ClaudeModel? {
+        ClaudeModel(rawValue: UserDefaults.standard.string(forKey: key) ?? "")
     }
 }
 
@@ -63,7 +98,7 @@ struct ClaudeClient {
     private static let endpoint = URL(string: "https://api.anthropic.com/v1/messages")!
 
     let apiKey: String
-    var model: ClaudeModel = .haiku
+    var model: ClaudeModel = .sonnet
     var session: URLSession = .shared
     /// Extra attempts after the first, for busy servers (5xx, 529) and dropped connections; the scan sets 0.
     /// A 429 is never retried (PERF-01).
@@ -382,6 +417,9 @@ struct ClaudeClient {
         if model.supportsFallbacks {
             body["fallbacks"] = "default"
         }
+        // Prompt caching with automatic placement: the stable prefix (instructions first, volatile context after)
+        // is read from cache on later turns at a fraction of the input price.
+        body["cache_control"] = ["type": "ephemeral"]
         if stream {
             body["stream"] = true
         }

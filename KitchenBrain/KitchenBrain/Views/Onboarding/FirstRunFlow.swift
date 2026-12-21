@@ -1,8 +1,9 @@
 // FirstRunFlow.swift
 // Kitchen Brain, direction "Pilot": the first-run questionnaire behind one StepBars (screens spec section 2): 03 "Who's
 // at the table?" (step 1, TableSetupView), 04 "Who eats what?" (step 2, DietSetupView) and 09 "How long on a
-// weeknight?" (step 3, WeeknightsSetupView). Package V4. CEO round (package Groceries): step 4, "Where do you shop?"
-// (ShopsSetupView): the stores to compare prices at and the area (Aventura, FL 33180 prefilled). Its answers are
+// weeknight?" (step 3, WeeknightsSetupView). Package V4. Sous round: step 4, "What's on repeat at your house?"
+// (RotationSetupView): the easy dinners they make all the time, and one spice-it-up night. CEO round (package
+// Groceries): step 5, "Where do you shop?" (ShopsSetupView): the stores to compare prices at and the area (Aventura, FL 33180 prefilled). Its answers are
 // `ShoppingPrefs` and the "Other stores" text, saved with the household when the flow ends (and kept as the cook
 // goes, so a flow that comes back halfway still has them).
 //
@@ -27,11 +28,11 @@ import SwiftUI
 struct FirstRunFlow: View {
     /// The raw value names the step in the draft.
     enum Step: String, Hashable {
-        case table, diet, weeknights, shops
+        case table, diet, weeknights, rotation, shops
     }
 
     /// How many steps the bar shows.
-    static let stepCount = 4
+    static let stepCount = 5
 
     /// Continue on the last step, or Skip on any step, after the household is saved.
     let onFinish: () -> Void
@@ -88,7 +89,11 @@ struct FirstRunFlow: View {
                               selected: selected)
                     .transition(.opacity)
             case .weeknights:
-                WeeknightsSetupView(rules: $household.rules, onSkip: finish, onFinish: { go(.shops) })
+                WeeknightsSetupView(rules: $household.rules, onSkip: finish, onFinish: { go(.rotation) })
+                    .transition(.opacity)
+            case .rotation:
+                RotationSetupView(rules: $household.rules,
+                                  mode: .firstRun(onSkip: finish, onContinue: { go(.shops) }))
                     .transition(.opacity)
             case .shops:
                 ShopsSetupView(prefs: $shopping, other: $otherStores, onSkip: finish, onFinish: finish)

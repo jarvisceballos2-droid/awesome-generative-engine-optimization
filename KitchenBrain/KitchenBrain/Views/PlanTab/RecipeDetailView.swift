@@ -59,6 +59,8 @@ struct RecipeDetailView: View {
     /// The status bar's height, read from where the hero sits as the page opens.
     @State private var safeTop: CGFloat = 0
     @State private var showsDays = false
+    /// Sous over the recipe (a sheet), asked about this dish.
+    @State private var showsSous = false
     @State private var cover: RecipeCover? = nil
     /// False while a sheet or cover is up and for 450 ms after it goes: the status bar stays dark meanwhile.
     @State private var presentationSettled = true
@@ -103,6 +105,7 @@ struct RecipeDetailView: View {
             }
             .task(id: isPresenting) { await settlePresentation() }
             .sheet(isPresented: $showsDays) { daySheet }
+            .sheet(isPresented: $showsSous) { SousChatView(startPrompt: RecipeScreenText.askSousPrompt(draft.title)) }
             .fullScreenCover(item: $cover, onDismiss: coverClosed) { which in coverView(which) }
             .sensoryFeedback(trigger: servings) { _, _ in Effects.feedback(.selection) }
     }
@@ -146,6 +149,10 @@ struct RecipeDetailView: View {
             }
             .padding(.horizontal, PilotLayout.margin)
             .padding(.top, PilotSpace.xl)
+            PilotValueRow(title: RecipeScreenText.askSous, value: RecipeScreenText.askSousValue) {
+                showsSous = true
+            }
+            .padding(.horizontal, PilotLayout.margin)
         }
         .padding(.bottom, PilotSpace.xl)
     }
@@ -229,7 +236,7 @@ struct RecipeDetailView: View {
     // MARK: Status bar (8.1)
 
     /// A sheet or cover is up over the recipe.
-    private var isPresenting: Bool { showsDays || cover != nil }
+    private var isPresenting: Bool { showsDays || showsSous || cover != nil }
 
     /// Light over a photo while the top bar is clear; dark over a tile or the loading block, once the bar is solid,
     /// and while a sheet or cover is up or has just gone.

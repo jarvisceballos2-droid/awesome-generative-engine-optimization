@@ -12,15 +12,14 @@ enum KitchenHomeText {
     /// The fridge photo in Assets.xcassets (the same one the scan's sample uses). The lead may swap the picture.
     static let photoAsset = "scan-sample-fridge"
     static let scanKey = "Scan the fridge"
-    static let scanHint = "Record or photograph your fridge, freezer or pantry"
+    static let scanHint = "Take photos of your fridge, freezer and pantry"
     static let emptyStatus = "Nothing here yet. Scan the fridge or type what you have."
 
-    /// "32 things · 3 to use soon · 2 past their date · 4 to check". Parts with 0 are left out.
+    /// "32 things · 4 to check". A part with 0 is left out. `useSoon` and `pastDate` are no longer shown (expiry
+    /// dates were removed); the parameters stay so callers compile.
     static func status(count: Int, useSoon: Int, pastDate: Int, toCheck: Int) -> String {
         guard count > 0 else { return emptyStatus }
         var parts = [count == 1 ? "1 thing" : "\(count) things"]
-        if useSoon > 0 { parts.append("\(useSoon) to use soon") }
-        if pastDate > 0 { parts.append(pastDate == 1 ? "1 past its date" : "\(pastDate) past their date") }
         if toCheck > 0 { parts.append("\(toCheck) to check") }
         return parts.joined(separator: " \u{00B7} ")
     }

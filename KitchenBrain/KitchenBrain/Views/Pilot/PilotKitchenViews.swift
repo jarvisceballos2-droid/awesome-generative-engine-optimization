@@ -21,16 +21,8 @@ import UIKit
 // MARK: - 3.15 Freshness in Pilot terms
 
 extension Freshness {
-    /// 0.10 + 0.125 per day left, capped at 1; nil hides the meter (3.15). Named pilot* so it cannot clash with the
-    /// app's own Freshness.label and isUseFirst.
-    var pilotFraction: CGFloat? {
-        switch self {
-        case .expired: return 0
-        case .today: return 0.10
-        case let .soon(days), let .fresh(days): return min(1, 0.10 + 0.125 * CGFloat(max(0, days)))
-        case .unknown: return nil
-        }
-    }
+    /// The meter's fill. Expiry dates were removed from the app, so no item shows a freshness meter: always nil.
+    var pilotFraction: CGFloat? { nil }
 
     /// Red for today and past its date, amber for 1 to 3 days, ink after that.
     /// Yolk: colour marks only the exception, so today and past its date are yolk and everything else is ink.
@@ -48,15 +40,8 @@ extension Freshness {
         }
     }
 
-    /// The status line under the meter: strong (600 15/20 ink) when it needs doing now, meta (ink 2) otherwise.
-    var pilotStatus: (text: String, strong: Bool)? {
-        switch self {
-        case .expired: return ("Past its date", true)
-        case .today: return ("Use today", true)
-        case let .soon(days), let .fresh(days): return (days == 1 ? "1 day left" : "\(days) days left", false)
-        case .unknown: return nil
-        }
-    }
+    /// The status line under an item ("3 days left", "Use today"). Expiry dates were removed, so there is none.
+    var pilotStatus: (text: String, strong: Bool)? { nil }
 }
 
 // MARK: - 3.15 Meters

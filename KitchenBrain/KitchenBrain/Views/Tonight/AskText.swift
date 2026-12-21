@@ -15,9 +15,11 @@ enum AskText {
     static let clearSearch = "Clear search"
     static let everyoneCanEat = "Everyone can eat it"
     static let somethingNew = "Something new"
-    static let chatTitle = "Ask the kitchen"
+    static let fromKitchen = "What can I make with what I have?"
+    static let fromKitchenDetail = "Dinners from your kitchen"
+    static let chatTitle = "Ask Sous"
     static let chatDetail = "Swaps, storage, what goes with what"
-    static let chatHint = "Opens the chat"
+    static let chatHint = "Opens Sous"
     static let askAI = "Ask the AI for more"
     static let askingAI = "Asking the AI\u{2026}"
     static let askAIDetail = "Up to 3 new dishes for this."
@@ -73,7 +75,7 @@ enum AskText {
         switch shortcut {
         case .useUp(let name):
             return useUpTitle(name)
-        case .readyBy, .everyoneCanEat, .somethingNew, .askTheTable:
+        case .fromKitchen, .readyBy, .everyoneCanEat, .somethingNew, .askTheTable:
             return shortcut.title
         }
     }
@@ -96,9 +98,9 @@ enum AskText {
         "Nothing in the cookbook matches \u{201C}" + trimmed(text) + "\u{201D}."
     }
 
-    /// "Ask the kitchen: “how long does rice keep?”"
+    /// "Ask Sous: “how long does rice keep?”"
     static func askKitchen(_ text: String) -> String {
-        "Ask the kitchen: \u{201C}" + trimmed(text) + "\u{201D}"
+        "Ask Sous: \u{201C}" + trimmed(text) + "\u{201D}"
     }
 
     /// Question-like text (4.2 DECISION): it has a "?", or its first word is how, what, when, why, where, which, can,

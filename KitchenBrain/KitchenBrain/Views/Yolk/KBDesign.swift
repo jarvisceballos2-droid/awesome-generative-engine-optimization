@@ -1,18 +1,17 @@
 // KBDesign.swift
-// Kitchen Brain: the design switch. Yolk is the app's design; Pilot stays a choice in Settings ("Design").
+// Kitchen Brain: the design switch. Pilot is the app's only shipped design; Yolk stays in the code as a Debug-only
+// override (KB_DESIGN=yolk) and is never offered to the cook.
 //
-//     KBDesign.current            .yolk (the default for new and existing installs) or .pilot
+//     KBDesign.current            .pilot (fresh and upgraded installs); .yolk only under the DEBUG override
 //     KBDesign.isYolk             shorthand for `KBDesign.current == .yolk`
-//     KBDesign.set(.pilot)        writes UserDefaults "kb.design"; the app root re-renders at once (KBDesignRoot)
+//     KBDesign.migrateToPilotOnce()   at launch: an install that saved "yolk" is moved to Pilot, once
 //
 // Every token (PilotColor, PilotRadius, PilotShadow, PilotTextStyle, PilotFont faces, PersonTint colours) reads
-// `KBDesign.current` when it is read, so the screens get Yolk with no change of their own. Components whose shape
-// differs in Yolk (keys, chips, segments, the decision key, cards, the tab bar, people, dish tiles, the mark) branch
-// inside the component. A screen that needs its own Yolk layout branches on `KBDesign.isYolk` in its body.
+// `KBDesign.current` when it is read. Components whose shape differs in Yolk branch inside the component.
 //
-// DEBUG: the launch environment KB_DESIGN=yolk|pilot overrides the saved choice for that launch (CI screenshots);
-// without it, a KB_SHOT name that starts with "pilot-" draws that shot in Pilot (ShotHarness strips the prefix).
-// A switch made in Settings during such a launch still takes effect.
+// DEBUG: the launch environment KB_DESIGN=yolk|pilot overrides the design for that launch (CI screenshots). A KB_SHOT
+// name that starts with "pilot-" still works (ShotHarness strips the prefix) but changes nothing, as Pilot is the
+// default.
 
 import Foundation
 import SwiftUI
@@ -20,12 +19,28 @@ import SwiftUI
 enum KBDesign: String, CaseIterable, Identifiable {
     case yolk, pilot
 
-    /// UserDefaults key of the saved choice (a raw value). Absent: Yolk.
+    /// UserDefaults key of the saved choice (a raw value). Absent: Pilot.
     static let defaultsKey = "kb.design"
+
+    /// Set once `migrateToPilotOnce()` has run, so a later explicit choice (Debug) is never overwritten.
+    static let pilotMigratedKey = "kb.design.pilotMigrated"
+
+    /// Pilot is the only shipped look. An install that saved "yolk" (the earlier default and Settings choice) is
+    /// moved to Pilot once, at launch, before anything reads `current`.
+    static func migrateToPilotOnce(defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: pilotMigratedKey) else { return }
+        if defaults.string(forKey: defaultsKey) == KBDesign.yolk.rawValue {
+            defaults.set(KBDesign.pilot.rawValue, forKey: defaultsKey)
+        }
+        defaults.set(true, forKey: pilotMigratedKey)
+        lock.lock()
+        cached = nil
+        lock.unlock()
+    }
 
     var id: String { rawValue }
 
-    /// The name shown in Settings.
+    /// The design's name (Debug only; Settings no longer offers a choice).
     var title: String {
         switch self {
         case .yolk: return "Yolk"
@@ -33,7 +48,7 @@ enum KBDesign: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The one line under the name in Settings (as the web app's design cards).
+    /// One line about the design (Debug only).
     var detail: String {
         switch self {
         case .yolk: return "Ink and a warm yolk yellow."
@@ -107,7 +122,8 @@ enum KBDesign: String, CaseIterable, Identifiable {
             return .pilot
         }
         #endif
-        return KBDesign(rawValue: defaults.string(forKey: defaultsKey) ?? "") ?? .yolk
+        // Release builds always draw Pilot; a saved "yolk" from an older build is ignored (and migrated at launch).
+        return .pilot
     }
 }
 

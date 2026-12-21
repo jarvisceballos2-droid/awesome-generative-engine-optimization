@@ -30,4 +30,9 @@ struct RecipeRequest: Sendable {
     var mustUse: [String] = []
     /// Rated "Loved it" in the last 60 days: +2 in the score.
     var lovedTitles: [String] = []
+    /// The household's spice-it-up night ("Sous" round): suggest something new to them that is still weeknight-easy.
+    var isSpiceNight = false
+    /// The cookbook titles behind the household's "on repeat" staples that were added to `lovedTitles` (so the
+    /// cookbook boosts them); kept apart so prompts don't call them "rated Loved".
+    var rotationTitles: [String] = []
 }

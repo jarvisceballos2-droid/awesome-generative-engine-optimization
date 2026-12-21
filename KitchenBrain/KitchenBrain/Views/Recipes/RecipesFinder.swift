@@ -73,7 +73,7 @@ enum RecipesFinder {
     /// screen are left out.
     static func forYou(index: CookbookIndex, input: Input) -> [RecipesDish] {
         let household = input.household
-        var request = RecipeRequest(mealType: .dinner, preferences: "", prioritizeExpiring: true)
+        var request = RecipeRequest(mealType: .dinner, preferences: "", prioritizeExpiring: false)
         request.count = 40
         request.pantryNames = input.kitchen
         request.expiringNames = input.expiring
@@ -113,7 +113,7 @@ enum RecipesFinder {
             let signals = Signals(
                 loved: loved.contains(key(recipe.title)),
                 often: often.contains(key(recipe.title)),
-                expiring: draft.usesExpiring.first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
+                expiring: nil,   // expiry dates were removed: no dish is pushed up for using what turns soon
                 haveShare: haveShare(draft),
                 cuisine: recipe.cuisine,
                 likedCuisine: liked.contains(key(recipe.cuisine))

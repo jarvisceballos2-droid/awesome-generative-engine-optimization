@@ -80,14 +80,10 @@ final class PantryItem {
         set { locationRaw = newValue.rawValue }
     }
 
-    /// Whole days from today until the expiration date; negative once expired.
-    var daysUntilExpiry: Int? {
-        guard let expiresOn else { return nil }
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: .now)
-        let end = calendar.startOfDay(for: expiresOn)
-        return calendar.dateComponents([.day], from: today, to: end).day
-    }
+    /// Expiry dates are no longer read or shown anywhere (the founder asked to remove them). The stored
+    /// `expiresOn` stays in the schema so old kitchens open unchanged, but nothing reads it: this is always nil,
+    /// so `freshness` is `.unknown`, nothing is "use first" and the AI is never told about dates.
+    var daysUntilExpiry: Int? { nil }
 
     var freshness: Freshness { Freshness(daysLeft: daysUntilExpiry) }
 
@@ -107,15 +103,15 @@ extension Array where Element == PantryItem {
     /// Plain-text inventory handed to the AI so it knows what is in the kitchen.
     var promptInventory: String {
         guard !isEmpty else { return "(The kitchen inventory is empty.)" }
+        // Grouped by where it is, then by name, so the text is stable between turns (no dates in it).
         let ordered = sorted { lhs, rhs in
-            (lhs.daysUntilExpiry ?? Int.max) < (rhs.daysUntilExpiry ?? Int.max)
+            let left = StorageLocation.allCases.firstIndex(of: lhs.location) ?? 0
+            let right = StorageLocation.allCases.firstIndex(of: rhs.location) ?? 0
+            if left != right { return left < right }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
         return ordered.map { item in
-            var line = "- \(item.describedName) (\(item.quantityText)), \(item.location.label.lowercased())"
-            if let expiry = item.freshness.promptDescription {
-                line += ", \(expiry)"
-            }
-            return line
+            "- \(item.describedName) (\(item.quantityText)), \(item.location.label.lowercased())"
         }
         .joined(separator: "\n")
     }

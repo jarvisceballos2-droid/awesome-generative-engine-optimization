@@ -103,7 +103,7 @@ struct SettingsTableSection: View {
 }
 
 /// "House rules", one list under its head, every row with the hair line along its top: the kosher, halal and budget
-/// switches; the three rows that open a picker (Weeknights, Cuisines, Weekly budget); then the two fields, "Never
+/// switches; the four rows that open a picker (Weeknights, On repeat & spice night, Cuisines, Weekly budget); then the two fields, "Never
 /// cook with" with one KB-02 warning per unmatched term and "Family tradition" with its note.
 struct SettingsHouseSection: View {
     private enum Field: Hashable { case never, tradition }
@@ -169,13 +169,19 @@ struct SettingsHouseSection: View {
         }
     }
 
-    /// Weeknights, Cuisines and Weekly budget together: the rows that open a picker. The budget reads in the Groceries
+    /// Weeknights, On repeat & spice night, Cuisines and Weekly budget together: the rows that open a picker. The budget reads in the Groceries
     /// screen's words (`GroceriesText.dollars`), so both screens show the same amount for the same number.
     private var valueRows: some View {
         VStack(spacing: 0) {
             SettingsValueRow(title: SettingsText.weeknights,
                              value: SettingsText.weeknightLabel(household.rules.weeknightMinutes)) {
                 sheet = .weeknights
+            }
+            SettingsValueRow(title: SettingsText.rotation,
+                             value: SettingsText.rotationValue(household.rules.rotationStaples.map(\.label),
+                                                               spiceDay: household.rules.spiceDayName),
+                             valueLines: 2) {
+                sheet = .rotation
             }
             SettingsValueRow(title: SettingsText.cuisines, value: SettingsText.cuisineValue(household.rules.cuisines),
                              valueLines: 1) {
@@ -226,6 +232,11 @@ struct SettingsHouseSection: View {
             SettingsWeeknightSheet(minutes: household.rules.weeknightMinutes) { minutes in
                 if minutes != household.rules.weeknightMinutes { household.rules.weeknightMinutes = minutes }
             }
+        case .rotation:
+            SettingsRotationSheet(rules: household.rules) { rules in
+                if rules.rotation != household.rules.rotation { household.rules.rotation = rules.rotation }
+                if rules.spiceDay != household.rules.spiceDay { household.rules.spiceDay = rules.spiceDay }
+            }
         case .cuisines:
             SettingsCuisineSheet(cuisines: household.rules.cuisines) { picked in
                 if picked != household.rules.cuisines { household.rules.cuisines = picked }
@@ -261,7 +272,7 @@ enum SettingsHouseholdSheet: String, Identifiable {
 
 /// Which House rules sheet is open.
 enum SettingsHouseSheet: String, Identifiable {
-    case weeknights, cuisines, budget
+    case weeknights, rotation, cuisines, budget
 
     var id: String { rawValue }
 }

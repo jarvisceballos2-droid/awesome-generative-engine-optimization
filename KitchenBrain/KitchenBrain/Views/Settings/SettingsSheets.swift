@@ -109,3 +109,23 @@ struct SettingsCuisineSheet: View {
         picked = known + older
     }
 }
+
+/// "On repeat & spice night" (Sous round): the setup step's own screen, `RotationSetupView` in its Settings mode, on
+/// a copy of the rules that is handed back once, when the sheet closes, so the plan is not redone on every tap.
+struct SettingsRotationSheet: View {
+    private let onClose: (HouseRules) -> Void
+    @State private var rules: HouseRules
+
+    init(rules: HouseRules, onClose: @escaping (HouseRules) -> Void) {
+        self.onClose = onClose
+        _rules = State(initialValue: rules)
+    }
+
+    var body: some View {
+        RotationSetupView(rules: $rules, mode: .settings)
+            .background(PilotColor.canvas.ignoresSafeArea())
+            .onDisappear { onClose(rules) }
+            .presentationDetents([.large])
+            .pilotSheet()
+    }
+}

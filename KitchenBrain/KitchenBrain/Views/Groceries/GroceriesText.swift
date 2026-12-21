@@ -1,7 +1,7 @@
 // GroceriesText.swift
 // Kitchen Brain, direction "Pilot": the Groceries tab's words and rules (screens spec section 10). Package V3b.
 // Foundation only, so each rule is written once and unit-tested on Linux (eng/tests/V3b): the budget line and meter,
-// the aisle names, running low and its reasons, what a put-away item becomes in the kitchen (KB-21), the share text,
+// the aisle names, running low and its reason, what a put-away item becomes in the kitchen (KB-21), the share text,
 // the budget field, and the toasts.
 
 import Foundation
@@ -29,8 +29,6 @@ enum GroceriesText {
     static let budgetMeta = "I\u{2019}ll check your list against it."
     static let budgetField = "Dollars"
     static let save = "Save"
-    static let pastDate = "Past its date"
-    static let useToday = "Use today, then buy more"
 
     // MARK: - Money and the budget line
 
@@ -80,35 +78,30 @@ enum GroceriesText {
 
     // MARK: - Running low (10, "the old rule")
 
-    /// One kitchen row as the rule reads it.
+    /// One kitchen row as the rule reads it. Dates play no part: the app no longer tracks when food goes off.
     struct KitchenLine: Equatable {
         var name: String
         var unit: String
         var quantity: Double
-        /// `PantryItem.daysUntilExpiry`: negative once past its date, nil with no date.
-        var daysLeft: Int?
     }
 
-    /// Kitchen rows not on the list (names compared trimmed, case ignored) that are past their date or due today, or
-    /// that have a unit and less than 1 left: the first 3, as indices into `kitchen`, in its order.
+    /// Kitchen rows not on the list (names compared trimmed, case ignored) that have a unit and less than 1 left: the
+    /// first 3, as indices into `kitchen`, in its order.
     static func runningLow(_ kitchen: [KitchenLine], listNames: [String]) -> [Int] {
         let onList = Set(listNames.map(key))
         var found: [Int] = []
         for (index, line) in kitchen.enumerated() {
             guard found.count < 3 else { break }
             guard !onList.contains(key(line.name)) else { continue }
-            let due = line.daysLeft.map { $0 <= 0 } ?? false
             let low = !line.unit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && line.quantity < 1
-            if due || low { found.append(index) }
+            if low { found.append(index) }
         }
         return found
     }
 
-    /// Why a row is running low: "Past its date", "Use today, then buy more", else "Only 0.5 gallon left".
-    static func lowReason(daysLeft: Int?, quantityText: String) -> String {
-        if let days = daysLeft, days < 0 { return pastDate }
-        if daysLeft == 0 { return useToday }
-        return "Only \(quantityText) left"
+    /// Why a row is running low: "Only 0.5 gallon left".
+    static func lowReason(quantityText: String) -> String {
+        "Only \(quantityText) left"
     }
 
     private static func key(_ name: String) -> String {
@@ -117,13 +110,11 @@ enum GroceriesText {
 
     // MARK: - Putting away (PERF-12, KB-21)
 
-    /// What a bought item becomes in the kitchen. When the guess (spec (g8)) knows the name, its aisle and that aisle's
-    /// typical shelf life (none for pantry, snacks, drinks, spices and household). When it does not, the list's own
-    /// aisle and no date: a wrong short date is worse than none.
+    /// What a bought item becomes in the kitchen: the guessed aisle (spec (g8)) when the guess knows the name, else
+    /// the list's own aisle. Never a date: the app no longer tracks when food goes off.
     static func stocking(name: String, listed: FoodCategory) -> (category: FoodCategory, shelfLifeDays: Int?) {
         let guess = CategoryGuesser.guess(name)
-        guard guess != .other else { return (listed, nil) }
-        return (guess, guess.typicalShelfLifeDays)
+        return (guess == .other ? listed : guess, nil)
     }
 
     // MARK: - Send and share

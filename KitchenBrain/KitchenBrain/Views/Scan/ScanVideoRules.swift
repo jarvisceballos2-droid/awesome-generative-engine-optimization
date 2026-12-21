@@ -9,9 +9,20 @@ import Foundation
 
 // MARK: - Photo or video
 
-/// How the scan's camera captures: one photo, or a short video of the shelves. Video is the default.
+/// How the scan's camera captures. "Sous" round: `.photos` (several photos in a row, read together) is the default
+/// and the only one the camera offers. `.photo` (one photo) and `.video` stay so older code paths compile.
 enum ScanCaptureMode: String, CaseIterable, Sendable {
-    case video, photo
+    case video, photo, photos
+}
+
+/// The photos scan ("Sous" round): how many, and how long the one read may take.
+enum ScanPhotosTiming {
+    /// At most this many photos in one scan (`KitchenPrompts.maxPhotos`).
+    static let maxPhotos = 8
+    /// Tray thumbnails are decoded at this long edge, off main.
+    static let thumbPixels: Double = 240
+    /// One read of several full photos: the client allows 90 s and one retry, so the whole send gets this long.
+    static let deadline: Double = 150
 }
 
 /// The clock and the sizes of one video scan.

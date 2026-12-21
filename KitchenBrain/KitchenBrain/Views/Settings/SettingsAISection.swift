@@ -103,8 +103,9 @@ struct SettingsKeyState: Equatable, Sendable {
     #endif
 }
 
-/// The "AI" section: its header, the provider chips, the status of the provider that answers, the model, the key
-/// field and "Save key" (or "Remove your <provider> key"), the outcome and the footer.
+/// The "AI" section: its header, the provider chips, the status of the provider that answers, the models (Gemini: one
+/// menu; Claude: "Photos" and "Chat with Sous", each a Best / Balanced / Saver chip row), the key field and
+/// "Save key" (or "Remove your <provider> key"), the outcome and the footer.
 struct SettingsAISection: View {
     @Binding var toast: PilotToastItem?
     private let startKeys: SettingsKeyState?
@@ -117,7 +118,8 @@ struct SettingsAISection: View {
     @State private var saving: AIProvider?
     @State private var removing = false
     @State private var geminiModel: GeminiModel = GeminiModel.selected
-    @State private var claudeModel: ClaudeModel = ClaudeModel.selected
+    @State private var photoModel: ClaudeModel = ClaudeModel.scanModel
+    @State private var chatModel: ClaudeModel = ClaudeModel.chatModel
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// `startKeys` (DEBUG shots) shows that state at once and skips the Keychain read.
@@ -149,7 +151,8 @@ struct SettingsAISection: View {
             await refreshKeys()
         }
         .onChange(of: geminiModel) { _, model in GeminiModel.selected = model }
-        .onChange(of: claudeModel) { _, model in ClaudeModel.selected = model }
+        .onChange(of: photoModel) { _, model in ClaudeModel.scanModel = model }
+        .onChange(of: chatModel) { _, model in ClaudeModel.chatModel = model }
     }
 
     // MARK: Provider
@@ -183,11 +186,12 @@ struct SettingsAISection: View {
 
     // MARK: Model
 
-    /// A value row with a Menu of the edited provider's models (the engine's names and notes), the note under it.
+    /// Gemini: a value row with a Menu of its models, the note under it. Claude: one chip row per job, "Photos" and
+    /// "Chat with Sous", each Best / Balanced / Saver with the model's name, what it is good at and a rough cost.
     @ViewBuilder private var modelRow: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            switch editing {
-            case .gemini:
+        switch editing {
+        case .gemini:
+            VStack(alignment: .leading, spacing: 2) {
                 Menu {
                     Picker(SettingsText.modelHead, selection: $geminiModel) {
                         ForEach(GeminiModel.allCases) { model in Text(model.label).tag(model) }
@@ -199,20 +203,42 @@ struct SettingsAISection: View {
                 .accessibilityLabel(Text(SettingsText.modelHead))
                 .accessibilityValue(Text(geminiModel.label))
                 SettingsNoteLine(text: SettingsText.curly(geminiModel.note))
-            case .claude:
-                Menu {
-                    Picker(SettingsText.modelHead, selection: $claudeModel) {
-                        ForEach(ClaudeModel.allCases) { model in Text(model.label).tag(model) }
-                    }
-                    .pickerStyle(.inline)
-                } label: {
-                    SettingsRowContent(title: SettingsText.modelHead, value: claudeModel.label, chevron: true)
-                }
-                .accessibilityLabel(Text(SettingsText.modelHead))
-                .accessibilityValue(Text(claudeModel.label))
-                SettingsNoteLine(text: SettingsText.curly(claudeModel.note))
             }
+            .padding(.horizontal, PilotLayout.margin)
+        case .claude:
+            VStack(alignment: .leading, spacing: 0) {
+                modelJob(.photos, selection: $photoModel)
+                modelJob(.chat, selection: $chatModel)
+            }
+            .id(SettingsScrollStart.aiModels)
         }
+    }
+
+    /// One job: its title and what it does, the three tier chips, then the picked model's name, note and cost.
+    private func modelJob(_ job: SettingsText.ModelJob, selection: Binding<ClaudeModel>) -> some View {
+        let picked = selection.wrappedValue
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(SettingsText.modelJobTitle(job)).pilotText(.label).foregroundStyle(PilotColor.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Text(SettingsText.modelJobDetail(job)).pilotText(.meta).foregroundStyle(PilotColor.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            PilotFlowLayout(spacing: 8, lineSpacing: 8) {
+                ForEach(ClaudeModel.tiers) { model in
+                    PilotChip(model.tier, isOn: picked == model) { selection.wrappedValue = model }
+                        .accessibilityValue(Text(model.label))
+                }
+            }
+            .padding(.top, PilotSpace.m)
+            SettingsNoteLine(text: SettingsText.modelLine(picked.label, note: picked.note,
+                                                          cost: SettingsText.modelCost(job, model: picked)))
+                .padding(.top, PilotSpace.s)
+                .animation(nil, value: picked)
+        }
+        .padding(.vertical, PilotSpace.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { SettingsHairline() }
         .padding(.horizontal, PilotLayout.margin)
     }
 

@@ -1,7 +1,8 @@
 // ScanGroceriesView.swift
 // Kitchen Brain, direction "Pilot": the scan cover (screens spec 7, spec (d8) and (h5)). Package V2.
 //
-// One photo of the fridge, a receipt or the shopping, read once by the AI, then saved on the cook's word. The cover
+// "Sous" round: several photos of the fridge, freezer and pantry, taken in a row and read together by the AI (one photo
+// of a receipt or the shopping works the same way), then saved on the cook's word. The cover
 // draws `ScanSession`: the camera (7.1) or the photo (7.2 to 7.5) behind, the panel for the stage in front and the
 // close button above both. It presents the photo library, Settings (7.3, 7.5) and the small item editor (KB-13)
 // itself, because the root cannot present over its own cover (1.4).
@@ -18,7 +19,10 @@ import UIKit
 
 struct ScanGroceriesView: View {
     @State private var session: ScanSession
-    @State private var pickerItem: PhotosPickerItem?
+    /// The library picker's picks (multi-select, up to the photos left in the tray).
+    @State private var pickerItems: [PhotosPickerItem] = []
+    /// "Sous" round: the found panel's "Ask Sous what to make" asks the root once the cover has closed.
+    @Environment(PilotRouter.self) private var router: PilotRouter?
     /// `wantsWhiteStatusBar`, half a second late when it turns true, so a sheet on its way out stays light.
     @State private var settledWhite = true
 
@@ -49,6 +53,7 @@ struct ScanGroceriesView: View {
             ZStack(alignment: .bottom) {
                 ScanBackdrop(session: session, metrics: metrics)
                 ScanPanelArea(session: session, metrics: metrics, onAdd: { add() },
+                              onAddAndAsk: router == nil ? nil : { add(thenAskSous: true) },
                               onOpenSystemSettings: { openSystemSettings() })
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -59,11 +64,12 @@ struct ScanGroceriesView: View {
         .animation(PilotMotion.gated(PilotMotion.select, effectsOn: effectsOn, reduceMotion: reduceMotion),
                    value: session.stage)
         .accessibilityAction(.escape) { close() }
-        .photosPicker(isPresented: $session.isShowingLibrary, selection: $pickerItem, matching: .images)
-        .onChange(of: pickerItem) { _, item in
-            guard let item else { return }
-            pickerItem = nil
-            session.libraryPicked(item)
+        .photosPicker(isPresented: $session.isShowingLibrary, selection: $pickerItems,
+                      maxSelectionCount: pickerLimit, selectionBehavior: .ordered, matching: .images)
+        .onChange(of: pickerItems) { _, items in
+            guard !items.isEmpty else { return }
+            pickerItems = []
+            session.libraryPicked(items)
         }
         .sheet(isPresented: $session.isShowingSettings, onDismiss: { session.settingsClosed() }) {
             // It brings its own `[.large]`, `.pilotSheet()` and NavigationStack, and opens at the top (7.3).
@@ -95,6 +101,11 @@ struct ScanGroceriesView: View {
         }
     }
 
+    /// How many photos the library may add: what is left in the tray (at least 1, so the picker always opens).
+    private var pickerLimit: Int {
+        max(1, ScanPhotosTiming.maxPhotos - session.shots.count - session.pendingShots)
+    }
+
     /// White over the camera and the photos; dark over the surface and while anything is presented over the cover.
     private var wantsWhiteStatusBar: Bool {
         !session.showsSurface && !session.isShowingLibrary && !session.isShowingSettings && session.editing == nil
@@ -116,14 +127,17 @@ struct ScanGroceriesView: View {
     /// last-scan photo and the toast (`ScanEvents.didAdd`) follow once the cover is on its way. So the screen below
     /// has the new rows as the scan closes, and Tonight plans again from them. Only when the crops are still being cut
     /// does the cover wait for them (a moment, with the key loading).
-    private func add() {
+    private func add(thenAskSous: Bool = false) {
         guard session.canAdd else { return }
         let saving = session
         let store = context
         let close = dismiss
+        let sous = thenAskSous ? router : nil
         Task { @MainActor in
             await saving.add(in: store)
             close()
+            // "Sous" round: the kitchen has the new rows now; Sous answers from them.
+            sous?.askSous(ScanText.askSousPrompt)
         }
     }
 
@@ -203,7 +217,12 @@ private struct ScanBackdrop: View {
                     mode: session.captureMode,
                     onMode: { session.setCaptureMode($0) },
                     onRecordStarted: { session.recordingStarted() },
-                    onVideo: { url in session.videoFinished(url) }
+                    onVideo: { url in session.videoFinished(url) },
+                    shots: session.shots,
+                    pendingShots: session.pendingShots,
+                    note: session.shotNote,
+                    onRemoveShot: { session.removeShot($0) },
+                    onRead: { session.finishPhotos() }
                 )
                 .transition(.opacity)
             } else if session.showsPhoto, let photo = session.photo {
@@ -267,6 +286,7 @@ private struct ScanPanelArea: View {
     let session: ScanSession
     let metrics: ScanMetrics
     let onAdd: () -> Void
+    let onAddAndAsk: (() -> Void)?
     let onOpenSystemSettings: () -> Void
 
     @AppStorage(Effects.settingKey) private var effectsOn = true
@@ -276,7 +296,7 @@ private struct ScanPanelArea: View {
         if hasPanel {
             ZStack(alignment: .bottom) {
                 if session.stage == .found {
-                    ScanResultsPanel(session: session, metrics: metrics, onAdd: onAdd)
+                    ScanResultsPanel(session: session, metrics: metrics, onAdd: onAdd, onAddAndAsk: onAddAndAsk)
                         .transition(.opacity)
                 } else {
                     ScanPanel(minHeight: metrics.compactInside, maxHeight: metrics.largeInside) {

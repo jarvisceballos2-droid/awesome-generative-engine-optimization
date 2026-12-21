@@ -5,9 +5,9 @@
 // Scan presents it itself over its cover). It brings its own `[.large]` detent, `.pilotSheet()` and a NavigationStack
 // whose system bar is hidden (1.3); "Check my kitchen brain" (11.4) is pushed inside it.
 //
-// Sections, top to bottom: At the table (opens V4's HouseholdEditorView), House rules, Shopping (CEO round), Design
-// (Yolk or Pilot, switches live), AI, Reminders and effects,
-// Your data, About. Every row writes as it changes, so "Done" or a swipe down saves nothing extra. The plan section and
+// Sections, top to bottom: At the table (opens V4's HouseholdEditorView), House rules (with "On repeat & spice
+// night"), Shopping (CEO round), Delivery (the Instacart key), AI (provider, key, and the Photos and Chat models),
+// Sounds and effects, Your data, About. Pilot is the only look, so there is no Design section. Every row writes as it changes, so "Done" or a swipe down saves nothing extra. The plan section and
 // the plans button are gone (KB-20): PlansView is reachable only through the paywall gates, which return early while
 // `Membership.demoAllAccess` is true.
 //
@@ -22,6 +22,8 @@ struct SettingsView: View {
     private let startKeys: SettingsKeyState?
     /// Where the scroll starts (DEBUG shots of the lower sections); nil is the top.
     private let startAt: SettingsScrollStart?
+    /// Whether Delivery shows a saved Instacart key (DEBUG shots); nil reads the Keychain in `.task`.
+    private let shotDeliveryKey: Bool?
 
     @Environment(\.dismiss) private var dismiss
     @State private var toast: PilotToastItem?
@@ -30,14 +32,16 @@ struct SettingsView: View {
     init() {
         startKeys = nil
         startAt = nil
+        shotDeliveryKey = nil
     }
 
     #if DEBUG
     /// Screenshot shots: the AI block shows `shotKeys` and reads nothing from the Keychain; `startAt` opens the sheet
     /// scrolled to the AI block or to the end, without animation.
-    init(shotKeys: SettingsKeyState, startAt: SettingsScrollStart? = nil) {
+    init(shotKeys: SettingsKeyState, startAt: SettingsScrollStart? = nil, deliveryKey: Bool = false) {
         startKeys = shotKeys
         self.startAt = startAt
+        shotDeliveryKey = deliveryKey
     }
     #endif
 
@@ -50,9 +54,9 @@ struct SettingsView: View {
                         SettingsTableSection().padding(.top, 24)
                         SettingsHouseSection().padding(.top, 32)
                         SettingsShoppingSection().padding(.top, 32)
-                        SettingsDesignSection()
+                        deliverySection
                             .padding(.top, 32)
-                            .id(SettingsScrollStart.design)
+                            .id(SettingsScrollStart.delivery)
                         SettingsAISection(toast: $toast, startKeys: startKeys)
                             .padding(.top, 32)
                             .id(SettingsScrollStart.ai)
@@ -76,6 +80,19 @@ struct SettingsView: View {
         .pilotSheet()
     }
 
+    /// Delivery, with the shot's key state in DEBUG shots.
+    @ViewBuilder private var deliverySection: some View {
+        #if DEBUG
+        if let shotDeliveryKey {
+            SettingsDeliverySection(toast: $toast, shotHasKey: shotDeliveryKey)
+        } else {
+            SettingsDeliverySection(toast: $toast)
+        }
+        #else
+        SettingsDeliverySection(toast: $toast)
+        #endif
+    }
+
     /// "Settings" in the screen-title style, then the quiet "Done" on its centre line, pulled 12 so the word ends at
     /// the margin (as SectionHeader places a trailing quiet button). The row is 44 tall, the button's target.
     private var titleRow: some View {
@@ -94,7 +111,8 @@ struct SettingsView: View {
         .padding(.horizontal, PilotLayout.margin)
     }
 
-    /// DEBUG shots only (`startAt` is nil otherwise): the AI block's head 32 under the top, or About at the bottom.
+    /// DEBUG shots only (`startAt` is nil otherwise): Delivery's or the AI block's head at the top, or About at the
+    /// bottom.
     private func scrollToStart(_ proxy: ScrollViewProxy) {
         guard let start = startAt else { return }
         let anchor: UnitPoint = start == .end ? .bottom : .top
@@ -102,7 +120,7 @@ struct SettingsView: View {
     }
 }
 
-/// Where Settings starts scrolled in a DEBUG shot; also the ids of the two places it scrolls to.
+/// Where Settings starts scrolled in a DEBUG shot; also the ids of the places it scrolls to.
 enum SettingsScrollStart: Hashable {
-    case design, ai, end
+    case delivery, ai, aiModels, end
 }

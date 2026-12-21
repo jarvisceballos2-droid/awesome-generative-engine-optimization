@@ -28,15 +28,19 @@ struct AskContext: Sendable {
 }
 
 enum AskShortcut: Hashable, Identifiable, Sendable {
+    /// "What can I make with what I have?": the cookbook ranked by what is in the kitchen (no dates involved).
+    case fromKitchen
+    /// Kept so older callers compile; no longer offered (expiry dates were removed from the app).
     case useUp(String)
     case readyBy(Date)
     case everyoneCanEat
     case somethingNew
     case askTheTable
 
-    /// "useUp:<name>", "readyBy:<HHmm>", "everyone", "new", "table".
+    /// "kitchen", "useUp:<name>", "readyBy:<HHmm>", "everyone", "new", "table".
     var id: String {
         switch self {
+        case .fromKitchen: return "kitchen"
         case .useUp(let name): return "useUp:\(name)"
         case .readyBy(let time): return "readyBy:\(AskClock.hoursAndMinutes(time))"
         case .everyoneCanEat: return "everyone"
@@ -45,10 +49,11 @@ enum AskShortcut: Hashable, Identifiable, Sendable {
         }
     }
 
-    /// "Use the kale before it turns", "Ready by 6:15", "Everyone can eat it", "Something new", "Ask the table".
+    /// "What can I make with what I have?", "Ready by 6:15", "Everyone can eat it", "Something new", "Ask the table".
     var title: String {
         switch self {
-        case .useUp(let name): return "Use the \(name.lowercased()) before it turns"
+        case .fromKitchen: return "What can I make with what I have?"
+        case .useUp(let name): return "Cook with the \(name.lowercased())"
         case .readyBy(let time): return "Ready by \(AskClock.clockTime(time))"
         case .everyoneCanEat: return "Everyone can eat it"
         case .somethingNew: return "Something new"
@@ -74,8 +79,8 @@ enum AskEngine {
     /// Up to 5 shortcuts for this moment, most useful first (spec (f) "Ask").
     static func shortcuts(_ context: AskContext) -> [AskShortcut] {
         var result: [AskShortcut] = []
-        if !context.kitchenIsEmpty, let item = soonestExpiring(context.expiring) {
-            result.append(.useUp(item.name))
+        if !context.kitchenIsEmpty {
+            result.append(.fromKitchen)
         }
         let hour = Calendar.current.component(.hour, from: context.now)
         if (14...20).contains(hour) {
@@ -96,6 +101,8 @@ enum AskEngine {
     static func query(for shortcut: AskShortcut, context: AskContext) -> AskQuery {
         var query = AskQuery()
         switch shortcut {
+        case .fromKitchen:
+            break   // the plain ranking already puts what is in the kitchen first
         case .useUp(let name):
             query.mustUse = [name]
         case .readyBy(let time):
@@ -137,19 +144,6 @@ enum AskEngine {
     }
 
     // MARK: - Private
-
-    /// The soonest item with 0–3 days left (a negative `daysLeft` is past its date and never offered, KB-11);
-    /// the first one listed wins a tie.
-    private static func soonestExpiring(_ items: [ExpiringItem]) -> ExpiringItem? {
-        var best: ExpiringItem? = nil
-        for item in items where (0...3).contains(item.daysLeft) {
-            guard !item.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-            if best.map({ item.daysLeft < $0.daysLeft }) ?? true {
-                best = item
-            }
-        }
-        return best
-    }
 
     /// A member with any food rule. Babies are left out: they eat their own food and are not part of
     /// "Everyone can eat it" (`TableFit.members`), so a baby's rules alone don't make the shortcut useful.

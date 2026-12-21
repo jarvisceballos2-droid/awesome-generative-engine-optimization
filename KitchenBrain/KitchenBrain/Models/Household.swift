@@ -358,8 +358,14 @@ struct HouseRules: Codable, Equatable, Sendable {
     var cuisines: [String] = []
     /// "Food traditions → Something else". Sent to the AI; not checked on the phone.
     var traditionNote = ""
+    /// "What's on repeat at your house?": `RotationStaple` ids, in the order picked. Empty = none picked.
+    var rotation: [String] = []
+    /// "Spice it up" night: a Calendar weekday (1 = Sunday … 7 = Saturday); nil = "No thanks".
+    var spiceDay: Int? = nil
 
     static let cuisineChoices = ["Italian", "Mexican", "Latin American", "Indian", "Chinese", "Japanese", "Korean", "Thai and Vietnamese", "Mediterranean", "Middle Eastern", "French", "American comfort"]
+    /// The first run's shorter list (six everyday cuisines after "Surprise us"); Settings keeps `cuisineChoices`.
+    static let setupCuisineChoices = ["Italian", "Mexican", "Chinese", "Mediterranean", "Indian", "American comfort"]
     static let weeknightChoices: [Int?] = [30, 45, 60, nil]
 
     init() {}
@@ -377,6 +383,32 @@ struct HouseRules: Codable, Equatable, Sendable {
         weeknightMinutes = [30, 45, 60].contains(minutes ?? 0) ? minutes : nil
         cuisines = lenientStrings(container, .cuisines)
         traditionNote = (try? container.decode(String.self, forKey: .traditionNote)) ?? ""
+        rotation = lenientStrings(container, .rotation)
+        let day = try? container.decode(Int.self, forKey: .spiceDay)
+        spiceDay = (1...7).contains(day ?? 0) ? day : nil
+    }
+
+    /// "Friday" for the spice-it-up night, nil when there is none.
+    var spiceDayName: String? {
+        guard let day = spiceDay, (1...7).contains(day) else { return nil }
+        return Self.weekdayName(day)
+    }
+
+    /// The staples picked for "on repeat", in catalog order of picking; unknown ids are skipped.
+    var rotationStaples: [RotationStaple] {
+        rotation.compactMap { RotationStaples.staple(id: $0) }
+    }
+
+    /// True when `date` falls on the spice-it-up night.
+    func isSpiceNight(_ date: Date, calendar: Calendar = .current) -> Bool {
+        guard let day = spiceDay else { return false }
+        return calendar.component(.weekday, from: date) == day
+    }
+
+    /// English weekday name for a Calendar weekday (1 = Sunday). Fixed English, like the rest of the copy.
+    static func weekdayName(_ weekday: Int) -> String {
+        let names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+        return names[(max(1, min(7, weekday)) - 1)]
     }
 
     var summary: String? {
@@ -597,6 +629,13 @@ struct Household: Equatable, RawRepresentable, Sendable {
         if !cuisines.isEmpty {
             lines.append("The table loves: \(cuisines.joined(separator: ", ")).")
         }
+        let staples = rules.rotationStaples.map { $0.promptName }
+        if !staples.isEmpty {
+            lines.append("On repeat at home (easy everyday favourites, suggest these often): \(staples.joined(separator: ", ")).")
+        }
+        if let spice = rules.spiceDayName {
+            lines.append("Spice-it-up night: \(spice). On that day suggest something new to them that is still easy for a weeknight.")
+        }
         return lines.joined(separator: "\n")
     }
 
@@ -633,7 +672,12 @@ struct Household: Equatable, RawRepresentable, Sendable {
             HouseholdMember(name: "Lucy", stage: .kid, eating: .vegetarian, avoids: [.mushrooms]),
             HouseholdMember(name: "Dad", avoids: [.pork]),
         ],
-        rules: HouseRules()
+        rules: {
+            var rules = HouseRules()
+            rules.rotation = ["tacos", "spaghetti", "sheet-pan-chicken", "pizza"]
+            rules.spiceDay = 6
+            return rules
+        }()
     )
 
     // MARK: - Private

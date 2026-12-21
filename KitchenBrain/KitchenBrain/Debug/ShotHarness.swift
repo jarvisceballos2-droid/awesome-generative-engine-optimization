@@ -8,7 +8,8 @@
 //
 // The component gallery is "gallery-1" to "gallery-5" (PilotGallery.swift). Each screen package adds
 // `extension ShotHarness { @MainActor static func shot<ID>(_ name: String) -> AnyView? }` in Debug/Shots<ID>.swift
-// (nil for a name it does not draw), and view(for:) tries those first, V1 to V6, then the gallery pages. Any other name,
+// (nil for a name it does not draw), and view(for:) tries those first (Sous, V1 to V6, Setup, Groceries), then the
+// gallery pages. Any other name,
 // CI's "warmup" launch included, shows a plain "Unknown shot <name>" label. CI takes the names from .github/shots.txt.
 
 #if DEBUG
@@ -37,12 +38,16 @@ enum ShotHarness {
     /// The first screen package that draws `shot`. Each Shots<ID>.swift switches on the name before doing anything,
     /// so asking a package about another package's name has no side effect.
     @MainActor private static func screenShot(_ shot: String) -> AnyView? {
+        if let view = shotSous(shot) { return view }
         if let view = shotV1(shot) { return view }
         if let view = shotV2(shot) { return view }
         if let view = shotV3(shot) { return view }
         if let view = shotV4(shot) { return view }
         if let view = shotV5(shot) { return view }
         if let view = shotV6(shot) { return view }
+        // "Sous" round: each package's own file (ShotsSetup.swift, ShotsGroceries.swift).
+        if let view = shotSetup(shot) { return view }
+        if let view = shotGroceries(shot) { return view }
         return nil
     }
 }

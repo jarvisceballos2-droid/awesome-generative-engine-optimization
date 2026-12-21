@@ -31,13 +31,14 @@ enum AIProvider: String, CaseIterable, Identifiable {
 
     private static let storageKey = "ai.provider"
 
-    /// The provider picked in Settings. Until one is picked: Claude if only Claude has a key, otherwise Gemini.
+    /// The provider picked in Settings. Until one is picked: Claude whenever it has any key (pasted or bundled demo),
+    /// because the scan boxes, refusal fallbacks and prompt caching are tuned for it; otherwise Gemini.
     static var selected: AIProvider {
         get {
             if let stored = UserDefaults.standard.string(forKey: storageKey), let provider = AIProvider(rawValue: stored) {
                 return provider
             }
-            if APIKeyStore.key(for: .claude) != nil && APIKeyStore.key(for: .gemini) == nil {
+            if APIKeyStore.key(for: .claude) != nil {
                 return .claude
             }
             return .gemini

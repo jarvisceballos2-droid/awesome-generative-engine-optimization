@@ -162,19 +162,16 @@ enum KitchenStore {
     }
 
     /// "Any leftovers?": inserts "Leftover <title>" (quantity `plates`, unit "plate"/"plates", category .other,
-    /// location .fridge, expiring 3 days from today) and saves.
+    /// location .fridge, no date) and saves.
     static func addLeftovers(of title: String, plates: Int, in context: ModelContext) {
         guard plates > 0 else { return }
         let dish = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let calendar = Calendar.current
-        let expiry = calendar.date(byAdding: .day, value: 3, to: calendar.startOfDay(for: .now))
         context.insert(PantryItem(
             name: dish.isEmpty ? "Leftovers" : "Leftover \(dish)",
             quantity: Double(plates),
             unit: plates == 1 ? "plate" : "plates",
             category: .other,
-            location: .fridge,
-            expiresOn: expiry
+            location: .fridge
         ))
         try? context.save()
     }
@@ -276,18 +273,14 @@ enum SampleData {
         var pantryNames = Set(pantry.map { normalized($0.name) })
         var listNames = Set(list.map { normalized($0.name) })
 
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: .now)
         for row in kitchen {
             let key = normalized(row.name)
             guard !pantryNames.contains(key) else { continue }
-            let expiry = row.daysLeft.flatMap { calendar.date(byAdding: .day, value: $0, to: today) }
             context.insert(PantryItem(
                 name: row.name,
                 quantity: row.quantity,
                 unit: row.unit,
                 category: row.category,
-                expiresOn: expiry,
                 notes: marker
             ))
             pantryNames.insert(key)

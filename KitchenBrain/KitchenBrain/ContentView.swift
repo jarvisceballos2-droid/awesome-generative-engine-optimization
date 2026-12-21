@@ -3,15 +3,17 @@ import SwiftData
 import Combine
 import UIKit
 
-/// The four tabs, in tab-bar order (`allCases`): Kitchen (opens first) · Recipes · Plan · Groceries.
-/// Recipes holds what the Tonight home used to: tonight's pick, Ask, the cookbook and, later, a "For you" feed.
+/// The five tabs, in tab-bar order (`allCases`): Sous (opens first) · Kitchen · Recipes · Plan · Groceries.
+/// Sous is the chat-first home: the household's kitchen helper, always the first tab. Recipes holds what the Tonight
+/// home used to: tonight's pick, Ask and the cookbook.
 enum AppTab: String, CaseIterable, Identifiable, Hashable {
-    case kitchen, recipes, plan, groceries
+    case sous, kitchen, recipes, plan, groceries
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .sous: return "Sous"
         case .kitchen: return "Kitchen"
         case .recipes: return "Recipes"
         case .plan: return "Plan"
@@ -21,6 +23,7 @@ enum AppTab: String, CaseIterable, Identifiable, Hashable {
 
     var symbol: String {
         switch self {
+        case .sous: return "message"
         case .kitchen: return "refrigerator"
         case .recipes: return "frying.pan"
         case .plan: return "calendar"
@@ -28,10 +31,12 @@ enum AppTab: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    /// Reads a saved or launch-argument tab name. "tonight", the old home tab, opens Recipes.
+    /// Reads a saved or launch-argument tab name. "tonight", the old home tab, opens Recipes; "home" opens Sous.
     init?(launchName: String) {
         if launchName == "tonight" {
             self = .recipes
+        } else if launchName == "home" {
+            self = .sous
         } else if let tab = AppTab(rawValue: launchName) {
             self = tab
         } else {
@@ -40,7 +45,7 @@ enum AppTab: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-/// Four tabs under a floating white tab bar. A tab is built the first time it is shown and then stays alive, so each
+/// Five tabs under a floating white tab bar. A tab is built the first time it is shown and then stays alive, so each
 /// keeps its place (PERF-07). Detail screens open full screen, so the tab bar never covers them.
 /// The router (screens spec 1.4, 14.3) holds the tab, hides the bar while Ask is up, and asks this view for Settings
 /// and Scan; every screen reads it from the environment.
@@ -64,7 +69,7 @@ struct ContentView: View {
         self.storeOutcome = storeOutcome
         // After a design switch (KBDesign.set) the app is rebuilt on the same tab, with Settings still open.
         let restore = KBDesign.peekRestore()
-        let start = restore?.tab ?? LaunchOptions.startTab ?? .kitchen
+        let start = restore?.tab ?? LaunchOptions.startTab ?? .sous
         let router = PilotRouter()
         router.tab = start
         if restore?.showsSettings == true { router.showsSettings = true }
@@ -75,6 +80,9 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
+            if visited.contains(.sous) {
+                tab(.sous) { SousHomeView() }
+            }
             if visited.contains(.kitchen) {
                 tab(.kitchen) { KitchenView() }
             }
@@ -137,6 +145,10 @@ struct ContentView: View {
         .fullScreenCover(isPresented: $router.showsScan) {
             ScanGroceriesView()
         }
+        // "Ask Sous" over a screen that keeps its place (a recipe, a scan's results): the same conversation.
+        .sheet(isPresented: $router.showsSous, onDismiss: { router.sousSheetPrompt = nil }) {
+            SousChatView(startPrompt: router.sousSheetPrompt)
+        }
         .task {
             await launch()
         }
@@ -172,7 +184,8 @@ struct ContentView: View {
         if storeOutcome == .opened, let pantry {
             sweepOrphanPhotos(pantry: pantry, fetchedAt: fetchedAt)
         }
-        rescheduleUseItReminder(pantry: pantry)
+        // Expiry dates are gone from the app, so the old daily use-it-up reminder is taken down once.
+        UseItReminder.cancel()
     }
 
     /// A tapped poll reminder (TimerNotifications) opens its poll (screens spec 5.7): the id moves into the router and
@@ -191,7 +204,6 @@ struct ContentView: View {
         PollStore.shared.reloadIfNeeded()
         PollStore.shared.closeExpired()
         readNotices()
-        rescheduleUseItReminder(pantry: fetchPantry())
     }
 
     /// The whole kitchen on the main context, or nil when the fetch fails (a failed fetch never counts as an empty kitchen).
@@ -210,22 +222,6 @@ struct ContentView: View {
         Task.detached(priority: .utility) {
             guard !SetAsideKitchen.isKept(in: AppFolders.support) else { return }
             ItemPhotoStore.shared.removeOrphans(keeping: keeping, olderThan: cutoff)
-        }
-    }
-
-    /// The daily use-it-up reminder follows the kitchen: items 0–3 days from their date, soonest first. Skipped when the
-    /// kitchen on screen is not the saved one (a locked or unopenable store runs in memory this session).
-    @MainActor
-    private func rescheduleUseItReminder(pantry: [PantryItem]?) {
-        guard let pantry, storeOutcome != .notReadableYet, storeOutcome != .memoryOnly else { return }
-        let expiring = pantry
-            .compactMap { item -> ExpiringItem? in
-                guard let days = item.daysUntilExpiry, (0...3).contains(days) else { return nil }
-                return ExpiringItem(name: item.name, daysLeft: days)
-            }
-            .sorted { ($0.daysLeft, $0.name) < ($1.daysLeft, $1.name) }
-        Task {
-            await UseItReminder.reschedule(expiring: expiring)
         }
     }
 

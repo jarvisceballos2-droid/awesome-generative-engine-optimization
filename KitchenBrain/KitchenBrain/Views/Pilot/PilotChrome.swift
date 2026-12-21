@@ -84,6 +84,7 @@ struct PilotTabBar: View {
     /// PilotSymbol; SF Symbols' frying pan is only its fallback (PilotIcons.swift).
     static func icon(_ tab: AppTab, on: Bool) -> PilotIcon {
         switch tab {
+        case .sous: return on ? .tabSousOn : .tabSous
         case .recipes: return on ? .tabRecipesOn : .tabRecipes
         case .kitchen: return on ? .tabKitchenOn : .tabKitchen
         case .plan: return on ? .tabPlanOn : .tabPlan

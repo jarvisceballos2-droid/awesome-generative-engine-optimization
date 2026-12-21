@@ -5,6 +5,7 @@
 // The session decides and the screens (ScanGroceriesView and its panels) only draw it. Photo work, crops and file
 // writes run in detached tasks; SwiftData stays on the main actor. Every string is in ScanText.swift.
 
+import Accessibility
 import AVFoundation
 import Foundation
 import Observation
@@ -28,10 +29,19 @@ enum ScanSource: String, Sendable {
     case camera, library, shot, video
 }
 
-/// What one scan sent: one photo, or the frames of one video (oldest first, exactly as sent).
+/// What one scan sent: one photo, the frames of one video, or several photos ("Sous" round), in order, exactly as sent.
 enum ScanUpload: @unchecked Sendable {
     case photo(Data)
     case frames([Data])
+    case photos([Data])
+}
+
+/// "Sous" round: one photo in the camera's tray, before the read. `jpeg` is the exact upload (1600 px); `thumb` is
+/// the tray's small picture of the same bytes.
+struct ScanShot: Identifiable, @unchecked Sendable {
+    let id = UUID()
+    let jpeg: Data
+    let thumb: UIImage
 }
 
 /// Why a photo could not be used (7.5).
@@ -125,15 +135,33 @@ private struct ScanCrops: @unchecked Sendable {
     /// DEBUG shots only: a still picture in place of the live camera. Nil in the app.
     private(set) var cameraStill: UIImage?
 
+    // MARK: Photos ("Sous" round)
+
+    /// The photos taken (or picked) this time, in order, at most `ScanPhotosTiming.maxPhotos`. The shutter adds one and
+    /// the camera stays up; "Read N photos" sends them all in one call (`finishPhotos`). They stay in the tray after a
+    /// failed read, so "Back to the camera" can add or remove one and read again.
+    private(set) var shots: [ScanShot] = []
+    /// Photos between the shutter and the tray (being made into their upload off main).
+    private(set) var pendingShots = 0
+    /// One line on the camera when a photo could not be used ("That photo didn't work"); clears on the next shutter.
+    private(set) var shotNote: String?
+
+    /// The photos as they are sent.
+    var photos: [Data] { shots.map(\.jpeg) }
+    /// Room for another photo (taken or still being made).
+    var canTakeMorePhotos: Bool { shots.count + pendingShots < ScanPhotosTiming.maxPhotos }
+
     // MARK: Video and the confirm step (CEO round, package SCAN)
 
-    /// Video (the default) or one photo. Kept while the cover is open, so Retake comes back to the same choice.
-    private(set) var captureMode: ScanCaptureMode = .video
+    /// "Sous" round: `.photos` (several photos, then one read) is the default and the only choice the camera shows.
+    /// Kept while the cover is open, so Retake comes back to the same choice.
+    private(set) var captureMode: ScanCaptureMode = .photos
     /// True while the camera records a video (the stage stays `.camera`).
     private(set) var isRecording = false
-    /// True from the end of a recording to the end of its scan: the panels speak of frames and shelves.
+    /// True while several pictures are being read or shown (a photos scan, or an old video scan): the panels speak of
+    /// photos, and the boxes follow `coverFrame`.
     private(set) var isVideoScan = false
-    /// The video's frames as sent, oldest first; empty for a photo.
+    /// The photos (or a video's frames) as sent, in order; empty for a single photo.
     private(set) var videoFrames: [Data] = []
     /// The frame behind the panel, an index in `videoFrames`; its boxes are the ones drawn.
     private(set) var coverFrame = 0
@@ -285,6 +313,10 @@ private struct ScanCrops: @unchecked Sendable {
     /// preview, which stays until the photo is ready.
     func shutterTapped() {
         guard stage == .camera else { return }
+        if captureMode == .photos {
+            photoShutterTapped()
+            return
+        }
         endWork()
         clearScan()
         photo = nil
@@ -297,6 +329,10 @@ private struct ScanCrops: @unchecked Sendable {
 
     /// The photo's data from `AVCapturePhoto.fileDataRepresentation()`; nil when the capture failed.
     func cameraFinished(_ data: Data?) {
+        if captureMode == .photos {
+            photoTaken(data)
+            return
+        }
         guard capturing, phase == .preparing else { return }
         let mine = attempt
         guard let data else {
@@ -321,6 +357,101 @@ private struct ScanCrops: @unchecked Sendable {
         hasCamera = false
         stage = .library
         isShowingLibrary = true
+    }
+
+    // MARK: Photos ("Sous" round)
+
+    /// Photos mode's shutter: the camera stays up (no reading panel yet) and one more photo is on its way to the tray.
+    private func photoShutterTapped() {
+        guard canTakeMorePhotos else { return }
+        if shots.isEmpty, pendingShots == 0 {
+            // A fresh set: anything from an earlier read goes.
+            clearScan()
+            videoFrames = []
+            lastUpload = nil
+        }
+        shotNote = nil
+        pendingShots += 1
+        lastSource = .camera
+        Effects.play(.light)
+    }
+
+    /// The camera's bytes for one photo of the set: made into its upload and tray thumbnail off main, then added.
+    private func photoTaken(_ data: Data?) {
+        guard pendingShots > 0 else { return }
+        guard let data else {
+            pendingShots -= 1
+            shotNote = ScanText.photoFailed
+            Effects.play(.error)
+            return
+        }
+        addShots([data], source: .camera)
+    }
+
+    /// Makes each picture's upload and thumbnail in one detached task per batch, then appends them in order (up to
+    /// the cap). `pendingShots` already counts camera photos; library picks are counted here.
+    private func addShots(_ raws: [Data], source: ScanSource) {
+        let pixels = CGFloat(ScanTiming.photoPixels)
+        let thumbs = CGFloat(ScanPhotosTiming.thumbPixels)
+        if source != .camera { pendingShots += raws.count }
+        let begin = Date()
+        Task { [weak self] in
+            let made = await Task.detached(priority: .userInitiated) { () -> [ScanShot?] in
+                raws.map { raw in
+                    ImagePrep.photoForScan(raw, maxPixel: pixels, thumbPixel: thumbs).map { ScanShot(jpeg: $0.jpeg, thumb: $0.thumb) }
+                }
+            }.value
+            guard let self, !self.isClosed else { return }
+            self.pendingShots = max(0, self.pendingShots - raws.count)
+            let good = made.compactMap { $0 }
+            if good.count < made.count { self.shotNote = ScanText.photoFailed }
+            let room = max(0, ScanPhotosTiming.maxPhotos - self.shots.count)
+            self.shots.append(contentsOf: good.prefix(room))
+            PerfLog.shared.log("scan.prepare", since: begin, note: "\(source.rawValue), \(good.count) of \(raws.count) photos")
+            if let number = good.isEmpty ? nil : self.shots.count {
+                AccessibilityNotification.Announcement(ScanText.photoAddedSpoken(number)).post()
+            }
+            // No camera here: the picked photos are read at once.
+            if source == .library, self.stage == .library, !self.shots.isEmpty {
+                self.finishPhotos()
+            }
+        }
+    }
+
+    /// The tray's remove button.
+    func removeShot(_ id: ScanShot.ID) {
+        shots.removeAll { $0.id == id }
+        shotNote = nil
+        Effects.play(.light)
+    }
+
+    /// "Read N photos": every photo in one call (`KitchenAIService.scanPhotos`). The answer goes through the video's
+    /// frames pipeline: `videoFrames` are the photos, each item's `frame` is its photo, and the photo with the most
+    /// finds goes behind the panel with its boxes.
+    func finishPhotos() {
+        guard !shots.isEmpty, pendingShots == 0, stage == .camera || stage == .library else { return }
+        endWork()
+        clearScan()
+        let jpegs = photos
+        videoFrames = jpegs
+        coverFrame = 0
+        clipIsDark = false
+        isVideoScan = true
+        capturing = false
+        startedAt = Date()
+        phase = .preparing
+        Effects.play(.primary)
+        let mine = attempt
+        let pixels = CGFloat(ScanTiming.photoPixels)
+        let first = jpegs[0]
+        work = Task { [weak self] in
+            let cover = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                ImagePrep.thumbnail(first, maxPixel: pixels)
+            }.value
+            guard let self, mine == self.attempt, !Task.isCancelled else { return }
+            if let cover { self.photo = ScanPhoto(jpeg: first, image: cover, source: .camera) }
+            await self.send(.photos(jpegs), attempt: mine)
+        }
     }
 
     // MARK: Video (CEO round, package SCAN)
@@ -432,6 +563,41 @@ private struct ScanCrops: @unchecked Sendable {
 
     // MARK: The library (spec (h5) step 3, KB-16)
 
+    /// "Sous" round: the multi-select picker's onChange. In photos mode the picks join the tray (up to the cap); with
+    /// no camera they are read at once. No photo is decoded on main.
+    func libraryPicked(_ picked: [PhotosPickerItem]) {
+        guard !picked.isEmpty else { return }
+        guard captureMode == .photos else {
+            libraryPicked(picked.first)
+            return
+        }
+        let room = max(0, ScanPhotosTiming.maxPhotos - shots.count - pendingShots)
+        let chosen = Array(picked.prefix(room))
+        guard !chosen.isEmpty else { return }
+        if shots.isEmpty, pendingShots == 0 {
+            clearScan()
+            videoFrames = []
+            lastUpload = nil
+        }
+        lastSource = .library
+        shotNote = nil
+        pendingShots += chosen.count
+        Task { [weak self] in
+            var raws: [Data] = []
+            for item in chosen {
+                if let data = try? await item.loadTransferable(type: Data.self) { raws.append(data) }
+            }
+            guard let self, !self.isClosed else { return }
+            self.pendingShots = max(0, self.pendingShots - chosen.count)
+            if raws.count < chosen.count { self.shotNote = ScanText.photoFailed }
+            guard !raws.isEmpty else {
+                if self.stage == .library { self.photoFailed(.unopenable) }
+                return
+            }
+            self.addShots(raws, source: .library)
+        }
+    }
+
     /// The PhotosPicker's onChange. The phase is `.loadingPhoto` before `loadTransferable` is awaited (KB-16), and
     /// no photo is decoded on main.
     func libraryPicked(_ item: PhotosPickerItem?) {
@@ -504,6 +670,10 @@ private struct ScanCrops: @unchecked Sendable {
             case .frames(let frames):
                 answer = try await AIDeadline.run(seconds: ScanVideoTiming.deadline) {
                     try await KitchenAI.make().scanVideoFrames(frames)
+                }
+            case .photos(let jpegs):
+                answer = try await AIDeadline.run(seconds: ScanPhotosTiming.deadline) {
+                    try await KitchenAI.make().scanPhotos(jpegs)
                 }
             }
             guard mine == attempt, !Task.isCancelled else { return }
@@ -582,7 +752,7 @@ private struct ScanCrops: @unchecked Sendable {
         switch upload {
         case .photo(let jpeg):
             cutCrops(from: [jpeg], items: items, attempt: mine)
-        case .frames(let frames):
+        case .frames(let frames), .photos(let frames):
             cutCrops(from: frames, items: items, attempt: mine)
             showCover(ScanMerge.coverFrame(items, frameCount: frames.count), of: frames, attempt: mine)
         case nil:
@@ -601,7 +771,7 @@ private struct ScanCrops: @unchecked Sendable {
             }.value
             guard let self, mine == self.attempt, let image else { return }
             self.coverFrame = index
-            self.photo = ScanPhoto(jpeg: jpeg, image: image, source: .video)
+            self.photo = ScanPhoto(jpeg: jpeg, image: image, source: self.captureMode == .photos ? .camera : .video)
         }
     }
 
@@ -789,7 +959,8 @@ private struct ScanCrops: @unchecked Sendable {
         }
     }
 
-    /// Back to the camera (or the library with no camera). The photo stays until a new one replaces it.
+    /// Back to the camera (or the library with no camera). The photo stays until a new one replaces it. In photos
+    /// mode the tray keeps its photos, so one can be removed or added before reading again.
     func retake() {
         endWork()
         clearScan()
@@ -797,6 +968,7 @@ private struct ScanCrops: @unchecked Sendable {
         isVideoScan = false
         videoFrames = []
         lastUpload = nil
+        shotNote = nil
         openCamera()
     }
 
@@ -810,7 +982,16 @@ private struct ScanCrops: @unchecked Sendable {
     }
 
     func chooseFromPhotos() {
-        captureMode = .photo
+        if captureMode == .photos {
+            // From a message panel (nothing found, a failed read): start a fresh set from the camera screen, so the
+            // picks land in the tray the cook can see.
+            if stage != .camera && stage != .library {
+                shots = []
+                retake()
+            }
+        } else {
+            captureMode = .photo
+        }
         isShowingLibrary = true
     }
 
@@ -827,7 +1008,8 @@ private struct ScanCrops: @unchecked Sendable {
         videoFrames = []
         lastUpload = nil
         startedAt = nil
-        let sample = captureMode == .video ? DemoShoppingData.videoScan : DemoKitchenAI.sampleScan
+        // "Sous" round: the photos sample is the one with brands, types and one item to check.
+        let sample = captureMode == .photo ? DemoKitchenAI.sampleScan : DemoShoppingData.videoScan
         show(sample, upload: nil, attempt: attempt)
     }
 
@@ -987,6 +1169,10 @@ extension ScanSession {
         case stopped
         case nothingFound
         case keySaved
+        /// "Sous" round, scan-photos: the camera with three shelf photos in the tray and "Read 3 photos".
+        case photos
+        /// "Sous" round, scan-photos-found: the photos' answer over photo 2 of 3, with its boxes.
+        case photosFound
     }
 
     convenience init(shot: Shot) {
@@ -1003,6 +1189,9 @@ extension ScanSession {
             return
         case .sample:
             show(DemoKitchenAI.sampleScan, jpeg: nil, attempt: attempt)
+            return
+        case .photos, .photosFound:
+            await playPhotos(shot)
             return
         case .camera, .reading, .needsKey, .found, .failed, .foundAll, .stopped, .nothingFound, .keySaved:
             break
@@ -1037,9 +1226,72 @@ extension ScanSession {
             photo = made
             show(Self.shotResult, jpeg: made.jpeg, attempt: attempt)
             showsAllItems = shot == .foundAll
-        case .cameraOff, .sample:
+        case .cameraOff, .sample, .photos, .photosFound:
             break
         }
+    }
+
+    /// The photos shots: the sample fridge cut into three overlapping shelf photos (top, middle, bottom), as the
+    /// camera would have taken them. The found shot reads them as one answer, each item boxed in its own photo.
+    private func playPhotos(_ shot: Shot) async {
+        let pixels = CGFloat(ScanTiming.photoPixels)
+        let thumbs = CGFloat(ScanPhotosTiming.thumbPixels)
+        let bands = Self.shotBands
+        let made: [ScanShot] = await Task.detached(priority: .userInitiated) { () -> [ScanShot] in
+            guard let picture = UIImage(named: "scan-sample-fridge")?.cgImage else { return [] }
+            let height = CGFloat(picture.height), width = CGFloat(picture.width)
+            return bands.compactMap { band -> ScanShot? in
+                let rect = CGRect(x: 0, y: height * band.lowerBound, width: width,
+                                  height: height * (band.upperBound - band.lowerBound)).integral
+                guard let cut = picture.cropping(to: rect),
+                      let jpeg = ImagePrep.jpegForUpload(UIImage(cgImage: cut), maxDimension: pixels),
+                      let thumb = ImagePrep.thumbnail(jpeg, maxPixel: thumbs) else { return nil }
+                return ScanShot(jpeg: jpeg, thumb: thumb)
+            }
+        }.value
+        guard !made.isEmpty else {
+            stage = .photoProblem(.unopenable)
+            return
+        }
+        shots = made
+        switch shot {
+        case .photos:
+            if let image = UIImage(named: "scan-sample-fridge") { cameraStill = image }
+            stage = .camera
+        default:
+            let jpegs = photos
+            videoFrames = jpegs
+            isVideoScan = true
+            coverFrame = 0
+            if let cover = await Task.detached(priority: .userInitiated, operation: { () -> UIImage? in
+                ImagePrep.thumbnail(jpegs[0], maxPixel: pixels)
+            }).value {
+                photo = ScanPhoto(jpeg: jpegs[0], image: cover, source: .shot)
+            }
+            show(Self.shotPhotosResult, upload: .photos(jpegs), attempt: attempt)
+        }
+    }
+
+    /// The three shelf photos as bands of the sample fridge's height (they overlap, as real shelf photos do).
+    private static let shotBands: [ClosedRange<CGFloat>] = [0...0.45, 0.3...0.75, 0.55...1]
+
+    /// `shotResult` spread over the three shelf photos: each item in the band its centre falls in (middle band for
+    /// 300 to 700 of 1000), its box moved into that photo.
+    private static var shotPhotosResult: ScanResult {
+        let items = shotResult.items.map { item -> ScannedItem in
+            var copy = item
+            guard let box = item.box, box.count == 4 else { return copy }
+            let centre = (box[0] + box[2]) / 2
+            let index = centre < 300 ? 0 : (centre <= 700 ? 1 : 2)
+            let band = shotBands[index]
+            let top = Double(band.lowerBound) * 1000, span = Double(band.upperBound - band.lowerBound) * 1000
+            copy.frame = index
+            copy.box = [(box[0] - top) / span * 1000, box[1], (box[2] - top) / span * 1000, box[3]]
+            copy.y = nil
+            return copy
+        }
+        return ScanResult(items: items, summary: "", kind: "fridge",
+                          tip: "Nice photos. Next time, take one more of the door shelves.")
     }
 
     /// The bundled sample fridge photo as a scan photo, made off main the way a real one is.

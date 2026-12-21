@@ -255,8 +255,8 @@ private enum PilotTextRules {
         return loved.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == key }
     }
 
-    /// The first `mustUse` item the dish uses (an ingredient is that item, or the item stands in for one), else the
-    /// first of `usesExpiring`; nil when neither.
+    /// The first `mustUse` item the dish uses (an ingredient is that item, or the item stands in for one); nil when
+    /// none. (`usesExpiring` is no longer read: expiry dates were removed.)
     static func usedItem(_ draft: RecipeDraft, mustUse: [String]) -> String? {
         for item in mustUse {
             let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -274,7 +274,7 @@ private enum PilotTextRules {
                 return trimmed
             }
         }
-        return draft.usesExpiring.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return nil
     }
 
     /// True when a member who gets a fit line (not a baby) has any rule, or the whole table keeps one.

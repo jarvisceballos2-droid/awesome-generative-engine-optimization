@@ -134,8 +134,6 @@ struct PantryItemEditor: View {
                 .padding(.top, PilotSpace.margin)
             ScanEditorSection(label: KitchenText.storedInLabel, labelIsSpoken: true) { placeChips }
                 .padding(.top, PilotSpace.margin)
-            ScanEditorSection(label: KitchenText.goodUntilLabel, labelIsSpoken: false) { dateRow }
-                .padding(.top, PilotSpace.margin)
             ScanEditorSection(label: KitchenHomeText.caloriesLabel, labelIsSpoken: true) { caloriesRow }
                 .padding(.top, PilotSpace.margin)
             ScanEditorSection(label: KitchenHomeText.priceLabel, labelIsSpoken: true) { priceRows }
@@ -286,33 +284,6 @@ struct PantryItemEditor: View {
         }
     }
 
-    /// The compact date picker with "No date" after it (under it at accessibility sizes), and the estimated line at
-    /// +6 while the date is the kind of food's guess.
-    private var dateRow: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: PilotSpace.s))
-            : AnyLayout(HStackLayout(spacing: PilotSpace.m))
-        return VStack(alignment: .leading, spacing: PilotSpace.s6) {
-            layout {
-                DatePicker(KitchenText.goodUntilLabel, selection: dateBinding, displayedComponents: .date)
-                    .datePickerStyle(.compact)
-                    .labelsHidden()
-                    .tint(PilotColor.ink)
-                    .disabled(!draft.hasDate)
-                    .opacity(draft.hasDate ? 1 : 0.4)
-                PilotChip(KitchenText.noDate, isOn: !draft.hasDate) {
-                    draft.setNoDate(draft.hasDate)
-                }
-            }
-            if draft.isEstimated {
-                Text(KitchenText.estimated)
-                    .pilotText(.meta)
-                    .foregroundStyle(PilotColor.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
     /// Quiet small, ink; its words start at the margin.
     private var removeButton: some View {
         Button(KitchenText.removeFromKitchen) { confirmingRemove = true }
@@ -332,10 +303,6 @@ struct PantryItemEditor: View {
 
     private var nameBinding: Binding<String> {
         Binding(get: { draft.name }, set: { draft.setName($0, now: Date()) })
-    }
-
-    private var dateBinding: Binding<Date> {
-        Binding(get: { draft.date }, set: { draft.pickDate($0) })
     }
 
     // MARK: Types and brands
@@ -381,7 +348,7 @@ struct PantryItemEditor: View {
             item.unit = ScanEditSteps.trimmed(draft.unit)
             item.category = draft.category
             item.location = draft.location
-            item.expiresOn = draft.expiresOn
+            // Expiry dates are no longer asked for; an old saved date is left as it is and never shown.
             item.notes = ScanEditSteps.trimmed(draft.notes)
             extras.apply(to: item)
             // Saving is the cook's check: "Is this right?" lets it go.
@@ -396,7 +363,7 @@ struct PantryItemEditor: View {
             incoming.caloriesPer100g = KitchenHomeText.number(extras.caloriesPer100g)
             // stock fetches once and saves once (PERF-12), merging a row of the same name and unit (KB-13).
             KitchenStore.stock([incoming], mode: .add, in: context)
-            finishRow(for: incoming, date: draft.dateAfterStock(now: now))
+            finishRow(for: incoming, date: nil)   // no expiry date is written any more
             onAdded?(incoming.name)
         }
         dismiss()

@@ -86,20 +86,13 @@ enum ShotData {
         return drafts
     }
 
-    /// The sample kitchen's names (sorted, so matching is the same every launch) and its items with 0 to 3 days left,
-    /// soonest first (PlanInputs.expiringNames: never past its date).
+    /// The sample kitchen's names (sorted, so matching is the same every launch). Nothing is "expiring": expiry dates
+    /// were removed from the app, so that list is always empty.
     @MainActor private static func sampleKitchen() -> (have: [String], expiring: [String]) {
         let descriptor = FetchDescriptor<PantryItem>(sortBy: [SortDescriptor(\PantryItem.name)])
         let items = (try? container().mainContext.fetch(descriptor)) ?? []
         let have = items.map(\.name)
-        let expiring = items
-            .compactMap { item -> (name: String, days: Int)? in
-                guard let days = item.daysUntilExpiry, (0...3).contains(days) else { return nil }
-                return (item.name, days)
-            }
-            .sorted { $0.days != $1.days ? $0.days < $1.days : $0.name < $1.name }
-            .map { $0.name }
-        return (have, expiring)
+        return (have, [])
     }
 }
 

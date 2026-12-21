@@ -96,10 +96,10 @@ enum StockMerge {
         }
     }
 
-    /// Start of `today` plus the shelf life; nil when the shelf life is missing or not positive.
+    /// Expiry dates were removed from the app: stocking never sets a date from shelf life, so this is always nil.
+    /// (A row's own old date is left as it is; nothing reads it.)
     private static func expiry(shelfLifeDays: Int?, from today: Date, calendar: Calendar) -> Date? {
-        guard let days = shelfLifeDays, days > 0 else { return nil }
-        return calendar.date(byAdding: .day, value: days, to: today)
+        nil
     }
 
     /// The earlier of two dates; nil counts as later than any date.

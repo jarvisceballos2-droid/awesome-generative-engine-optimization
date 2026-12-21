@@ -21,10 +21,15 @@ struct PlanInputs: Sendable {
     /// `MealLog.lovedTitles(…, days: 60, …)`.
     var lovedTitles: [String] = []
 
-    /// Unchanged signature. Adds: `maxMinutes` = `household.rules.weeknightMinutes` when `now` is Monday–Thursday
+    /// Unchanged signature. "Sous" round: the household's "on repeat" staples join `lovedTitles` (their cookbook
+    /// titles), except on the spice-it-up night: then a `.mix` mood becomes `.explore`, the staples are left out and
+    /// `isSpiceNight` is set for the AI prompt. The day is `now`.
+    /// Adds: `maxMinutes` = `household.rules.weeknightMinutes` when `now` is Monday–Thursday
     /// (Calendar.current) and `mealType == .dinner`; `likedCuisines` = `household.rules.cuisines`; `recentTitles`;
     /// `notAgainTitles`; `lovedTitles`.
     func request(mood: CookingMood, avoiding titles: [String]) -> RecipeRequest {
+        let spiceNight = mealType == .dinner && household.rules.isSpiceNight(now)
+        let mood: CookingMood = spiceNight && mood == .mix ? .explore : mood
         var request = RecipeRequest(
             mealType: mealType,
             preferences: preferences,
@@ -44,6 +49,14 @@ struct PlanInputs: Sendable {
         request.recentTitles = recentTitles
         request.notAgainTitles = notAgainTitles
         request.lovedTitles = lovedTitles
+        request.isSpiceNight = spiceNight
+        if !spiceNight {
+            let known = Set(lovedTitles.map { $0.lowercased() })
+            let staples = RotationStaples.cookbookTitles(for: household.rules.rotation)
+                .filter { !known.contains($0.lowercased()) }
+            request.lovedTitles += staples
+            request.rotationTitles = staples
+        }
         return request
     }
 

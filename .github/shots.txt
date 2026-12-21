@@ -1,11 +1,18 @@
 # One screenshot per line: the value of KB_SHOT the app reads in Debug builds ("default" is the real launch).
-# Shots draw in Yolk (the default design); a "pilot-" prefix draws the same shot in Pilot.
+# Shots draw in Pilot (the only design). KB_DESIGN=yolk is a Debug-only override.
 default
+sous
+sous-chat
+sous-typing
+sous-sheet
 intro-a
 intro-b
 table
 diet
 weeknights
+setup-rotation
+setup-rotation-empty
+household
 home
 home-plain
 ask
@@ -15,6 +22,8 @@ kitchen
 kitchen-empty
 item
 scan
+scan-photos
+scan-photos-found
 scan-key
 scan-found
 scan-failed
@@ -23,25 +32,23 @@ recipe
 cooking
 cooked
 plan
+plan-spice
 groceries
+groceries-delivery
+groceries-delivery-key
 vote
 poll
 poll-closed
 poll-waiting
 answer
 settings
-settings-design
 settings-ai
+settings-ai-models
+settings-delivery
 settings-end
-household
 check
 gallery-1
 gallery-2
 gallery-3
 gallery-4
 gallery-5
-pilot-home
-pilot-kitchen
-pilot-recipe
-pilot-poll
-pilot-settings

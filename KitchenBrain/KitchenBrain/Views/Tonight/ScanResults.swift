@@ -7,7 +7,7 @@
 //
 // CEO round (package SCAN): this is the confirm step. Every answer opens up straight away; each row shows the brand
 // and type, and items the AI was unsure of say "Check this" until the cook opens them. "Add something it missed"
-// adds a row. A video's advice ("Slow down next time") sits above the list.
+// adds a row. The photos' advice ("Turn on a light next time") sits above the list.
 
 import SwiftUI
 import UIKit
@@ -20,6 +20,8 @@ struct ScanResultsPanel: View {
     let session: ScanSession
     let metrics: ScanMetrics
     let onAdd: () -> Void
+    /// "Sous" round: add, then ask Sous what to make from it; nil hides the button (no router, or the sample).
+    var onAddAndAsk: (() -> Void)? = nil
 
     @GestureState private var drag: CGFloat = 0
     @AppStorage(Effects.settingKey) private var effectsOn = true
@@ -45,9 +47,16 @@ struct ScanResultsPanel: View {
             // At rest the whole panel can be dragged up; while the list scrolls, only the grabber strip resizes it.
             .simultaneousGesture(dragToResize, including: listScrolls ? .subviews : .all)
             PinnedFooter {
-                Button(ScanText.addKey(session.includedCount), action: onAdd)
-                    .buttonStyle(.pilotKey(loading: session.isSaving))
-                    .disabled(session.includedCount == 0)
+                VStack(spacing: PilotSpace.xs) {
+                    Button(ScanText.addKey(session.includedCount), action: onAdd)
+                        .buttonStyle(.pilotKey(loading: session.isSaving))
+                        .disabled(session.includedCount == 0)
+                    if let onAddAndAsk, !session.isSample {
+                        Button(ScanText.askSous, action: onAddAndAsk)
+                            .buttonStyle(.pilotQuiet())
+                            .disabled(session.includedCount == 0 || session.isSaving)
+                    }
+                }
             }
         }
         .frame(height: height)
@@ -167,7 +176,7 @@ private struct ScanFoundList: View {
     }
 }
 
-/// A video's advice after the scan (the AI's tip, or "too dark"): meta in ink on the surface with a light glyph,
+/// The photos' (or a video's) advice after the scan (the AI's tip, or "too dark"): meta in ink on the surface with a light glyph,
 /// like the sample banner.
 private struct ScanCoachingNote: View {
     let text: String

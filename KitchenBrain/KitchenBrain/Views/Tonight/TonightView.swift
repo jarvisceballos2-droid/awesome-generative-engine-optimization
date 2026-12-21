@@ -179,7 +179,7 @@ struct TonightView: View {
     /// Changes when a kitchen row's name, amount or date changes: what the plan and the on-hand marks read.
     private var pantrySignature: String {
         pantry.map { item in
-            "\(item.name)|\(item.quantity)|\(item.expiresOn?.timeIntervalSinceReferenceDate ?? 0)"
+            "\(item.name)|\(item.quantity)"
         }
         .joined(separator: "\u{1E}")
     }
@@ -187,10 +187,8 @@ struct TonightView: View {
     /// What the planner works from, right now (screens.md 1.8). Built in actions and tasks only, never in a body:
     /// it reads MealHistory.
     private var inputs: PlanInputs {
-        let expiring = pantry
-            .filter { $0.freshness.isUseFirst }
-            .sorted { ($0.daysUntilExpiry ?? .max) < ($1.daysUntilExpiry ?? .max) }
-            .map(\.name)
+        // Expiry dates were removed: nothing is planned around what turns soon.
+        let expiring: [String] = []
         let history = MealHistory.shared
         // What's there (`promptInventory`, with brands) and what's missing: used up, and on the shopping list. How the
         // table eats goes in through the titles below and, for "cooks often", the addendum.
@@ -207,7 +205,7 @@ struct TonightView: View {
             household: household,
             mealType: .dinner,
             preferences: "",
-            prioritizeExpiring: true,
+            prioritizeExpiring: false,
             count: Membership.shared.effectivePlan.recipesPerAsk,
             recentTitles: history.recentTitles,
             notAgainTitles: history.notAgainTitles,

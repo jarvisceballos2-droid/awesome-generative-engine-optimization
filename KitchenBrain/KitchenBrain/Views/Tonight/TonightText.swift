@@ -65,12 +65,9 @@ enum TonightText {
         draft.minutes > 0 ? PollMessages.duration(minutes: draft.minutes) : draft.kindLabel
     }
 
-    /// A rail card's tag (3.7): "Your salmon" for the first expiring item it uses (KB-26), else its time.
+    /// A rail card's tag (3.7): its time. (Expiry dates were removed, so no card is tagged by what is about to turn.)
     static func railTag(_ draft: RecipeDraft) -> String {
-        if let item = draft.usesExpiring.map(trimmed).first(where: { !$0.isEmpty }) {
-            return "Your \(item.lowercased())"
-        }
-        return timeTag(draft)
+        timeTag(draft)
     }
 
     /// What VoiceOver reads for the title (3.9): "Spinach & chickpea stew, 35 minutes".

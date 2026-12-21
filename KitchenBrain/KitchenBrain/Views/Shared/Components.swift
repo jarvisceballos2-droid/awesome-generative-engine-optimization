@@ -29,16 +29,8 @@ extension FoodCategory {
 }
 
 extension Freshness {
-    /// "Use tomorrow", "Expired", "5 days"; nil when there's no date worth showing.
-    var label: String? {
-        switch self {
-        case .expired: return "Expired"
-        case .today: return "Use today"
-        case .soon(let days): return days == 1 ? "Use tomorrow" : "Use within \(days) days"
-        case .fresh(let days): return days <= 7 ? "\(days) days" : nil
-        case .unknown: return nil
-        }
-    }
+    /// The words for an item's date. Expiry dates were removed from the app, so there are none.
+    var label: String? { nil }
 
     /// Ink for what needs doing (past its date, today, soon), ink 2 for the rest. Never red: red is never text (1.1).
     var labelColor: Color {

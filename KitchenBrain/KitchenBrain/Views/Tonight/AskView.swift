@@ -16,6 +16,9 @@ import UIKit
 
 struct AskView: View {
     let hooks: TonightAskHooks
+    /// Sous lives on her own tab: the chat card and "Ask Sous: …" go there (`askSous`). Without a router (a preview or
+    /// a Debug shot) the old chat sheet opens instead.
+    @Environment(PilotRouter.self) private var router: PilotRouter?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -132,6 +135,9 @@ struct AskView: View {
     @ViewBuilder
     private func card(_ item: AskShortcut, context: AskContext) -> some View {
         switch item {
+        case .fromKitchen:
+            DishRow(title: AskText.fromKitchen, detail: kitchenDetail(item), count: countText(item),
+                    media: firstMedia(item), placeholder: firstPlaceholder(item)) { choose(item) }
         case .useUp(let name):
             useUpCard(item, name: name, context: context)
         case .readyBy:
@@ -152,7 +158,7 @@ struct AskView: View {
     /// engine's title ("Use the kale before it turns") is the hint (4.1 MISMATCH).
     @ViewBuilder
     private func useUpCard(_ item: AskShortcut, name: String, context: AskContext) -> some View {
-        let tag = AskText.bestTag(daysLeft: context.expiring.first { $0.name == name }?.daysLeft)
+        let tag: String? = nil   // no "Best today" tags: expiry dates were removed
         if let file = photoFile(named: name) {
             IngredientCard(title: AskText.useUpTitle(name), count: countText(item), tag: tag,
                            crop: hooks.images.crop(.card(file)) ?? AskMedia.surface, dishes: thumbs(item),
@@ -197,6 +203,12 @@ struct AskView: View {
         if let line = TableText.rulesLine(hooks.household) { return line }
         let eaters = hooks.household.members.filter { $0.stage != .baby }.map(\.id)
         return TableText.names(eaters, in: hooks.household)
+    }
+
+    /// "What can I make with what I have?" names the dish its card pictures, as "Something new" does.
+    private func kitchenDetail(_ item: AskShortcut) -> String {
+        guard let first = shownDishes(item)?.first else { return AskText.fromKitchenDetail }
+        return AskText.newDetail(first.title)
     }
 
     /// "Something new" names the dish its card pictures, so the words and the picture agree.
@@ -251,7 +263,7 @@ struct AskView: View {
                 } else if let motif = DishMotif.forItem(named: name) {
                     onScreen.insert(Self.motifPicture(motif))
                 }
-            case .readyBy, .everyoneCanEat, .somethingNew:
+            case .fromKitchen, .readyBy, .everyoneCanEat, .somethingNew:
                 slots.append(AskCardSlot(id: item.id, pool: pool, shows: 1))
             case .askTheTable:
                 break
@@ -615,9 +627,15 @@ struct AskView: View {
         hooks.askTable(Array(dishes.prefix(8)))
     }
 
-    /// Chat as a sheet; from the "Ask the kitchen" row, with the question in its field, not sent (4.3, spec (h4)).
+    /// Sous, on her tab: the question (from the "Ask Sous: …" row) is sent there once. Without a router, the old chat
+    /// sheet with the question in its field, not sent (4.3, spec (h4)).
     private func openChat(with question: String?) {
         fieldFocused = false
+        if let router {
+            hooks.close()
+            router.askSous(question)
+            return
+        }
         if let question {
             ChatSession.shared.draft = question
         }

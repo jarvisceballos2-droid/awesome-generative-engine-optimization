@@ -25,6 +25,15 @@ enum RecipeScreenText {
     static let methodHead = "Method"
     static let tipHead = "Tip"
     static let thisWeek = "This week"
+    /// The row that opens Sous over the recipe (she is reachable from every screen).
+    static let askSous = "Ask Sous"
+    static let askSousValue = "Swaps, sides, timing"
+
+    /// What Sous is asked when she opens over a dish: "Help me with Chicken tikka masala".
+    static func askSousPrompt(_ title: String) -> String {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? "Help me with this dish" : "Help me with \(name)"
+    }
     static let scanTheFridge = "Scan the fridge"
     /// A missing row's VoiceOver action (the row is one element; its "Add" button is this action).
     static let addSpoken = "Add to the list"

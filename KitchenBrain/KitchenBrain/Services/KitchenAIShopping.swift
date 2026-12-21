@@ -574,7 +574,10 @@ struct KitchenMemory: Equatable, Sendable {
 
     /// From a planner request (its titles come from MealHistory).
     init(request: RecipeRequest) {
-        self.init(loved: request.lovedTitles, notAgain: request.notAgainTitles, recent: request.recentTitles)
+        // The "on repeat" staples were added to `lovedTitles` for ranking only; the prompt names them elsewhere.
+        let staples = Set(request.rotationTitles)
+        self.init(loved: request.lovedTitles.filter { !staples.contains($0) }, notAgain: request.notAgainTitles,
+                  recent: request.recentTitles)
     }
 
     /// From the saved history.
@@ -657,8 +660,7 @@ extension KitchenPrompts {
         These \(frameCount) frames come from one short video, in order, panning across the inside of a fridge, \
         freezer or pantry. List each distinct food or household item once, even when it shows in several frames. \
         Use the plain name a person would write on a list. Use the quantity and unit when you can see them, \
-        otherwise 1 and an empty unit. Choose where it is stored, and estimate how many days it stays good from today \
-        (0 for shelf-stable items). Set frame to the 0-based frame that shows the item best, and box to \
+        otherwise 1 and an empty unit. Choose where it is stored. Set frame to the 0-based frame that shows the item best, and box to \
         [ymin, xmin, ymax, xmax] around it in that frame, each from 0 to 1000 with 0, 0 at the top left. Set x and y to \
         its center in that frame, from 0 to 1. Set kind to "fridge".
         \(specifics)
@@ -667,6 +669,38 @@ extension KitchenPrompts {
         shelves."; leave tip empty when the video was fine.
         In summary, write one short sentence about what you found.
         """
+    }
+
+    /// "Sous" round: a photo scan sends at most this many photos.
+    static let maxPhotos = 8
+
+    /// Several photos of one kitchen, taken in a row, read together. Each photo arrives after a "Photo N:" label.
+    static func photoScan(count: Int) -> String {
+        let photos = count == 1 ? "This photo shows" : "These \(count) photos show"
+        return """
+        \(photos) different parts of the same kitchen (fridge shelves, the door, the freezer, the pantry). \
+        List every distinct food or household item once. If the same item shows in two photos, count it once unless \
+        it is clearly two packages. Use the plain name a person would write on a list. Use the quantity and unit when \
+        you can see them, otherwise 1 and an empty unit. Choose where it is stored from what the photo shows. Set frame \
+        to the 0-based index of the photo that shows the item best (Photo 1 is 0), and box to [ymin, xmin, ymax, xmax] \
+        around it in that photo, each from 0 to 1000 with 0, 0 at the top left. Set x and y to its center in that \
+        photo, from 0 to 1. Set kind to "fridge".
+        \(specifics)
+        In tip, write one short, friendly instruction when photos were hard to read, like "Turn on a light or open the \
+        door wider.", "Step back so the whole shelf fits." or "Hold still for a sharper photo."; leave tip empty when \
+        the photos were fine.
+        In summary, write one short sentence about what you found.
+        """
+    }
+
+    /// The photos scan answer: the video scan's shape, with `frame` = photo index.
+    static var photoScanSchema: [String: Any] {
+        JSONSchema.object([
+            "items": JSONSchema.array(scanItemSchema(withFrame: true)),
+            "summary": JSONSchema.string(),
+            "kind": JSONSchema.enumeration(["receipt", "haul", "fridge"]),
+            "tip": JSONSchema.string("One short coaching line if the photos were hard to read, else empty."),
+        ])
     }
 
     static var videoScanSchema: [String: Any] {

@@ -325,7 +325,7 @@ enum KitchenAdd {
         let unit = pick.unit.trimmingCharacters(in: .whitespacesAndNewlines)
         let brand = pick.brand.trimmingCharacters(in: .whitespacesAndNewlines)
         let variety = pick.variety.trimmingCharacters(in: .whitespacesAndNewlines)
-        let expires = KitchenDates.estimate(shelfLifeDays: pick.shelfLifeDays, now: now)
+        let expires: Date? = nil   // expiry dates were removed: a pick never sets one
         let rows = (try? context.fetch(FetchDescriptor<PantryItem>())) ?? []
         let same: (PantryItem) -> Bool = { row in
             KitchenText.folded(row.name) == KitchenText.folded(name)
@@ -335,9 +335,6 @@ enum KitchenAdd {
         }
         if let row = rows.first(where: same) {
             row.quantity += pick.quantity
-            if let expires {
-                row.expiresOn = row.expiresOn.map { min($0, expires) } ?? expires
-            }
             if row.caloriesPer100g == nil { row.caloriesPer100g = pick.caloriesPer100g }
             if row.caloriesPerUnit == nil { row.caloriesPerUnit = pick.caloriesPerUnit }
         } else {

@@ -87,6 +87,20 @@ enum SettingsText {
         }
     }
 
+    static let rotation = "On repeat & spice night"
+
+    /// "Tacos, Spaghetti and 2 more · Spice night Friday"; "Pick your easy favourites" when nothing is set.
+    static func rotationValue(_ labels: [String], spiceDay: String?) -> String {
+        var parts: [String] = []
+        switch labels.count {
+        case 0: break
+        case 1, 2: parts.append(labels.joined(separator: ", "))
+        default: parts.append("\(labels.prefix(2).joined(separator: ", ")) and \(labels.count - 2) more")
+        }
+        if let spiceDay { parts.append("Spice night \(spiceDay)") }
+        return parts.isEmpty ? "Pick your easy favourites" : parts.joined(separator: " \u{00B7} ")
+    }
+
     static let cuisines = "Cuisines"
     static let cuisineHead = "What does your table love?"
     static let cuisineDetail = "Pick a few. I\u{2019}ll still slip in something new."
@@ -166,6 +180,42 @@ enum SettingsText {
 
     static let modelHead = "Model"
 
+    /// The two Claude jobs with their own model (Settings → AI).
+    enum ModelJob: Equatable, Sendable {
+        case photos, chat
+    }
+
+    static func modelJobTitle(_ job: ModelJob) -> String {
+        switch job {
+        case .photos: return "Photos"
+        case .chat: return "Chat with Sous"
+        }
+    }
+
+    static func modelJobDetail(_ job: ModelJob) -> String {
+        switch job {
+        case .photos: return "Reads the photos of your fridge, freezer and pantry."
+        case .chat: return "Answers you on the Sous screen."
+        }
+    }
+
+    /// A rough cost per use for one tier, from the shipping estimates (a 6-photo scan; one chat message).
+    static func modelCost(_ job: ModelJob, model: ClaudeModel) -> String {
+        switch (job, model) {
+        case (.photos, .opus): return "About 15\u{00A2} a scan."
+        case (.photos, .sonnet): return "About 7\u{00A2} a scan."
+        case (.photos, .haiku): return "Under 1\u{00A2} a scan."
+        case (.chat, .opus): return "About 1\u{00A2} a message."
+        case (.chat, .sonnet): return "Under 1\u{00A2} a message."
+        case (.chat, .haiku): return "A tiny fraction of a cent a message."
+        }
+    }
+
+    /// "Opus 5.5 · Best for photos. Reads small labels. About 15¢ a scan."
+    static func modelLine(_ name: String, note: String, cost: String) -> String {
+        "\(name) \u{00B7} \(note) \(cost)"
+    }
+
     /// The key field's placeholder: "Paste a Gemini API key", or "Use your own key instead" over a demo key.
     static func keyPrompt(_ provider: String, hasDemo: Bool) -> String {
         hasDemo ? "Use your own key instead" : "Paste a \(provider) API key"
@@ -228,23 +278,9 @@ enum SettingsText {
         return out
     }
 
-    // MARK: Reminders and effects
+    // MARK: Sounds and effects
 
-    static let remindersHead = "Reminders and effects"
-    static let reminderTitle = "Use-it-up reminder"
-
-    /// The reminder's meta line: "At 4 PM when something needs using first."
-    static func reminderDetail(hour: Int) -> String { "At \(hourText(hour)) when something needs using first." }
-
-    static let reminderDenied = "Notifications are off for Kitchen Brain in Settings."
-    static let openSettings = "Open Settings"
-
-    /// 16 → "4 PM", 0 → "12 AM", 12 → "12 PM".
-    static func hourText(_ hour: Int) -> String {
-        let h = ((hour % 24) + 24) % 24
-        let twelve = h % 12 == 0 ? 12 : h % 12
-        return "\(twelve) " + (h < 12 ? "AM" : "PM")
-    }
+    static let remindersHead = "Sounds and effects"
 
     // MARK: Your data (KB-18)
 

@@ -11,6 +11,8 @@ struct ScannedItem: Decodable, Identifiable, Hashable, Sendable {
     var unit: String
     var category: String
     var location: String
+    /// Kept so older answers and callers still work. No scan asks for it any more ("Sous" round: no expiry dates),
+    /// so it decodes as 0 when missing and nothing shows it.
     var shelfLifeDays: Int
     /// Rough position of the item in the photo (0–1), for the pins; nil or negative when unknown.
     var x: Double? = nil
@@ -25,7 +27,7 @@ struct ScannedItem: Decodable, Identifiable, Hashable, Sendable {
     var variety: String? = nil
     /// How sure the AI is, 0–1. Below `ScannedItem.confirmBelow` the review screen asks the cook to check it.
     var confidence: Double? = nil
-    /// Video scans: which frame (0-based, in the order sent) shows the item best; `box` is in that frame.
+    /// Photo and video scans: which photo or frame (0-based, in the order sent) shows the item best; `box` is in it.
     var frame: Int? = nil
     var include = true
 
@@ -47,17 +49,10 @@ struct ScannedItem: Decodable, Identifiable, Hashable, Sendable {
         return CGPoint(x: x, y: y)
     }
 
-    /// "Use tomorrow · Fish" line under each found item.
+    /// "2 · Fish" line under each found item: the amount (when there is one) and the food group. No dates.
     var detailLine: String {
-        let freshness: String
-        switch shelfLifeDays {
-        case ...0: freshness = "Keeps for months"
-        case 1: freshness = "Use tomorrow"
-        case 2...5: freshness = "Use within \(shelfLifeDays) days"
-        default: freshness = "Keeps \(shelfLifeDays) days"
-        }
         let amount = quantity > 1 || !unit.isEmpty ? "\(Quantity.format(quantity, unit: unit)) · " : ""
-        return amount + freshness + " · " + foodCategory.label
+        return amount + foodCategory.label
     }
 
     var foodCategory: FoodCategory {
@@ -77,6 +72,26 @@ struct ScannedItem: Decodable, Identifiable, Hashable, Sendable {
         // At least 10 of 1000 on both sides; this also rules out inverted boxes (and NaN, which compares false).
         guard xmax - xmin >= 10, ymax - ymin >= 10 else { return nil }
         return CGRect(x: xmin / 1000, y: ymin / 1000, width: (xmax - xmin) / 1000, height: (ymax - ymin) / 1000)
+    }
+}
+
+extension ScannedItem {
+    /// Lenient: `shelf_life_days` is no longer asked for, so it defaults to 0; every other key as before.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        quantity = (try? container.decode(Double.self, forKey: .quantity)) ?? 1
+        unit = (try? container.decode(String.self, forKey: .unit)) ?? ""
+        category = (try? container.decode(String.self, forKey: .category)) ?? ""
+        location = (try? container.decode(String.self, forKey: .location)) ?? ""
+        shelfLifeDays = (try? container.decode(Int.self, forKey: .shelfLifeDays)) ?? 0
+        x = try? container.decode(Double.self, forKey: .x)
+        y = try? container.decode(Double.self, forKey: .y)
+        box = try? container.decode([Double].self, forKey: .box)
+        brand = try? container.decode(String.self, forKey: .brand)
+        variety = try? container.decode(String.self, forKey: .variety)
+        confidence = try? container.decode(Double.self, forKey: .confidence)
+        frame = try? container.decode(Int.self, forKey: .frame)
     }
 }
 
@@ -132,6 +147,10 @@ protocol KitchenAIService {
     /// best `frame`; `ScanResult.tip` says when the cook should slow down, add light or get closer. An empty array
     /// returns the labelled sample (demo) or throws.
     func scanVideoFrames(_ frames: [Data]) async throws -> ScanResult
+    /// "Sous" round: reads a fridge, freezer and pantry from several photos the cook took in a row (JPEGs in the order
+    /// taken, at most `KitchenPrompts.maxPhotos`), in one call. Each item is listed once; `frame` is the photo that
+    /// shows it best and `box` is in that photo. An empty array returns the labelled sample (demo) or throws.
+    func scanPhotos(_ photos: [Data]) async throws -> ScanResult
     /// Types and common brands for a generic name ("cheese" → shredded mozzarella, sharp cheddar…; Tillamook, Kraft,
     /// Publix…), for the stores in `shopping` near its area. No web search: from the model's knowledge.
     func itemOptions(for name: String, shopping: ShoppingPrefs) async throws -> ItemOptions
@@ -166,6 +185,7 @@ struct AIFeatureMissing: LocalizedError, Sendable {
 extension KitchenAIService {
     // Defaults so older fakes keep compiling; ClaudeKitchenAI, GeminiKitchenAI and DemoKitchenAI implement all three.
     func scanVideoFrames(_ frames: [Data]) async throws -> ScanResult { throw AIFeatureMissing() }
+    func scanPhotos(_ photos: [Data]) async throws -> ScanResult { throw AIFeatureMissing() }
     func itemOptions(for name: String, shopping: ShoppingPrefs) async throws -> ItemOptions { throw AIFeatureMissing() }
     func lookUpPrices(_ items: [PriceLookupItem], shopping: ShoppingPrefs) async throws -> PriceReport { throw AIFeatureMissing() }
 }
@@ -235,7 +255,7 @@ enum Quantity {
 enum KitchenPrompts {
     static let system = """
     You are Kitchen Brain, the AI sous chef inside a home kitchen app. You know what is in the user's \
-    kitchen and who is at their table. Plan one meal that works for everyone, use food before it spoils, \
+    kitchen and who is at their table. Plan one meal that works for everyone, use what they already have, \
     and keep shopping lists short. Allergies are hard rules. Use US measurements unless asked otherwise.
 
     Every dish you suggest must taste truly great. Only suggest real, time-tested dishes from any of the \
@@ -258,10 +278,11 @@ enum KitchenPrompts {
             // promise for every caller.
             asks.append("What we're in the mood for: \(household.maskingNames(in: request.preferences))")
         }
-        if request.prioritizeExpiring {
-            asks.append("Build them around what expires soonest.")
+        if request.isSpiceNight {
+            asks.append("Tonight is the household's spice-it-up night: suggest something new to them that is still easy for a weeknight.")
+        } else if !request.rotationTitles.isEmpty {
+            asks.append("Easy favourites this household makes on repeat (lean on these or dishes like them): \(request.rotationTitles.joined(separator: "; ")).")
         }
-        asks.append("Never plan around food that is past its date.")
         // What the household eats (CEO round): its cooking history, so ideas learn from it.
         let memory = KitchenMemory(request: request).promptText
         if !memory.isEmpty {
@@ -292,7 +313,7 @@ enum KitchenPrompts {
 
         Lean on what I have. Treat salt, black pepper, cooking oil and water as always available. \
         Set in_pantry true only for ingredients in my kitchen above (or those staples). \
-        In uses_expiring, list the kitchen items close to expiring that the dish uses. \
+        Leave uses_expiring as an empty array. \
         Leave adaptations empty if everyone can eat it as written. \
         Set style to the dish's main kind: meat, fish, dairy, vegetarian, vegan or pareve. \
         Set cuisine to the dish's cuisine, like "Korean" or "Southern". \
@@ -315,12 +336,12 @@ enum KitchenPrompts {
         ])
         let recipe = JSONSchema.object([
             "title": JSONSchema.string(),
-            "summary": JSONSchema.string("One or two appetizing sentences; mention what it uses up."),
+            "summary": JSONSchema.string("One or two appetizing sentences; mention what it uses from the kitchen."),
             "minutes": JSONSchema.integer("Total time in minutes."),
             "servings": JSONSchema.integer(),
             "difficulty": JSONSchema.enumeration(["easy", "medium", "hard"]),
             "style": JSONSchema.enumeration(["meat", "fish", "dairy", "vegetarian", "vegan", "pareve"]),
-            "uses_expiring": JSONSchema.array(JSONSchema.string()),
+            "uses_expiring": JSONSchema.array(JSONSchema.string(), "Always an empty array."),
             "ingredients": JSONSchema.array(ingredient),
             "steps": JSONSchema.array(JSONSchema.string(), "Short cooking steps."),
             "tip": JSONSchema.string("One practical tip, or an empty string."),
@@ -338,8 +359,7 @@ enum KitchenPrompts {
     This photo shows groceries: a store receipt, a haul on the counter, or the inside of a fridge or pantry. \
     List each distinct food or household item you can identify. Use the plain name a person would write on a \
     list ("Greek yogurt", not "CHOBANI 0% PLN 32OZ"). Use the quantity and unit when you can read them, \
-    otherwise 1 and an empty unit. Choose where it should be stored, and estimate how many days it stays good \
-    from today (0 for shelf-stable items that keep for months). Skip taxes, totals, discounts and bag fees. \
+    otherwise 1 and an empty unit. Choose where it should be stored. Skip taxes, totals, discounts and bag fees. \
     For each item you can see in the photo, set box to [ymin, xmin, ymax, xmax] around it, each from 0 to 1000 \
     with 0, 0 at the top left; for a receipt, set box to an empty array. \
     Set kind to "receipt" for a store receipt, "haul" for groceries just brought home and laid out, or "fridge" \
@@ -348,7 +368,7 @@ enum KitchenPrompts {
     In summary, write one short sentence about what you found.
     """
 
-    /// Shared by the photo and the video scan: be specific about type and brand (CEO round).
+    /// Shared by the photo, photos and video scans: be specific about type and brand (CEO round).
     static let specifics = """
     Be specific. In variety, write the exact type a shopper would ask for, like "Shredded low-moisture mozzarella", \
     "Sharp cheddar block", "Large cage-free brown eggs" or "2% reduced-fat milk"; leave it empty when you can't tell. \
@@ -364,7 +384,7 @@ enum KitchenPrompts {
         ])
     }
 
-    /// One found item. The video scan adds `frame`, the frame the box belongs to.
+    /// One found item. The photos and video scans add `frame`, the photo or frame the box belongs to.
     static func scanItemSchema(withFrame: Bool) -> [String: Any] {
         var properties: [String: [String: Any]] = [
             "name": JSONSchema.string(),
@@ -372,7 +392,6 @@ enum KitchenPrompts {
             "unit": JSONSchema.string("e.g. 'lb', 'oz', 'pack', or empty."),
             "category": JSONSchema.enumeration(FoodCategory.allCases.map(\.rawValue)),
             "location": JSONSchema.enumeration(StorageLocation.allCases.map(\.rawValue)),
-            "shelf_life_days": JSONSchema.integer("Days it stays good from today; 0 if shelf-stable."),
             "x": JSONSchema.number("Horizontal center of the item in the photo, 0 (left) to 1 (right); -1 for a receipt."),
             "y": JSONSchema.number("Vertical center of the item in the photo, 0 (top) to 1 (bottom); -1 for a receipt."),
             "box": JSONSchema.array(JSONSchema.number(), "[ymin, xmin, ymax, xmax] of the item in the photo, each 0-1000; empty array for receipts"),
@@ -515,6 +534,39 @@ struct ClaudeKitchenAI: KitchenAIService {
                 messages: [ClaudeContent.message(role: "user", blocks: blocks)],
                 schema: KitchenPrompts.videoScanSchema,
                 effort: "low"
+            )
+            logAttempt(start, ScanLog.note(model: scanner.model.rawValue, attempt: 1, bytes: bytes, error: nil))
+            return result
+        } catch {
+            logAttempt(start, ScanLog.note(model: scanner.model.rawValue, attempt: 1, bytes: bytes, error: error))
+            throw error
+        }
+    }
+
+    /// "Sous" round: every photo in one call, each after a "Photo N:" label, on the scan model at medium effort.
+    /// 90 s and one retry: several full photos take a while to upload and read, and a scan is worth a second try.
+    func scanPhotos(_ photos: [Data]) async throws -> ScanResult {
+        let picked = Array(photos.prefix(KitchenPrompts.maxPhotos))
+        guard !picked.isEmpty else { throw ClaudeError.emptyResponse }
+        var scanner = client
+        scanner.model = ClaudeModel.scanModel
+        scanner.retries = 1
+        scanner.timeout = 90
+        var blocks: [[String: Any]] = []
+        for (index, photo) in picked.enumerated() {
+            blocks.append(ClaudeContent.text("Photo \(index + 1):"))
+            blocks.append(ClaudeContent.jpeg(photo))
+        }
+        blocks.append(ClaudeContent.text(KitchenPrompts.photoScan(count: picked.count)))
+        let bytes = picked.reduce(0) { $0 + $1.count }
+        let start = Date()
+        do {
+            let result = try await scanner.sendJSON(
+                ScanResult.self,
+                system: KitchenPrompts.system,
+                messages: [ClaudeContent.message(role: "user", blocks: blocks)],
+                schema: KitchenPrompts.photoScanSchema,
+                effort: "medium"
             )
             logAttempt(start, ScanLog.note(model: scanner.model.rawValue, attempt: 1, bytes: bytes, error: nil))
             return result
@@ -691,6 +743,38 @@ struct GeminiKitchenAI: KitchenAIService {
                 contents: [GeminiContent.message(role: "user", parts: parts)],
                 schema: KitchenPrompts.videoScanSchema,
                 thinking: .minimal
+            )
+            logAttempt(start, ScanLog.note(model: scanner.model.rawValue, attempt: 1, bytes: bytes, error: nil))
+            return result
+        } catch {
+            logAttempt(start, ScanLog.note(model: scanner.model.rawValue, attempt: 1, bytes: bytes, error: error))
+            throw error
+        }
+    }
+
+    /// "Sous" round: every photo in one call, each after a "Photo N:" label, with the chosen model; 90 s, one retry,
+    /// thinking `.low` (reading several photos together needs a little more than a single photo).
+    func scanPhotos(_ photos: [Data]) async throws -> ScanResult {
+        let picked = Array(photos.prefix(KitchenPrompts.maxPhotos))
+        guard !picked.isEmpty else { throw GeminiError.emptyResponse }
+        var parts: [[String: Any]] = []
+        for (index, photo) in picked.enumerated() {
+            parts.append(GeminiContent.text("Photo \(index + 1):"))
+            parts.append(GeminiContent.jpeg(photo))
+        }
+        parts.append(GeminiContent.text(KitchenPrompts.photoScan(count: picked.count)))
+        var scanner = client
+        scanner.retries = 1
+        scanner.timeout = 90
+        let bytes = picked.reduce(0) { $0 + $1.count }
+        let start = Date()
+        do {
+            let result = try await scanner.sendJSON(
+                ScanResult.self,
+                system: KitchenPrompts.system,
+                contents: [GeminiContent.message(role: "user", parts: parts)],
+                schema: KitchenPrompts.photoScanSchema,
+                thinking: .low
             )
             logAttempt(start, ScanLog.note(model: scanner.model.rawValue, attempt: 1, bytes: bytes, error: nil))
             return result

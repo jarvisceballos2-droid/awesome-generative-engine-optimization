@@ -385,7 +385,7 @@ enum PollTieBreak {
         return zip(options, scores).filter { $0.1 == best }.map(\.0)
     }
 
-    /// "It uses the kale before it turns": the item named the way the app's sentences name food (cut at a comma or
+    /// "It uses your kale": the item named the way the app's sentences name food (cut at a comma or
     /// an opening parenthesis, first letter lower case unless the second is upper case, as in "BBQ sauce").
     private static func expiringReason(_ item: String?) -> String {
         var name = item ?? ""
@@ -393,12 +393,12 @@ enum PollTieBreak {
             name = String(name[..<stop])
         }
         name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let firstLetter = name.first else { return "It uses food that's about to turn" }
+        guard let firstLetter = name.first else { return "It uses what you have" }
         let rest = name.dropFirst()
         if let second = rest.first, second.isUppercase {
-            return "It uses the \(name) before it turns"
+            return "It uses your \(name)"
         }
-        return "It uses the \(firstLetter.lowercased())\(rest) before it turns"
+        return "It uses your \(firstLetter.lowercased())\(rest)"
     }
 }
 

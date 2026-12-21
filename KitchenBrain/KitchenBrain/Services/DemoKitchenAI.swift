@@ -1,7 +1,7 @@
 import Foundation
 
 /// Free stand-in for the AI, used when no API key is set. Ideas come from the cookbook bundled with the app
-/// (RecipeLibrary), ranked by what's in the kitchen and what expires first, and adapted to the household.
+/// (RecipeLibrary), ranked by what's in the kitchen and what the household makes on repeat, and adapted to it.
 /// It never pretends to read a photo or the kitchen: a real photo needs a key (KB-01), and chat answers are
 /// labelled as samples (KB-27). Nothing here waits on purpose (PERF-13).
 struct DemoKitchenAI: KitchenAIService {
@@ -59,6 +59,14 @@ struct DemoKitchenAI: KitchenAIService {
     func scanVideoFrames(_ frames: [Data]) async throws -> ScanResult {
         guard frames.isEmpty else { throw DemoAIError.needsKey }
         return DemoShoppingData.videoScan
+    }
+
+    /// "Sous" round: no photos → the same labelled sample fridge with brands; real photos need a key (KB-01).
+    func scanPhotos(_ photos: [Data]) async throws -> ScanResult {
+        guard photos.isEmpty else { throw DemoAIError.needsKey }
+        var sample = DemoShoppingData.videoScan
+        sample.tip = "Nice photos. Next time, take one more of the door shelves so every label can be read."
+        return sample
     }
 
     /// Built-in types and brands for cheese, eggs, milk, yogurt and bread; other names get empty lists. `isSample`.

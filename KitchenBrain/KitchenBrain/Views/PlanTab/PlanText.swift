@@ -55,6 +55,21 @@ enum PlanText {
         }
     }
 
+    // MARK: Spice-it-up night (Sous round)
+
+    /// The household's spice-it-up night (`HouseRules.spiceDay`), on its day line: "Friday · Spice-it-up night".
+    static let spiceNight = "Spice-it-up night"
+    /// An empty spice-it-up night says this instead of "Plan a dinner".
+    static let emptySpiceDay = "Try something new"
+
+    static func spiceDayLine(_ dayLine: String) -> String { "\(dayLine) \u{00B7} \(spiceNight)" }
+
+    /// An empty spice-it-up night as VoiceOver reads it: "Try something new for Friday, Dec 12. Spice-it-up night."
+    static func emptySpiceDayLabel(_ day: Date, now: Date, calendar: Calendar = .current,
+                                   locale: Locale = .current) -> String {
+        "\(emptySpiceDay) for \(inSentence(day, now: now, calendar: calendar, locale: locale)). \(spiceNight)."
+    }
+
     /// A saved recipe in the day sheet that already has another day: "Planned for Friday". A meta line, no full stop.
     static func plannedOn(_ day: Date, now: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
         "Planned for " + inSentence(day, now: now, calendar: calendar, locale: locale)

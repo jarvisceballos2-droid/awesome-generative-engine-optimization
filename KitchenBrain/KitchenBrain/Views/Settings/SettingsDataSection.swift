@@ -1,94 +1,19 @@
 // SettingsDataSection.swift
-// Kitchen Brain, direction "Pilot": Settings → "Reminders and effects", "Your data" and "About" (screens spec 11.1,
-// spec (d7) "Reminder", "Effects" and "Sample data", KB-18), package V6.
+// Kitchen Brain, direction "Pilot": Settings → "Sounds and effects", "Your data" and "About" (screens spec 11.1,
+// spec (d7) "Effects" and "Sample data", KB-18), package V6.
 
 import SwiftData
 import SwiftUI
-import UIKit
-import UserNotifications
 
-/// "Reminders and effects": the use-it-up reminder (`@AppStorage(UseItText.settingKey)`, off by default), then
-/// `EffectsRow()` (11.3), both with the hair line along their top like every Settings row.
+/// "Sounds and effects": `EffectsRow()` (11.3), with the hair line along its top like every Settings row. The
+/// use-it-up reminder is gone with expiry dates; ContentView cancels any reminder an older build left pending.
 struct SettingsRemindersSection: View {
-    @AppStorage(UseItText.settingKey) private var reminderOn = false
-    @State private var denied = false
-    @Environment(\.modelContext) private var context
-    @Environment(\.scenePhase) private var scenePhase
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SectionHeader(SettingsText.remindersHead, kind: SettingsLook.head)
-            SettingsToggleRow(title: SettingsText.reminderTitle,
-                              detail: denied ? SettingsText.reminderDenied : SettingsText.reminderDetail(hour: UseItText.hour),
-                              isOn: $reminderOn)
+            EffectsRow()
                 .padding(.top, PilotSpace.m)    // rows start 12 under a head (design-system 3.19, 3.25)
                 .settingsLeadRow()
-            if denied, let appSettings = URL(string: UIApplication.openSettingsURLString) {
-                Link(destination: appSettings) { Text(SettingsText.openSettings) }
-                    .buttonStyle(.pilotQuiet(.small))
-                    .padding(.leading, PilotLayout.margin - 12)
-            }
-            EffectsRow().settingsRowLine()
-        }
-        .onChange(of: reminderOn) { _, on in
-            if on {
-                scheduleReminder()
-            } else {
-                UseItReminder.cancel()
-            }
-        }
-        // Reading the permission never asks for it; the first ask comes from UseItReminder when the switch turns on.
-        .task { denied = await Self.notificationsDenied() }
-        .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
-            Task { denied = await Self.notificationsDenied() }
-        }
-    }
-
-    /// Spec (d7): the pantry is fetched once, items 0–3 days from their date become `ExpiringItem`s (soonest first),
-    /// and `UseItReminder.reschedule(expiring:)` takes it from there (it asks permission the first time).
-    private func scheduleReminder() {
-        let expiring = SettingsUseItReminder.expiring(in: context)
-        Task {
-            if let expiring {
-                await UseItReminder.reschedule(expiring: expiring)
-            }
-            denied = await Self.notificationsDenied()
-        }
-    }
-
-    /// True when the cook turned notifications off for the app. On a detached task.
-    private static func notificationsDenied() async -> Bool {
-        await Task.detached(priority: .utility) {
-            await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
-        }.value
-    }
-}
-
-/// The use-it-up reminder follows the kitchen (spec (d7)). It is one non-repeating notification, so Settings builds it
-/// when the switch turns on and builds it again after "Add sample food", "Remove sample data" and "Erase all data":
-/// the reminder never names food that is gone. ContentView builds it on launch and when the app becomes active.
-enum SettingsUseItReminder {
-    /// The pantry's items 0–3 days from their date as `ExpiringItem`s, soonest first, then by name, as ContentView
-    /// builds them. Nil when the fetch fails (a failed fetch never counts as an empty kitchen) or when the kitchen on
-    /// screen is not the saved one: a locked or unopenable store runs in memory this session, and ContentView skips it too.
-    @MainActor static func expiring(in context: ModelContext) -> [ExpiringItem]? {
-        guard !context.container.configurations.contains(where: { $0.isStoredInMemoryOnly }),
-              let pantry = try? context.fetch(FetchDescriptor<PantryItem>()) else { return nil }
-        return pantry
-            .compactMap { item -> ExpiringItem? in
-                guard let days = item.daysUntilExpiry, (0...3).contains(days) else { return nil }
-                return ExpiringItem(name: item.name, daysLeft: days)
-            }
-            .sorted { $0.daysLeft != $1.daysLeft ? $0.daysLeft < $1.daysLeft : $0.name < $1.name }
-    }
-
-    /// After a change to the kitchen, while the switch is on: the pending reminder is built again from the kitchen as
-    /// it is now. With nothing due, `UseItReminder.reschedule` only removes it. Off, nothing is pending.
-    @MainActor static func kitchenChanged(in context: ModelContext) {
-        guard UseItText.isOn(), let expiring = expiring(in: context) else { return }
-        Task {
-            await UseItReminder.reschedule(expiring: expiring)
         }
     }
 }
@@ -140,28 +65,24 @@ struct SettingsDataSection: View {
         }
     }
 
-    /// "Add food only" leaves the household alone; "Add food and sample family" keeps it aside until removal. Some
-    /// sample food is due soon, so a reminder that is on is built again.
+    /// "Add food only" leaves the household alone; "Add food and sample family" keeps it aside until removal.
     private func addSample(family: Bool) {
         SampleData.load(into: context, replaceHousehold: family)
         changes += 1
-        SettingsUseItReminder.kitchenChanged(in: context)
         toast = PilotToastItem(text: SettingsText.addedSample(family: family))
     }
 
-    /// The sample rows go, so a reminder that is on stops naming them.
+    /// The sample rows go; the household kept aside comes back.
     private func removeSample() {
         let count = SampleData.remove(from: context)
         changes += 1
-        SettingsUseItReminder.kitchenChanged(in: context)
         toast = PilotToastItem(text: SettingsText.removedSample(count))
     }
 
     /// Every PantryItem, GroceryItem and Recipe (as before), then the photos those pantry rows named (11.1), once the
     /// deletion is saved. Only those files go, through `ItemPhotoStore.delete` as when one item is deleted (spec (c4)):
     /// no sweep here, so crops named by a set-aside or unopened store are never touched, and any older leftovers wait
-    /// for ContentView's guarded launch sweep. The household and the settings stay. A reminder that is on is built
-    /// again, which removes it (nothing is left to use up).
+    /// for ContentView's guarded launch sweep. The household and the settings stay.
     /// When a fetch or the save fails nothing is erased: the deletions are rolled back, so the lists keep showing what
     /// the store still holds (and a later autosave cannot finish the erase unseen), and the toast says it failed.
     private func eraseAll() {
@@ -195,7 +116,6 @@ struct SettingsDataSection: View {
                 }
             }
         }
-        SettingsUseItReminder.kitchenChanged(in: context)
         toast = PilotToastItem(text: SettingsText.erased)
     }
 

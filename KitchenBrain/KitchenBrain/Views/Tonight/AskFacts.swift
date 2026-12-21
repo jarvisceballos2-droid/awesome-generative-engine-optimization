@@ -155,7 +155,7 @@ enum AskCardWork {
             let query = AskEngine.query(for: shortcut, context: context)
             var fact = AskCardFact(count: nil, firsts: [])
             switch shortcut {
-            case .useUp:
+            case .fromKitchen, .useUp:
                 let request = inputs.request(mood: .mix, avoiding: [])
                 fact.count = index.search(query, request: request, household: household, count: 1_000).count
             case .readyBy:
