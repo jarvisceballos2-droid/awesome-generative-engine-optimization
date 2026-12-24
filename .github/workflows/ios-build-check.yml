@@ -131,13 +131,13 @@ jobs:
 
   screens:
     name: Simulator screenshots on ${{ matrix.os }}
-    # Same two kinds of Mac as the build, for the same reason.
+    # Several kinds of Mac, for the same reason.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: [macos-26, macos-15, macos-15-intel]
     steps:
       - uses: actions/checkout@v5
 
