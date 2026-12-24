@@ -1,6 +1,15 @@
 # One screenshot per line: the value of KB_SHOT the app reads in Debug builds ("default" is the real launch).
 # Shots draw in Pilot (the only design). KB_DESIGN=yolk is a Debug-only override.
 default
+tester-code
+tester-agree
+home
+recipe
+plan
+kitchen
+photo-credits
+photos-1
+groceries-delivery-key
 sous
 sous-chat
 sous-typing
@@ -14,11 +23,9 @@ setup-rotation
 setup-rotation-empty
 setup-rotation-spice
 household
-home
 home-plain
 ask
 search
-kitchen
 kitchen-empty
 item
 scan
@@ -28,14 +35,11 @@ scan-key
 scan-found
 scan-failed
 camera-off
-recipe
 cooking
 cooked
-plan
 plan-spice
 groceries
 groceries-delivery
-groceries-delivery-key
 vote
 poll
 poll-closed
@@ -52,14 +56,3 @@ gallery-2
 gallery-3
 gallery-4
 gallery-5
-photos-1
-photos-2
-photos-3
-photos-4
-photos-5
-photos-6
-photos-7
-photos-8
-tester-code
-tester-agree
-photo-credits

@@ -147,8 +147,7 @@ actor WebPhotoStore {
         if let last = failed[url], Date().timeIntervalSince(last) < 60 { return nil }
         let session = self.session
         let task = Task<Data?, Never> {
-            guard let (data, response) = try? await session.data(from: url),
-                  (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { return nil }
+            guard let data = await Self.download(url, with: session) else { return nil }
             try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: file, options: .atomic)
             return data
@@ -158,6 +157,20 @@ actor WebPhotoStore {
         running[url] = nil
         failed[url] = data == nil ? Date() : nil
         return data
+    }
+
+    /// Wikimedia turns away a phone that asks for many photos at once (429, 503): wait as long as it says, then ask again.
+    private static func download(_ url: URL, with session: URLSession) async -> Data? {
+        for wait in [2.0, 5.0, 10.0, 0.0] {
+            guard let (data, response) = try? await session.data(from: url),
+                  let answer = response as? HTTPURLResponse else { return nil }
+            if answer.statusCode == 200 { return data.isEmpty ? nil : data }
+            guard answer.statusCode == 429 || answer.statusCode == 503, wait > 0 else { return nil }
+            let asked = answer.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init) ?? 0
+            let pause = min(max(wait, asked), 30) + Double.random(in: 0...1)
+            try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
+        }
+        return nil
     }
 
     /// Caches/KitchenBrain/WebPhotos/<a stable number of the address>.

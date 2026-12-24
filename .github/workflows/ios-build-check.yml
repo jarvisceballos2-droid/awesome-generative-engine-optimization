@@ -36,7 +36,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, macos-15-intel]
-        xcode: [default, newest]
+        # The default Xcode builds the archive below.
+        xcode: [newest]
     steps:
       - uses: actions/checkout@v5
 
@@ -92,16 +93,28 @@ jobs:
         if: always()
         run: python3 .github/scripts/report_build.py "$RUNNER_TEMP/build.log" "${{ steps.build.outputs.status }}" "${{ steps.xcode.outputs.version }}"
 
-  release:
-    name: What goes to testers
-    # An archive is what App Store Connect gets. A demo key on someone's Mac must never end up in one.
-    runs-on: macos-15
-    timeout-minutes: 30
+  server:
+    name: Server checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      - name: Server checks
-        working-directory: KitchenBrain/server
-        run: node --test test/*.test.js | grep -E '^(not ok|# (pass|fail))' ; test "${PIPESTATUS[0]}" -eq 0
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - working-directory: KitchenBrain/server
+        run: node --test test/*.test.js
+
+  release:
+    name: What goes to testers, on ${{ matrix.os }}
+    # An archive is what App Store Connect gets. A demo key on someone's Mac must never end up in one.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v5
       - name: Archive with pretend demo keys in place
         working-directory: KitchenBrain
         run: |
