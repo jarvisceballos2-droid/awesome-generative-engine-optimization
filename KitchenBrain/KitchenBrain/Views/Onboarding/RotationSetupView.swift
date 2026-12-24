@@ -218,6 +218,8 @@ private struct RotationTile: View {
             Color.clear
                 .overlay { DishPhotoFill(source: .asset(name), placeholder: motif.tint.background) }
                 .accessibilityIgnoresInvertColors()
+        } else if let name = WebPhotos.asset(for: title) {
+            DishMediaView(.named(name, motif: motif), cornerRadius: 0)
         } else {
             DishTile(motif, tint: motif.tint, cornerRadius: 0)
         }

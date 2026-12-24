@@ -505,7 +505,7 @@ struct AskView: View {
     private func media(for draft: RecipeDraft) -> DishMedia {
         if let photo = hooks.images.photo(for: draft.title) { return .photo(photo) }
         let art = DishArt.of(draft)
-        return .tile(art.motif, tint: art.tint)
+        return .dish(draft.title, art: art)
     }
 
     /// What a dish photo fades in over: the dish's tint ground (memoized `DishArt`); the surface for anything else.

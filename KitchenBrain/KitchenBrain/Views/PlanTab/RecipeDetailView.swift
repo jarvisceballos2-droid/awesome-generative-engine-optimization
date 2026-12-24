@@ -149,6 +149,7 @@ struct RecipeDetailView: View {
             whoBlock
             methodBlock
             tipBlock
+            sourceBlock
             PilotValueRow(title: RecipeScreenText.thisWeek,
                           value: RecipeScreenText.weekValue(planned: savedCopy?.plannedFor, now: Date())) {
                 showsDays = true
@@ -195,7 +196,7 @@ struct RecipeDetailView: View {
     @ViewBuilder private var heroPicture: some View {
         if let media = heroMedia {
             DishHero(media: media, time: RecipeScreenText.heroTime(model.current),
-                     fromFridge: heroPhoto == nil ? fromFridge : nil, placeholder: model.art.tint.background)
+                     fromFridge: heroPhoto == nil && photoTried ? fromFridge : nil, placeholder: model.art.tint.background)
                 .transition(.opacity)
         } else {
             PilotColor.surface
@@ -206,12 +207,15 @@ struct RecipeDetailView: View {
         }
     }
 
-    private var photoName: String? { DishPhotos.asset(for: draft.title) }
+    /// The dish's bundled photo, else its photo from the web table, else a photo of that kind of food.
+    private var photoName: String? {
+        DishPhotos.asset(for: draft.title) ?? WebPhotos.asset(for: draft.title) ?? model.art.motif.photoName
+    }
 
     private var heroMedia: DishMedia? {
         if let heroPhoto { return .photo(heroPhoto, focus: UnitPoint(x: 0.5, y: 0.58)) }
-        if photoName != nil && !photoTried { return nil }
-        return .tile(model.art.motif, tint: model.art.tint)
+        if let photoName, !photoTried, WebPhotos.photo(named: photoName) == nil { return nil }
+        return .dish(draft.title, art: model.art)
     }
 
     /// The fridge group rides on a tile hero only: the dish's kitchen row with a photo, the expiring one first.
@@ -509,6 +513,36 @@ struct RecipeDetailView: View {
             .padding(.horizontal, PilotLayout.margin)
             .padding(.top, PilotSpace.l)
         }
+    }
+
+    /// Where the recipe and its picture come from: the photographer by name, linked to the photo's own page.
+    private var sourceBlock: some View {
+        VStack(alignment: .leading, spacing: PilotSpace.xs) {
+            Text(draft.origin == .ai ? RecipeScreenText.recipeByAI : RecipeScreenText.recipeByApp)
+                .pilotText(.meta)
+                .foregroundStyle(PilotColor.ink2)
+            if let photoName, WebPhotos.photo(named: photoName) == nil {
+                Text(RecipeScreenText.pictureByAI)
+                    .pilotText(.meta)
+                    .foregroundStyle(PilotColor.ink2)
+            } else if let credit = WebPhotos.credit(title: draft.title, motif: model.art.motif.rawValue) {
+                if let page = credit.page {
+                    Link(destination: page) {
+                        Text(credit.text)
+                            .pilotText(.meta)
+                            .underline()
+                            .foregroundStyle(PilotColor.ink2)
+                            .multilineTextAlignment(.leading)
+                    }
+                } else {
+                    Text(credit.text).pilotText(.meta).foregroundStyle(PilotColor.ink2)
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, PilotLayout.margin)
+        .padding(.top, PilotSpace.xl)
     }
 
     // MARK: Footer, sheets and covers

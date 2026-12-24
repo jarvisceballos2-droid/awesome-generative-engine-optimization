@@ -129,6 +129,7 @@ struct SettingsDataSection: View {
 /// "About": "Check my kitchen brain" (pushes 11.4) and "Version".
 struct SettingsAboutSection: View {
     let openCheck: () -> Void
+    let openCredits: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -136,6 +137,7 @@ struct SettingsAboutSection: View {
             VStack(spacing: 0) {
                 SettingsLinkRow(title: SettingsText.checkTitle, action: openCheck)
                     .settingsLeadRow()
+                SettingsLinkRow(title: SettingsText.photoCredits, action: openCredits)
                 SettingsInfoRow(title: SettingsText.version, value: Bundle.main.appVersion)
             }
             .padding(.horizontal, PilotLayout.margin)

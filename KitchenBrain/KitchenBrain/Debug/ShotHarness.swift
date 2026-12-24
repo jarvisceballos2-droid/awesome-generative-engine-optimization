@@ -48,6 +48,7 @@ enum ShotHarness {
         // "Sous" round: each package's own file (ShotsSetup.swift, ShotsGroceries.swift).
         if let view = shotSetup(shot) { return view }
         if let view = shotGroceries(shot) { return view }
+        if let view = shotPhotos(shot) { return view }
         return nil
     }
 }

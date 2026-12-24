@@ -175,7 +175,7 @@ struct PlanDaySheet: View {
             return .photo(photo)
         }
         let art = arts[recipe.persistentModelID] ?? DishArt.of(title: recipe.title, style: recipe.style, ingredients: [])
-        return .tile(art.motif, tint: art.tint)
+        return .dish(recipe.title, art: art)
     }
 
     /// What a photo fades in over: the dish's tint ground, from the same art as its tile.
@@ -212,7 +212,7 @@ struct PlanDaySheet: View {
         if let name = DishPhotos.asset(for: row.draft.title), let photo = photos[name] {
             return .photo(photo)
         }
-        return .tile(row.art.motif, tint: row.art.tint)
+        return .dish(row.draft.title, art: row.art)
     }
 
     /// "Looking in the cookbook…" and "Nothing in the cookbook matches that." in the count line's place (as x6).

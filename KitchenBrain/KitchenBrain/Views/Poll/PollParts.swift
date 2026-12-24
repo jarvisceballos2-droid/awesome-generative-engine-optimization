@@ -21,6 +21,7 @@ import UIKit
 /// the dish has no meat (the 06b card notes).
 struct PollOptionArt: Sendable {
     let optionID: UUID
+    let title: String
     let art: DishArt
     let photo: String?
     let emoji: String
@@ -30,7 +31,7 @@ struct PollOptionArt: Sendable {
         options.map { option in
             let art: DishArt = DishArt.of(option.dish)
             let title = option.dish.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            return PollOptionArt(optionID: option.id, art: art, photo: DishPhotos.asset(for: title),
+            return PollOptionArt(optionID: option.id, title: title, art: art, photo: DishPhotos.asset(for: title),
                                  emoji: art.motif.pilotEmoji,
                                  meatless: PollVoteRules.isMeatless(option.dish.facts(for: household)))
         }
@@ -63,7 +64,7 @@ struct PollLook {
                 pictures[art.optionID] = .photo(image)
                 grounds[art.optionID] = art.art.tint.background
             } else {
-                pictures[art.optionID] = .tile(art.art.motif, tint: art.art.tint)
+                pictures[art.optionID] = .dish(art.title, art: art.art)
             }
             emoji[art.optionID] = art.emoji
             if art.meatless { meatless.insert(art.optionID) }
@@ -117,7 +118,7 @@ struct PollLook {
     func media(_ option: PollOption) -> DishMedia {
         if let known = pictures[option.id] { return known }
         let art: DishArt = DishArt.of(option.dish)            // an option the look was not made for (memoized)
-        return .tile(art.motif, tint: art.tint)
+        return .dish(option.dish.title, art: art)
     }
 
     /// The ground the option's photo fades in over (its tint); surface for a tile, which ignores it.

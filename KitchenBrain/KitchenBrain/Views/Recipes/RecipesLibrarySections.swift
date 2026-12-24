@@ -216,7 +216,7 @@ struct RecipesLibrarySections: View {
 
     private func media(for dish: RecipesDish) -> DishMedia {
         if let photo = images.photo(for: dish.draft.title) { return .photo(photo) }
-        return .tile(dish.art.motif, tint: dish.art.tint)
+        return .dish(dish.draft.title, art: dish.art)
     }
 
     private func metaLine(_ words: String) -> some View {

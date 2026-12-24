@@ -28,6 +28,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var toast: PilotToastItem?
     @State private var showsCheck = false
+    @State private var showsCredits = false
     /// Keys, models and Delivery's key live folded under "Advanced"; most families never open it.
     @State private var showsAdvanced = false
 
@@ -59,7 +60,7 @@ struct SettingsView: View {
                         SettingsShoppingSection().padding(.top, 32)
                         SettingsRemindersSection().padding(.top, 32)
                         SettingsDataSection(toast: $toast).padding(.top, 32)
-                        SettingsAboutSection { showsCheck = true }
+                        SettingsAboutSection(openCheck: { showsCheck = true }, openCredits: { showsCredits = true })
                             .padding(.top, 32)
                             .id(SettingsScrollStart.end)
                         advancedHeader.padding(.top, 32)
@@ -79,6 +80,7 @@ struct SettingsView: View {
                 .pilotToast($toast)
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(isPresented: $showsCheck) { KitchenCheckView() }
+                .navigationDestination(isPresented: $showsCredits) { PhotoCreditsView() }
                 .onAppear { scrollToStart(proxy) }
             }
         }

@@ -142,7 +142,7 @@ private struct PlanYolkPollPickRow: View {
         let shape = PilotRadius.shape(PilotRadius.card)
         Button(action: action) {
             HStack(spacing: PilotSpace.l) {
-                DishMediaView(photo.map { DishMedia.photo($0) } ?? .tile(art.motif, tint: art.tint), cornerRadius: 10,
+                DishMediaView(photo.map { DishMedia.photo($0) } ?? .dish(draft.title, art: art), cornerRadius: 10,
                               placeholder: art.tint.background)
                     .frame(width: 56, height: 56)
                     .clipShape(PilotRadius.shape(10))

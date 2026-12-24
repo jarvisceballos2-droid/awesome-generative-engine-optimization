@@ -299,7 +299,7 @@ private struct KitchenItemMedia: View {
         switch media {
         case let .photo(image, _) where !KitchenItemArt.hasPixels(image.size):
             KitchenItemPicture(name: name, crop: nil, cornerRadius: cornerRadius)
-        case .photo, .tile:
+        case .photo, .tile, .named:
             DishMediaView(media, cornerRadius: cornerRadius)
         }
     }

@@ -52,3 +52,11 @@ gallery-2
 gallery-3
 gallery-4
 gallery-5
+photos-1
+photos-2
+photos-3
+photos-4
+photos-5
+photos-6
+photos-7
+photos-8

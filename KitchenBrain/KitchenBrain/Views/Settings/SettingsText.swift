@@ -252,6 +252,10 @@ enum SettingsText {
 
     // MARK: Advanced (keys and models, folded away)
 
+    static let back = "Back"
+    static let photoCredits = "Photo credits"
+    static let photoCreditsLead = "Real food photos come from Wikimedia Commons, cropped to fit. Thank you to everyone who shared them. The other dish pictures were made with AI."
+
     static let advancedHead = "Advanced"
     static let advancedDetail = "Your own keys for Sous and Instacart. Most families never need these."
     static let advancedRow = "Keys and models"

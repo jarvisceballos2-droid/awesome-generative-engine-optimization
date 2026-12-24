@@ -11,6 +11,9 @@ enum RecipeScreenText {
     // MARK: - Fixed copy (8.1, 8.2)
 
     static let back = "Back"
+    static let recipeByApp = "Recipe written for Kitchen Brain."
+    static let recipeByAI = "Recipe written by AI for your kitchen."
+    static let pictureByAI = "Picture made with AI."
     static let more = "More"
     static let shareRecipe = "Share recipe"
     static let saveRecipe = "Save recipe"

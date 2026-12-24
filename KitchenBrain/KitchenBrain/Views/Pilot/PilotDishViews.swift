@@ -107,10 +107,7 @@ struct DishHero: View {
         .clipped()
     }
 
-    private var isPhoto: Bool {
-        if case .photo = media { return true }
-        return false
-    }
+    private var isPhoto: Bool { media.isPhoto }
 
     /// Tag, then the 64 pt crop: radius 12, a 2 pt canvas ring outside it, the `.crop` shadow (3.12). The crop is
     /// scaled down off the main thread; with no crop (an empty UIImage) it is the ingredient's kitchen-item art.

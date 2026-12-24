@@ -20,6 +20,33 @@ import UIKit
 enum DishMedia {
     case photo(UIImage, focus: UnitPoint = UnitPoint(x: 0.5, y: 0.5))
     case tile(DishMotif, tint: DishTint? = nil)
+    /// A photo by its name (`WebPhotos.asset`), which loads itself; `motif` is the food shown when it can't be loaded.
+    case named(String, motif: DishMotif, tint: DishTint? = nil)
+
+    /// A dish with no bundled photo in hand: its real photo by exact title, else a photo of that kind of food.
+    static func dish(_ title: String, art: DishArt) -> DishMedia {
+        if let name = WebPhotos.asset(for: title) { return .named(name, motif: art.motif, tint: art.tint) }
+        return .tile(art.motif, tint: art.tint)
+    }
+
+    /// True when a photo fills the frame, so words over it need the photo's scrim.
+    var isPhoto: Bool {
+        switch self {
+        case .photo, .named: return true
+        case let .tile(motif, _): return motif.photoName != nil
+        }
+    }
+}
+
+extension DishMotif {
+    /// The real photo of this food: bundled for two dishes, else from the web table.
+    var photoName: String? {
+        switch self {
+        case .shakshuka: return "dish-shakshuka"
+        case .bandeja: return "dish-bandeja-paisa"
+        default: return WebPhotos.asset(forFood: rawValue)
+        }
+    }
 }
 
 /// Draws DishMedia filling its frame, clipped to the given corners. `zoom` scales the picture inside the clip
@@ -58,8 +85,15 @@ struct DishMediaView: View {
             switch media {
             case let .photo(image, focus):
                 DishPhotoFill(source: .image(image), focus: focus, placeholder: placeholder)
+            case let .named(name, motif, tint):
+                DishPhotoFill(source: .asset(name), focus: UnitPoint(x: 0.5, y: 0.55),
+                              placeholder: (tint ?? motif.tint).background)
             case let .tile(motif, tint):
-                if KBDesign.isYolk {
+                if let name = motif.photoName {
+                    // The plain tint shows until the photo is there (and stays when the phone is offline).
+                    DishPhotoFill(source: .asset(name), focus: UnitPoint(x: 0.5, y: 0.55),
+                                  placeholder: (tint ?? motif.tint).background)
+                } else if KBDesign.isYolk {
                     // Yolk: the die-cut sticker on its food tint (YolkStickers.swift), centred; Pilot's tint and
                     // placement do not apply.
                     YolkTile(motif: motif)
@@ -261,17 +295,25 @@ enum DishPhotoLoader {
 
     /// A bundled photo, loaded off the main thread but not decoded, for `DishMedia.photo`. nil when it is missing.
     static func image(named name: String) async -> UIImage? {
-        await Task.detached(priority: .userInitiated) { () -> Prepared in
-            Prepared(image: UIImage(named: name))
+        await Task.detached(priority: .userInitiated) { () async -> Prepared in
+            Prepared(image: await original(named: name, filling: 960))
         }.value.image
     }
 
     // MARK: Off the main thread
 
+    /// The picture behind a name: a photo from the web table, else one bundled with the app.
+    private static func original(named name: String, filling pixels: Int) async -> UIImage? {
+        if WebPhotos.photo(named: name) != nil {
+            return await WebPhotoStore.shared.image(named: name, filling: pixels)
+        }
+        return UIImage(named: name)
+    }
+
     private static func render(_ request: Request) async -> UIImage? {
         let original: UIImage?
         switch request.source {
-        case let .asset(name): original = UIImage(named: name)
+        case let .asset(name): original = await Self.original(named: name, filling: request.pixelWidth)
         case let .image(image): original = image
         }
         guard let original else { return nil }

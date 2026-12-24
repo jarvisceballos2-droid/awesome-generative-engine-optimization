@@ -241,7 +241,7 @@ struct TonightView: View {
                 model.heroPlaceholder = DishArt.of(hero).tint.background
             } else if !images.photoPending(for: hero.title) {
                 let art = DishArt.of(hero)
-                model.heroMedia = .tile(art.motif, tint: art.tint)
+                model.heroMedia = .dish(hero.title, art: art)
                 // The fridge group rides on a tile hero only (3.6). It shows from the first frame, so the motif takes
                 // its with-crop place at once and never jumps: the crop fades in over a surface square when it is
                 // decoded (loaded first), and a crop whose file is gone shows the item's own art (an empty UIImage).
@@ -274,7 +274,7 @@ struct TonightView: View {
                 placeholder = DishArt.of(draft).tint.background
             } else {
                 let art = DishArt.of(draft)
-                media = .tile(art.motif, tint: art.tint)
+                media = .dish(draft.title, art: art)
             }
             let fit = fits.fit(for: draft, household: household)
             return TonightRailItem(

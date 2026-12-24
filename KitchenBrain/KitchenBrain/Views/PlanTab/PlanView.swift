@@ -216,7 +216,7 @@ struct PlanView: View {
             return .photo(photo)
         }
         let art = arts[recipe.persistentModelID] ?? DishArt.of(title: recipe.title, style: recipe.style, ingredients: [])
-        return .tile(art.motif, tint: art.tint)
+        return .dish(recipe.title, art: art)
     }
 
     /// What a photo fades in over: the dish's tint ground, from the same art as its tile.
