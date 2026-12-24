@@ -172,7 +172,7 @@ enum SettingsText {
         case (let name?, .personal):
             return ("\(name) connected", "Using your key.")
         case (let name?, .demo):
-            return ("\(name) connected", "Using the key built into this test build.")
+            return ("\(name) connected", KitchenServer.isActive ? "Using your tester code." : "Using the key built into this test build.")
         default:
             return ("Sample answers", "Add a key for real ideas, scans and chat.")
         }

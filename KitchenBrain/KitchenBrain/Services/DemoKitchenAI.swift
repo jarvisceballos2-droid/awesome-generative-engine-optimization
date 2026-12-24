@@ -46,7 +46,7 @@ struct DemoKitchenAI: KitchenAIService {
         return Self.sampleScan
     }
 
-    /// Every answer starts "Sample answer (no AI key yet): " and claims nothing about this kitchen (KB-27).
+    /// Every answer starts "Sample answer: " and claims nothing about this kitchen (KB-27).
     func chat(history: [ChatMessage], inventory: String, household: Household) async throws -> String {
         let question = history.last(where: { $0.role == .user })?.text.lowercased() ?? ""
         return Self.answerPrefix + Self.answer(to: question)
@@ -80,7 +80,7 @@ struct DemoKitchenAI: KitchenAIService {
         DemoShoppingData.prices(items, shopping: shopping)
     }
 
-    private static let answerPrefix = "Sample answer (no AI key yet): "
+    private static let answerPrefix = "Sample answer: "
 
     private static func answer(to question: String) -> String {
         if question.contains("rice") && (question.contains("keep") || question.contains("last")) {
@@ -90,11 +90,12 @@ struct DemoKitchenAI: KitchenAIService {
             return "Stir 1 tablespoon of lemon juice or white vinegar into 1 cup of milk and let it sit 5 minutes. Plain yogurt thinned with a splash of milk works too."
         }
         if question.contains("20 minutes") || question.contains("quick") || question.contains("fast") {
-            return "Three quick dinners to try:\n• Veggie fried rice, 20 min\n• Lemony pasta with peas, 20 min\n• Black bean and pepper tacos, 25 min\nWith an AI key, Kitchen Brain picks them from your own kitchen."
+            return "Three quick dinners to try:\n• Veggie fried rice, 20 min\n• Lemony pasta with peas, 20 min\n• Black bean and pepper tacos, 25 min\nWith \(KitchenServer.keyName), Kitchen Brain picks them from your own kitchen."
         }
         if question.contains("plan") || question.contains("dinners") || question.contains("week") {
-            return "Three dinners to start a week:\n1. Za'atar chicken and crushed potatoes\n2. Black bean and pepper tacos\n3. Spinach and cheddar frittata\nWith an AI key, Kitchen Brain plans around what you actually have."
+            return "Three dinners to start a week:\n1. Za'atar chicken and crushed potatoes\n2. Black bean and pepper tacos\n3. Spinach and cheddar frittata\nWith \(KitchenServer.keyName), Kitchen Brain plans around what you actually have."
         }
+        guard !KitchenServer.isOn else { return "Add your tester code in Settings and Sous will answer anything about cooking with what's in your kitchen." }
         return "Kitchen Brain can't read your question without an AI key. Add a free Gemini key in Settings → Advanced and it will answer anything about cooking with what's in your kitchen."
     }
 }

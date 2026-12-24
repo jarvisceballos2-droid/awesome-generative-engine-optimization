@@ -26,6 +26,7 @@ struct KitchenBrainApp: App {
         PollStore.transportSource = { HouseholdSyncCenter.shared.pollTransport }
         RecipeLibrary.preload()
         TimerNotifications.install()
+        Task.detached(priority: .utility) { await KitchenServer.refresh() }
 
         let store = StoreOpener.open()
         container = store.container
@@ -46,11 +47,11 @@ struct KitchenBrainApp: App {
             KBDesignRoot {
                 #if DEBUG
                 Group {
-                    if let shot = ShotHarness.requested { ShotHarness.view(for: shot) } else { FirstRunGate { ContentView(storeOutcome: storeOutcome) } }
+                    if let shot = ShotHarness.requested { ShotHarness.view(for: shot) } else { FirstRunGate { TesterGate { ContentView(storeOutcome: storeOutcome) } } }
                 }
                 .task { await ShotHarness.signalReady() }
                 #else
-                FirstRunGate { ContentView(storeOutcome: storeOutcome) }
+                FirstRunGate { TesterGate { ContentView(storeOutcome: storeOutcome) } }
                 #endif
             }
         }

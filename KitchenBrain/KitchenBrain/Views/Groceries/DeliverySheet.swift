@@ -57,7 +57,7 @@ struct DeliverySheet: View {
         .pilotToast($toast)
         .task {
             guard shotKey == nil else { return }
-            hasKey = await Task.detached(priority: .userInitiated) { DeliveryKeyStore.key() != nil }.value
+            hasKey = await Task.detached(priority: .userInitiated) { DeliveryKeyStore.key() != nil || KitchenServer.hasInstacart }.value
         }
         .presentationDetents([.large])
         .pilotSheet()

@@ -175,7 +175,7 @@ enum ScanText {
     static let showOptions = "Show common types and brands"
     static let loadingOptions = "Looking up types and brands"
     static let optionsFailed = "Couldn\u{2019}t load types and brands. Type them in instead."
-    static let optionsSample = "Sample suggestions. Add an AI key in Settings for any food."
+    static let optionsSample = "Sample suggestions. Add \(KitchenServer.keyName) in Settings for any food."
     static let noOptions = "No suggestions for this one. Type it in."
 
     // 7.1 Camera ("Sous" round: several photos in a row, then one read)
@@ -219,12 +219,12 @@ enum ScanText {
     static let retake = "Retake"
 
     // 7.3 No AI key
-    static let needsKeyHead = "Photo scanning needs an AI key."
+    static var needsKeyHead: String { KitchenServer.isOn ? "Photo scanning needs your tester code." : "Photo scanning needs an AI key." }
     static let needsKeyMeta = "Add one in Settings, or try the sample fridge to see how it works."
     static let openSettings = "Open Settings"
     static let trySample = "Try the sample fridge"
     /// After Settings closes with a key saved (7.3 "the sheet changes to Try again"). DECISION: the words are V2's.
-    static let keySavedHead = "Your AI key is saved."
+    static var keySavedHead: String { KitchenServer.isOn ? "Sous is on." : "Your AI key is saved." }
     static let keySavedMeta = "Try again and I\u{2019}ll read your photos."
 
     // 7.4 Found items

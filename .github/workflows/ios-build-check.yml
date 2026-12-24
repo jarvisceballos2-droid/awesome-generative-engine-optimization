@@ -92,6 +92,30 @@ jobs:
         if: always()
         run: python3 .github/scripts/report_build.py "$RUNNER_TEMP/build.log" "${{ steps.build.outputs.status }}" "${{ steps.xcode.outputs.version }}"
 
+  release:
+    name: What goes to testers
+    # An archive is what App Store Connect gets. A demo key on someone's Mac must never end up in one.
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Server checks
+        working-directory: KitchenBrain/server
+        run: node --test test/*.test.js | grep -E '^(not ok|# (pass|fail))' ; test "${PIPESTATUS[0]}" -eq 0
+      - name: Archive with pretend demo keys in place
+        working-directory: KitchenBrain
+        run: |
+          echo pretend > KitchenBrain/DemoKey.txt
+          echo pretend > KitchenBrain/GeminiDemoKey.txt
+          xcodebuild -project KitchenBrain.xcodeproj -scheme KitchenBrain -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/kb.xcarchive" CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO \
+            archive > "$RUNNER_TEMP/archive.log" 2>&1 || { tail -n 40 "$RUNNER_TEMP/archive.log"; exit 1; }
+          APP="$RUNNER_TEMP/kb.xcarchive/Products/Applications/KitchenBrain.app"
+          ls "$APP" | grep -E 'txt|json|xcprivacy' || true
+          test ! -e "$APP/DemoKey.txt" && test ! -e "$APP/GeminiDemoKey.txt" && test -e "$APP/PrivacyInfo.xcprivacy" && test -e "$APP/WebPhotos.json"
+          plutil -lint "$APP/PrivacyInfo.xcprivacy"
+          echo "No key in the archive."
+
   screens:
     name: Simulator screenshots on ${{ matrix.os }}
     # Same two kinds of Mac as the build, for the same reason.

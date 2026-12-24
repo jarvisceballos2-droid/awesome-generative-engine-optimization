@@ -29,7 +29,7 @@ enum DemoShoppingData {
                 item("Butter", 1, "8 oz", "dairy", "fridge", 30, brand: "Kerrygold", variety: "Salted butter", confidence: 0.88),
                 item("Hot sauce", 1, "bottle", "pantry", "fridge", 0, brand: "", variety: "", confidence: 0.55),
             ],
-            summary: "Sample fridge with brands. Add an AI key in Settings to scan your own.",
+            summary: "Sample fridge with brands. Add \(KitchenServer.keyName) in Settings to scan your own.",
             kind: "fridge",
             isSample: true,
             tip: "Nice and steady. Next time, hold the door shelf for a second so labels can be read."
@@ -146,7 +146,7 @@ enum DemoShoppingData {
         ("avocado", "each", [.target: 1.19, .wholeFoods: 1.50, .amazonFresh: 1.29, .aldi: 0.89, .publix: 1.67]),
     ]
 
-    static let sampleNote = "Sample prices, not checked today. Add an AI key in Settings to check real prices."
+    static let sampleNote = "Sample prices, not checked today. Add \(KitchenServer.keyName) in Settings to check real prices."
 
     /// Sample prices for the items this table knows; every other item is "no price found".
     static func prices(_ items: [PriceLookupItem], shopping: ShoppingPrefs, now: Date = Date()) -> PriceReport {

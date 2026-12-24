@@ -20,12 +20,12 @@ enum DeliveryText {
         n == 1 ? "1 thing on your list" : "\(n) things on your list"
     }
 
-    static let sendToInstacart = "Send to Instacart"
+    static let sendToInstacart = "Shop on Instacart"
     static let copyAndOpenInstacart = "Copy list & open Instacart"
-    static let sending = "Sending to Instacart\u{2026}"
+    static let sending = "Opening Instacart\u{2026}"
 
     /// Under the key when there is no Instacart key: honest about what one-tap needs.
-    static let noKeyNote = "One-tap carts need an Instacart developer key. Add one in Settings \u{2192} Advanced. Until then I\u{2019}ll copy your list so you can paste it."
+    static let noKeyNote = "I\u{2019}ll copy your list and open Instacart, so you can paste it there."
     /// Under the key when there is one.
     static let withKeyNote = "Instacart opens with your list ready. Pick a store, check it over and pay there."
 
@@ -36,7 +36,7 @@ enum DeliveryText {
 
     // MARK: Outcomes
 
-    static let openedCart = "Your cart is open in Instacart."
+    static let openedCart = "Your list is open in Instacart."
     /// After a copy-and-open: "Copied your list. Paste it in Walmart's search."
     static func copied(_ partner: String) -> String {
         "Copied your list. Paste it in \(partner)\u{2019}s search."
@@ -48,15 +48,15 @@ enum DeliveryText {
     // MARK: Settings → Delivery
 
     static let settingsHead = "Delivery"
-    static let settingsDetail = "Send your grocery list to Instacart in one tap."
+    static let settingsDetail = "Open your grocery list on Instacart in one tap."
     static let keyTitle = "Instacart key"
     static let keyFieldLabel = "Instacart API key"
     static let keyPrompt = "Paste an Instacart API key"
     static let saveKey = "Save key"
-    static let keySaved = "Saved. \u{201C}Send to Instacart\u{201D} is ready."
+    static let keySaved = "Saved. \u{201C}Shop on Instacart\u{201D} is ready."
     static let keyNotSaved = "Couldn\u{2019}t save the key. Try again."
     static let keyConnected = "Instacart key saved"
-    static let keyConnectedDetail = "Your list goes straight to an Instacart cart."
+    static let keyConnectedDetail = "Your list opens as a shopping list on Instacart."
     static let noKey = "No key yet"
     static let noKeyDetail = "Without one, Sous copies your list and opens the store, so you can paste it."
     static let removeKey = "Remove Instacart key"
@@ -67,6 +67,6 @@ enum DeliveryText {
     static let testServer = "Use Instacart test server"
     static let testServerDetail = "For development keys. Leave it off for a live key."
     static let howTo = "Get an Instacart key"
-    static let howToURL = "https://www.instacart.com/company/business/developers"
+    static let howToURL = "https://company.instacart.com/business/developers"
     static let keyPrivacy = "Your key stays in this iPhone\u{2019}s Keychain and is only sent to Instacart."
 }

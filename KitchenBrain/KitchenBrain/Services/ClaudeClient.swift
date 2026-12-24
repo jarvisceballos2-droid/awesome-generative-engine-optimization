@@ -100,6 +100,8 @@ struct ClaudeClient {
     let apiKey: String
     var model: ClaudeModel = .sonnet
     var session: URLSession = .shared
+    /// What the request is for ("chat", "ideas"): only the app's own server reads it, to pick the model.
+    var job = "ideas"
     /// Extra attempts after the first, for busy servers (5xx, 529) and dropped connections; the scan sets 0.
     /// A 429 is never retried (PERF-01).
     var retries = 2
@@ -428,7 +430,11 @@ struct ClaudeClient {
 
     /// A POST to the Messages endpoint with the key, the API version and, where the model takes it, the fallback beta.
     private func makeRequest(body: [String: Any]) throws -> URLRequest {
-        var request = URLRequest(url: Self.endpoint)
+        // A tester code goes only to the app's own server, never to an AI company.
+        let isCode = KitchenServer.isCode(apiKey)
+        guard let url = isCode ? KitchenServer.url("v1/messages") : Self.endpoint else { throw ClaudeError.missingAPIKey }
+        var request = URLRequest(url: url)
+        if isCode { request.setValue(job, forHTTPHeaderField: "x-kb-job") }
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "content-type")

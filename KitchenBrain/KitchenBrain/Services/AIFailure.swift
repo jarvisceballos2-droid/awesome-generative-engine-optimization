@@ -60,7 +60,9 @@ enum AIFailure: Error, Equatable, Sendable {
     }
 
     /// One plain sentence for the cook, naming the provider ("Gemini" or "Claude"). Spec (e) KB-22 lists the texts.
-    func message(provider: String) -> String {
+    func message(provider named: String) -> String {
+        if KitchenServer.isOn, let words = testerMessage { return words }
+        let provider = KitchenServer.isActive ? "Sous" : named      // a tester's AI is picked on the server
         switch self {
         case .noKey:
             return "Add an AI key in Settings → Advanced to use this."
@@ -84,6 +86,20 @@ enum AIFailure: Error, Equatable, Sendable {
             return "Stopped."
         case .other(let text):
             return text
+        }
+    }
+
+    /// The sentences that differ in a build for testers: there are no keys and no free quota there.
+    private var testerMessage: String? {
+        switch self {
+        case .noKey:
+            return "Add your tester code in Settings to use this."
+        case .keyRejected where KitchenServer.isActive:
+            return "Your tester code isn’t active any more. Check it in Settings."
+        case .quotaUsedUp where KitchenServer.isActive:
+            return "That’s all the AI for today on your code. The cookbook still works, and Sous is back tomorrow."
+        default:
+            return nil
         }
     }
 
@@ -135,6 +151,13 @@ enum AIFailure: Error, Equatable, Sendable {
         case 400 where saysKeyIsInvalid(lower):
             return .keyRejected
         case 429:
+            // The app's own server, when a tester's share or the whole test's money is gone.
+            if lower.contains("your share") {
+                return .other("You’ve used your share of the AI in this test. The cookbook, kitchen, plan and lists still work.")
+            }
+            if lower.contains("test budget") {
+                return .other("The AI budget for this test is used up. The cookbook, kitchen, plan and lists still work.")
+            }
             let daily = lower.contains("per day") || lower.contains("perday") || lower.contains("daily")
             return daily ? .quotaUsedUp : .rateLimited
         case 404:

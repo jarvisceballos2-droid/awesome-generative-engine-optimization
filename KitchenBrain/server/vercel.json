@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["iad1"],
+  "functions": { "api/v1/*.js": { "maxDuration": 300 } },
+  "rewrites": [{ "source": "/v1/:path*", "destination": "/api/v1/:path*" }]
+}

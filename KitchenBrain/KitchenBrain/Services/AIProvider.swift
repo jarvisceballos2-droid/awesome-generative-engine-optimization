@@ -75,6 +75,11 @@ enum APIKeyStore {
         nonEmpty(KeychainStore.read(account(provider)))
     }
 
+    /// The tester code, which the app's own server takes in Claude's format; nil until its owner agreed.
+    private static func testerCode(for provider: AIProvider) -> String? {
+        provider == .claude ? KitchenServer.activeCode() : nil
+    }
+
     static func demoKey(for provider: AIProvider) -> String? {
         guard let url = Bundle.main.url(forResource: demoFile(provider), withExtension: "txt"),
               let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
@@ -82,18 +87,19 @@ enum APIKeyStore {
     }
 
     static func key(for provider: AIProvider) -> String? {
-        personalKey(for: provider) ?? demoKey(for: provider)
+        personalKey(for: provider) ?? testerCode(for: provider) ?? demoKey(for: provider)
     }
 
     static func source(for provider: AIProvider) -> Source {
         if personalKey(for: provider) != nil { return .personal }
-        if demoKey(for: provider) != nil { return .demo }
+        if testerCode(for: provider) != nil || demoKey(for: provider) != nil { return .demo }
         return .missing
     }
 
     @discardableResult
     static func save(_ key: String, for provider: AIProvider) -> Bool {
-        KeychainStore.save(key, account: account(provider))
+        guard !KitchenServer.isCode(key) else { return false }       // a tester code has its own screen and place
+        return KeychainStore.save(key, account: account(provider))
     }
 
     static func clear(_ provider: AIProvider) {

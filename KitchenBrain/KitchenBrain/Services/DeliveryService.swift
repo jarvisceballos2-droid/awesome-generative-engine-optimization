@@ -161,24 +161,27 @@ struct InstacartClient {
         URL(string: "https://\(usesTestServer ? Self.testHost : Self.productionHost)\(Self.path)")!
     }
 
-    /// The JSON body: a titled shopping list, one line item per line, pantry items offered on the page.
+    /// The JSON body: a titled shopping list, one line item per line.
     static func body(title: String, lines: [DeliveryLine]) -> [String: Any] {
         let items: [[String: Any]] = lines.map { line in
-            // An unknown unit ("3 sprigs basil") goes as one "each": the display text keeps the cook's words.
-            let mapped = DeliveryUnits.instacart(line.unit)
+            let measure = Self.measure(line)
             return [
                 "name": line.name,
-                "quantity": mapped == nil ? 1 : line.quantity,
-                "unit": mapped ?? "each",
                 "display_text": line.displayText,
+                "line_item_measurements": [["quantity": measure.quantity, "unit": measure.unit]],
             ]
         }
         return [
             "title": title,
             "link_type": "shopping_list",
             "line_items": items,
-            "landing_page_configuration": ["enable_pantry_items": true],
         ]
+    }
+
+    /// An unknown unit ("3 sprigs basil") goes as one "each": the display text keeps the cook's words.
+    static func measure(_ line: DeliveryLine) -> (quantity: Double, unit: String) {
+        guard let unit = DeliveryUnits.instacart(line.unit) else { return (1, "each") }
+        return (line.quantity, unit)
     }
 
     func request(title: String, lines: [DeliveryLine]) throws -> URLRequest {
@@ -257,10 +260,15 @@ enum DeliveryService {
         if partner == .instacart, !lines.isEmpty {
             let testServer = DeliveryKeyStore.usesTestServer
             let key = await Task.detached(priority: .userInitiated) { DeliveryKeyStore.key() }.value
-            if let key {
-                let client = InstacartClient(apiKey: key, usesTestServer: testServer)
+            if key != nil || KitchenServer.hasInstacart {
                 do {
-                    let url = try await client.shoppingListURL(title: listTitle, lines: lines)
+                    let url: URL
+                    if let key {
+                        url = try await InstacartClient(apiKey: key, usesTestServer: testServer)
+                            .shoppingListURL(title: listTitle, lines: lines)
+                    } else {
+                        url = try await KitchenServer.instacartURL(title: listTitle, lines: lines)
+                    }
                     openURL(url)
                     return .openedCart(.instacart)
                 } catch {

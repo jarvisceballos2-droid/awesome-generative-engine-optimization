@@ -37,7 +37,7 @@ Native SwiftUI + SwiftData, iOS 17+, no third-party code.
 - **With real AI,** Gemini or Claude gets the same quality rules plus 12 cookbook dishes that fit the kitchen as a starting point, so its answers stay grounded in real dishes and can still go anywhere.
 - **Where the recipes come from.** All of them were written for this app, in original words. In the US a dish name and its list of ingredients aren't protected by copyright, but the written directions, headnotes and photos are, so never paste text or photos from cookbooks or recipe sites into the library. Licensed sources exist (Spoonacular, TheMealDB, USDA's MyPlate Kitchen) but each has its own terms and credit requirements. Have a lawyer look before launch.
 - **Adding more.** Add recipes in the same JSON shape (one per line), then run `python3 tools/validate_recipes.py KitchenBrain/RecipeLibrary.json`. It catches missing fields, duplicate titles, missing allergy flags (soy sauce without "soy", butter without "dairy") and "vegetarian" dishes with meat stock or fish sauce.
-- **Photos.** Only the original demo dishes have photos; the rest show a warm placeholder. A photo per dish would add hundreds of megabytes to the app, so those are better served from a server later.
+- **Photos.** 104 dishes have a picture in the app, made with AI. Every other dish, and every kind of food in the kitchen, shows a real photo from Wikimedia Commons, loaded when it is first shown (`Services/WebPhotos.swift`). Only photos under CC0, public domain, CC BY or CC BY-SA are used. The recipe page and Settings → Photo credits name the photographer and licence, and `docs/photo-credits.csv` lists them all. A dish without a photo of its own shows a similar one and says so.
 
 ## Real AI
 
@@ -47,6 +47,10 @@ Settings → AI → pick **Gemini** or **Claude**, then paste a key. The key sta
 - **Claude.** Create a key at console.anthropic.com. **Haiku 5.5** is the default (cheapest, about $0.002 per dinner-ideas request); Sonnet 5.5 and Opus 5.5 are the higher-quality options. With Sonnet or Opus, a declined request is retried on a fallback model in the same call.
 - **Bundled keys for demo phones:** `KitchenBrain/KitchenBrain/DemoKey.txt` (Claude) or `GeminiDemoKey.txt` (Gemini). Both are git-ignored. Anyone with the app file could extract them, so use limited keys and never ship them publicly.
 - Both providers get the same prompts and JSON schemas (`KitchenPrompts` in `Services/KitchenAI.swift`), so recipes and scans decode the same way. "More ideas" sends the titles already shown so nothing repeats, and the mood and cookbook fits ride along with every request.
+
+## Testers
+
+A build for testers has no key in it. The AI answers through the small server in [`server/`](server/README.md), and each tester types the code from their invite, then agrees to what is sent and to whom. Set the server's address in `Services/KitchenServer.swift`. While that is empty, the app works as described above and asks for no code. Demo keys are left out of every archive, so an upload to App Store Connect can't carry one.
 
 ## Plans (from the Mise deck)
 

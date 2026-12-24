@@ -1,0 +1,8 @@
+{
+  "name": "kitchen-brain-api",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "22.x" },
+  "scripts": { "test": "node --test test/*.test.js" },
+  "dependencies": { "@vercel/functions": "^4.0.0" }
+}

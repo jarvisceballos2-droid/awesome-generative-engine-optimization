@@ -60,3 +60,6 @@ photos-5
 photos-6
 photos-7
 photos-8
+tester-code
+tester-agree
+photo-credits

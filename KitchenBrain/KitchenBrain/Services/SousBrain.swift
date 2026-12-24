@@ -175,6 +175,7 @@ enum SousBrain {
         switch provider {
         case .claude:
             var client = ClaudeClient(apiKey: apiKey, model: ClaudeModel.chatModel)
+            client.job = "chat"
             client.timeout = 30
             client.retries = 1
             return .claude(client)

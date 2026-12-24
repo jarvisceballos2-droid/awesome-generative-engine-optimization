@@ -58,6 +58,13 @@ enum KeyCheck {
         guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .rejected(AIFailure.noKey.message(provider: provider.label))
         }
+        if KitchenServer.isCode(key) {
+            switch await KitchenServer.check(key, session: session) {
+            case .valid: return .valid
+            case .refused: return .rejected(AIFailure.keyRejected.message(provider: provider.label))
+            case .unreachable: return .unreachable(AIFailure.busy.message(provider: provider.label))
+            }
+        }
         do {
             let (_, response) = try await session.data(for: request(for: key, provider: provider))
             return outcome(status: (response as? HTTPURLResponse)?.statusCode, error: nil, provider: provider)

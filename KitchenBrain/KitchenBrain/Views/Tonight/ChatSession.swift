@@ -408,7 +408,7 @@ enum ChatText {
     static let thinking = "Thinking\u{2026}"
     static let tryAgain = "Try again"
     /// KB-27: demo answers claim nothing about this kitchen, and neither does the line above them.
-    static let demoMeta = "Sample answers until you add an AI key."
+    static let demoMeta = "Sample answers until you add \(KitchenServer.keyName)."
 
     /// The line under the title: what the answers know (with a key), or that they are samples (no key); nil until
     /// the Keychain has been read, so the sheet never claims what it does not know.

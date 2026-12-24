@@ -239,7 +239,7 @@ enum KitchenAI {
 enum DemoAIError: LocalizedError, Equatable, Sendable {
     case needsKey
 
-    var errorDescription: String? { "Photo scanning needs an AI key. Add one in Settings → Advanced." }
+    var errorDescription: String? { AIFailure.noKey.message(provider: "") }
 }
 
 /// Numbers with their unit for lists and rows: 2 → "2", 1.5 lb → "1.5 lb". Moved here from Models/Helpers.swift
@@ -495,7 +495,9 @@ struct ClaudeKitchenAI: KitchenAIService {
     func chat(history: [ChatMessage], inventory: String, household: Household) async throws -> String {
         let system = KitchenPrompts.chatSystem(inventory: inventory, household: household)
         let messages = Self.chatMessages(history: history) { household.maskingNames(in: $0) }
-        let response = try await client.send(system: system, messages: messages, effort: "low")
+        var talker = client
+        talker.job = "chat"
+        let response = try await talker.send(system: system, messages: messages, effort: "low")
         let text = response.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw ClaudeError.emptyResponse }
         return text
@@ -511,14 +513,17 @@ struct ClaudeKitchenAI: KitchenAIService {
     ) -> AsyncThrowingStream<String, Error> where Lines.Element == String {
         let system = KitchenPrompts.chatSystem(inventory: inventory, household: household)
         let messages = Self.chatMessages(history: history) { household.maskingNames(in: $0) }
-        return client.stream(system: system, messages: messages, effort: "low", open: open)
+        var talker = client
+        talker.job = "chat"
+        return talker.stream(system: system, messages: messages, effort: "low", open: open)
     }
 
     // MARK: CEO round
 
     /// One attempt, 60 s: several frames take longer to upload than one photo.
     func scanVideoFrames(_ frames: [Data]) async throws -> ScanResult {
-        let picked = KitchenPrompts.pickFrames(frames)
+        var picked = KitchenPrompts.pickFrames(frames)
+        if KitchenServer.isCode(client.apiKey) { picked = KitchenServer.fitting(picked) }
         guard !picked.isEmpty else { throw ClaudeError.emptyResponse }
         var scanner = client
         scanner.retries = 0
@@ -546,7 +551,8 @@ struct ClaudeKitchenAI: KitchenAIService {
     /// "Sous" round: every photo in one call, each after a "Photo N:" label, on the scan model at medium effort.
     /// 90 s and one retry: several full photos take a while to upload and read, and a scan is worth a second try.
     func scanPhotos(_ photos: [Data]) async throws -> ScanResult {
-        let picked = Array(photos.prefix(KitchenPrompts.maxPhotos))
+        var picked = Array(photos.prefix(KitchenPrompts.maxPhotos))
+        if KitchenServer.isCode(client.apiKey) { picked = KitchenServer.fitting(picked) }
         guard !picked.isEmpty else { throw ClaudeError.emptyResponse }
         var scanner = client
         scanner.model = ClaudeModel.scanModel

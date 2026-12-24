@@ -57,6 +57,7 @@ struct SettingsView: View {
                         titleRow.padding(.top, 24)
                         SettingsTableSection().padding(.top, 24)
                         SettingsHouseSection().padding(.top, 32)
+                        if KitchenServer.isOn { SettingsTesterSection().padding(.top, 32) }
                         SettingsShoppingSection().padding(.top, 32)
                         SettingsRemindersSection().padding(.top, 32)
                         SettingsDataSection(toast: $toast).padding(.top, 32)
