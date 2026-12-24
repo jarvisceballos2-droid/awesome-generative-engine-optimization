@@ -136,11 +136,11 @@ actor WebPhotoStore {
 
     func image(named name: String, filling pixels: Int) async -> UIImage? {
         guard let url = WebPhotos.photo(named: name)?.url(filling: pixels) else { return nil }
-        guard let data = await data(from: url) else { return nil }
+        guard let data = await load(url) else { return nil }
         return UIImage(data: data)
     }
 
-    private func data(from url: URL) async -> Data? {
+    private func load(_ url: URL) async -> Data? {
         let file = Self.file(for: url)
         if let saved = try? Data(contentsOf: file) { return saved }
         if let known = running[url] { return await known.value }

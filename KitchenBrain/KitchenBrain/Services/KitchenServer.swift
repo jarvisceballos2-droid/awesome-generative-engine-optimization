@@ -59,7 +59,7 @@ enum KitchenServer {
 
     /// Asks the server about a code. Costs nothing and calls no AI.
     static func check(_ code: String, session: URLSession = .shared) async -> CheckResult {
-        guard let url = url("v1/models") else { return .unreachable }
+        guard let url = Self.url("v1/models") else { return .unreachable }
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -160,7 +160,7 @@ enum KitchenServer {
     /// Instacart's shopping-list page for these lines, made by the server. Throws `InstacartError`.
     static func instacartURL(title: String, lines: [DeliveryLine], session: URLSession = .shared) async throws -> URL {
         let code = await Task.detached(priority: .userInitiated) { activeCode() }.value
-        guard let code, let url = url("v1/instacart") else { throw InstacartError.missingKey }
+        guard let code, let url = Self.url("v1/instacart") else { throw InstacartError.missingKey }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 25

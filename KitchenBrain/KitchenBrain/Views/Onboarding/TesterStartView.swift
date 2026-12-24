@@ -11,7 +11,9 @@ import SwiftUI
 /// Shows the code screen once before the app, when this build has a server.
 struct TesterGate<Content: View>: View {
     @State private var asking = KitchenServer.shouldAsk
-    @ViewBuilder let content: () -> Content
+    private let content: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) { self.content = content }
 
     var body: some View {
         if asking {
