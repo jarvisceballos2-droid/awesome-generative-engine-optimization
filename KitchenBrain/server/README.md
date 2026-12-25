@@ -4,13 +4,13 @@ A small server between the app and the AI, for testers. There is no key in the a
 
 ## Put it online
 
-On a Mac that is signed in to the Vercel command line, with a file outside this repository that holds `TESTER_CODES=…` and `OWNER_CODE=…`:
+On a Mac that is signed in to the Vercel command line:
 
 ```
 bash KitchenBrain/server/scripts/go-live.sh ~/kitchen-brain-beta.env
 ```
 
-It makes one Vercel project, a private store for notes and counts, a $20 limit on what the project may ever spend on AI, and then checks everything. It buys nothing. Run it again after any change here.
+The first time, it makes the codes: the file named above for the server, and `Kitchen Brain codes.txt` on the Desktop to read and hand out. Both stay out of this repository. Then it makes one Vercel project, a private store for notes and counts, a $20 limit on what the project may ever spend on AI, and then checks everything. It buys nothing. Run it again after any change here.
 
 Then buy the credit: Vercel → AI Gateway → the credit button → $20. Leave auto-reload off. Open `/owner.html`, type the owner code and press **Test the AI**.
 

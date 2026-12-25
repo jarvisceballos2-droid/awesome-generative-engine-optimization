@@ -744,7 +744,6 @@ struct GeminiKitchenAI: KitchenAIService {
         var scanner = client
         scanner.retries = 0
         scanner.timeout = 60
-        scanner.job = KitchenServer.scanJob
         let bytes = picked.reduce(0) { $0 + $1.count }
         let start = Date()
         do {
@@ -777,7 +776,6 @@ struct GeminiKitchenAI: KitchenAIService {
         var scanner = client
         scanner.retries = 1
         scanner.timeout = 90
-        scanner.job = KitchenServer.scanJob
         let bytes = picked.reduce(0) { $0 + $1.count }
         let start = Date()
         do {
