@@ -225,14 +225,17 @@ jobs:
             START=$(date +%s)
             launch "$SHOT"
             if [ "$SIGNAL" = yes ] && wait_ready "$SHOT" 40; then
-              echo "ready: $SHOT after $(( $(date +%s) - START )) s"
-              sleep 1
+              TOOK=$(( $(date +%s) - START ))
+              echo "ready: $SHOT after $TOOK s"
+              # On a slow runner the phone is still opening the app when the first screen is ready.
+              if [ "$TOOK" -gt 5 ]; then sleep 5; else sleep 1; fi
             else
               echo "no ready signal: $SHOT"
               sleep 10
               stack "$SHOT"
             fi
             xcrun simctl io "$UDID" screenshot "shots/$SHOT.png" >/dev/null || echo "screenshot failed: $SHOT"
+            [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null || echo "THE APP CLOSED: $SHOT"
           done
           kill "$LOGPID" 2>/dev/null || true
           ls -la shots
