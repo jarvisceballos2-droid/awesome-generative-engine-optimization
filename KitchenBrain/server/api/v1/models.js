@@ -1,5 +1,6 @@
-// GET /v1/models: the app's free check that a tester code works, and how much of their share is used. Calls no AI.
-import { fail, percentUsed, provider, settings, tester } from '../../lib/core.js';
+// GET /v1/models: the app's free check that a tester code works, and how many scans they have left. Calls no AI.
+import { fail, standing, provider, settings, tester } from '../../lib/core.js';
+import { keepsNotes } from '../../lib/store.js';
 
 const COMPANY = { claude: 'Anthropic', openai: 'OpenAI', gemini: 'Google' };
 
@@ -10,7 +11,7 @@ export async function handle(request, s = settings()) {
   if (request.method !== 'GET') return fail(405, 'invalid_request_error', 'Use GET.');
   const label = tester(request, s.codes);
   if (label === null) return fail(401, 'authentication_error', 'This tester code is not active.');
-  return Response.json({ data: [], has_more: false, percent_used: await percentUsed(s, label), ai: companies(s), instacart: Boolean(s.instacartKey) }, {
+  return Response.json({ data: [], has_more: false, ...(await standing(s, label)), ai: companies(s), instacart: Boolean(s.instacartKey), notes: await keepsNotes() }, {
     headers: { 'cache-control': 'no-store' },
   });
 }

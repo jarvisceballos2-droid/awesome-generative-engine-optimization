@@ -1,8 +1,10 @@
 // Kitchen Brain server: who is asking, which model answers, and what it costs.
 // The app sends a tester code where it used to send an AI key. The real keys live only in this server's settings.
 // Request bodies, answers, codes and keys are never logged.
+import { add, read } from './store.js';
 
 // US dollars per million tokens: [input, output, cache write, cache read]. Read on the providers' own pages, Dec 24, 2026.
+// Vercel's AI Gateway charges the same prices, with nothing added (vercel.com/docs/ai-gateway/pricing, Dec 25, 2026).
 export const PRICES = {
   'claude-opus-5-5': [4, 20, 5, 0.2],
   'claude-sonnet-5-6': [2, 10, 2.5, 0.1],
@@ -18,7 +20,8 @@ const SEARCH_PRICE = 0.01; // per web search
 export const provider = (model) => (model.startsWith('claude-') ? 'claude' : model.startsWith('gpt-') ? 'openai' : 'gemini');
 
 // What each job usually writes, in tokens, to set money aside before the call. The real cost replaces it after.
-const USUAL_OUTPUT = { scan: 4000, chat: 500, ideas: 2500, options: 800, prices: 1500 };
+// `scan` is a full scan; `quick` is the cheap one for every other day.
+const USUAL_OUTPUT = { scan: 3500, quick: 6000, chat: 500, ideas: 2500, options: 800, prices: 1500 };
 export const JOBS = Object.keys(USUAL_OUTPUT);
 
 const positive = (value, fallback) => {
@@ -31,25 +34,36 @@ export function settings(env = process.env) {
   const text = (name) => (env[name] ?? '').trim();
   const prices = model(env.PRICES_MODEL, 'claude-haiku-5-5');
   return {
+    // With no key here, the AI is paid from the project's AI Gateway credit in Vercel (see providers.js).
     keys: { claude: text('ANTHROPIC_API_KEY'), openai: text('OPENAI_API_KEY'), gemini: text('GEMINI_API_KEY') },
     // Change a model here (in Vercel's settings) and redeploy: the app on people's phones stays the same.
     models: {
       scan: model(env.PHOTO_MODEL, 'claude-sonnet-5-6'),
+      quick: model(env.QUICK_PHOTO_MODEL, 'claude-haiku-5-5'),
       chat: model(env.CHAT_MODEL, 'claude-sonnet-5-6'),
       ideas: model(env.IDEAS_MODEL, 'claude-haiku-5-5'),
       options: model(env.IDEAS_MODEL, 'claude-haiku-5-5'),
       prices: provider(prices) === 'claude' ? prices : 'claude-haiku-5-5', // web search is Claude's tool
     },
-    effort: { scan: text('PHOTO_EFFORT') || 'low' },
+    // The cheap model costs so little that it may think harder, and it finds more when it does.
+    effort: { scan: text('PHOTO_EFFORT') || 'low', quick: text('QUICK_PHOTO_EFFORT') || 'high' },
     searches: Math.floor(positive(env.PRICE_SEARCHES, 4)),
     codes: parseCodes(env.TESTER_CODES ?? ''),
+    ownerCode: text('OWNER_CODE'),
     budget: positive(env.TEST_BUDGET_USD, 20),
     share: positive(env.SHARE_PER_CODE_USD, 1),
     daily: positive(env.DAILY_PER_CODE_USD, 0.35),
+    // How many of each one code gets in the whole test.
+    counts: {
+      scan: Math.floor(positive(env.FULL_SCANS, 4)),
+      quick: Math.floor(positive(env.QUICK_SCANS, 96)),
+      prices: Math.floor(positive(env.PRICE_CHECKS, 6)),
+    },
     round: text('TEST_ROUND') || '1', // a new number starts everyone's count again
     instacartKey: text('INSTACART_API_KEY'),
     instacartHost: env.INSTACART_TEST_SERVER === '1' ? 'connect.dev.instacart.tools' : 'connect.instacart.com',
     urls: {
+      gateway: env.AI_GATEWAY_BASE_URL || 'https://ai-gateway.vercel.sh',
       claude: env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com',
       openai: env.OPENAI_BASE_URL || 'https://api.openai.com',
       gemini: env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com',
@@ -87,69 +101,74 @@ export function today(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(now);
 }
 
-// ── Counters ────────────────────────────────────────────────────────────────
-// In Redis when Vercel's Redis store is connected (exact, lasts the whole test), else in Vercel's Runtime Cache
-// (shared, but Vercel may clear it), else in memory. The hard stop is always the prepaid credit at the AI company.
+// ── Limits ──────────────────────────────────────────────────────────────────
+// Three things keep the whole test inside its money: a share for each code, a number of full scans, quick scans and
+// price checks for each code, and a budget for everyone together. Before a code runs out it moves to the cheap model
+// ("saving"), so Sous goes on answering instead of stopping.
 
-const KEEP = 60 * 60 * 24 * 60;
-const memory = new Map();
-const memoryStore = {
-  get: async (k) => memory.get(k) ?? 0,
-  add: async (k, v) => { const next = (memory.get(k) ?? 0) + v; memory.set(k, next); return next; },
-};
-function redisStore(url, token) {
-  const run = async (commands) => {
-    const r = await fetch(`${url}/pipeline`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(commands) });
-    if (!r.ok) throw new Error(`redis ${r.status}`);
-    return (await r.json()).map((x) => x.result);
-  };
-  return {
-    get: async (k) => Number((await run([['GET', k]]))[0] ?? 0) || 0,
-    add: async (k, v) => Number((await run([['INCRBYFLOAT', k, v], ['EXPIRE', k, KEEP]]))[0]) || 0,
-  };
-}
-let store = null;
-export async function counters(env = process.env) {
-  if (store) return store;
-  const url = env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL;
-  const token = env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN;
-  if (url && token) store = redisStore(url, token);
-  else if (env.VERCEL) {
-    const cache = (await import('@vercel/functions')).getCache();
-    store = {
-      get: async (k) => Number((await cache.get(k)) ?? 0) || 0,
-      add: async (k, v) => { const next = (Number((await cache.get(k)) ?? 0) || 0) + v; await cache.set(k, next, { ttl: KEEP }); return next; },
-    };
-  } else store = memoryStore;
-  return store;
-}
-export const read = async (key) => (await counters()).get(key);
-export const add = async (key, amount) => (await counters()).add(key, amount);
+const SAVE_AT = 0.7; // of a share, and of the whole budget 0.9
+const QUICK_COST = 0.005; // what one more quick scan needs, in dollars, for the number shown
 
-const names = (s, label) => ({ all: `r${s.round}:all`, share: `r${s.round}:share:${label}`, day: `r${s.round}:day:${today()}:${label}` });
+const names = (s, label) => ({
+  all: `r${s.round}:all`, share: `r${s.round}:share:${label}`, day: `r${s.round}:day:${today()}:${label}`,
+  count: (job) => `r${s.round}:n-${job}:${label}`,
+});
+
+async function where(s, label) {
+  const k = names(s, label);
+  const [all, share, day, scan, quick, prices] = await Promise.all([k.all, k.share, k.day, k.count('scan'), k.count('quick'), k.count('prices')].map((key) => read(key)));
+  return { all, share, day, used: { scan, quick, prices }, saving: share >= s.share * SAVE_AT || day >= s.daily || all >= s.budget * 0.9 };
+}
+
+/** The job and model this request gets now: a full scan becomes a quick one when the full ones are gone, and while a
+ *  code is saving everything goes to the cheap model. */
+export async function choose(s, label, asked) {
+  const now = await where(s, label);
+  const job = asked === 'scan' && (now.saving || now.used.scan >= s.counts.scan) ? 'quick' : asked;
+  return { job, model: now.saving && job === 'chat' ? s.models.ideas : s.models[job] };
+}
 
 /**
  * Sets `estimate` aside for this tester, or says which limit is reached. The money is added first and taken back when
- * it doesn't fit, so requests sent at the same moment can't pass a limit together (exact with Redis; the Runtime Cache
- * can miss a few).
+ * it doesn't fit, so requests sent at the same moment can't pass a limit together (two copies of the server can miss a few).
  */
-export async function reserve(s, label, estimate) {
+export async function reserve(s, label, estimate, job) {
   const k = names(s, label);
-  const change = (amount) => Promise.all([add(k.all, amount), add(k.share, amount), add(k.day, amount)]);
-  const [all, share, day] = await change(estimate);
-  // The app looks for these words: "test budget" and "your share" end the AI for this test, "daily" ends it for today.
+  const money = (amount) => Promise.all([add(k.all, amount, 0.5), add(k.share, amount, 0.1), add(k.day, amount)]);
+  const counted = s.counts[job];
+  const count = (n) => (counted ? add(k.count(job), n, job === 'quick' ? 4 : 1) : 0);
+  const [[all, share], used] = await Promise.all([money(estimate), count(1)]);
+  // The app looks for these words: "test budget" and "your share" end the AI for this test, "your scans" and "price
+  // checks" end only those.
   let refused = null;
   if (all > s.budget) refused = 'The test budget is used up.';
   else if (share > s.share) refused = 'You have used your share of the test.';
-  // A day always allows one full scan, even when a dearer model is switched on.
-  else if (day > s.daily && day - estimate > 1e-9) refused = 'The daily limit for this code is used up.';
-  if (refused) { await change(-estimate); return { refused }; }
-  return { settle: (real) => change(real - estimate) };
+  else if (counted && used > counted) refused = job === 'prices' ? 'You have used your price checks.' : 'You have used your scans.';
+  if (refused) { await Promise.all([money(-estimate), count(-1)]); return { refused }; }
+  /** The real cost, and whether it worked: a scan that failed is not counted. */
+  return { settle: (real, worked = true) => Promise.all([money(real - estimate), worked ? 0 : count(-1)]) };
 }
 
-/** 0 to 100: how much of this tester's share is gone. */
-export async function percentUsed(s, label) {
-  return Math.min(100, Math.max(0, Math.round((100 * (await read(names(s, label).share))) / s.share)));
+/** What Settings and the scan screen show a tester. */
+export async function standing(s, label) {
+  const now = await where(s, label);
+  const money = Math.max(0, s.share - now.share);
+  const left = (job) => Math.max(0, s.counts[job] - now.used[job]);
+  return {
+    percent_used: Math.min(100, Math.max(0, Math.round((100 * now.share) / s.share))),
+    full_scans_left: now.saving ? 0 : left('scan'),
+    quick_scans_left: now.all >= s.budget ? 0 : Math.min(left('quick'), Math.floor(money / QUICK_COST)),
+    saving: now.saving,
+  };
+}
+
+/** For the owner's page: every code's use, and the whole test's. */
+export async function usage(s) {
+  const houses = await Promise.all([...s.codes.values()].map(async (label) => {
+    const now = await where(s, label);
+    return { house: label, dollars: Number(now.share.toFixed(4)), full_scans: now.used.scan, quick_scans: now.used.quick, price_checks: now.used.prices };
+  }));
+  return { dollars: Number((await read(`r${s.round}:all`)).toFixed(4)), budget: s.budget, houses };
 }
 
 // ── Checking a request ──────────────────────────────────────────────────────
@@ -176,16 +195,23 @@ export const images = (body) => blocks(body).filter((b) => b?.type === 'image').
 
 /** Photos are always a scan and web search always a price check; the app names the rest. */
 export function jobOf(body, header) {
-  if (images(body) > 0) return 'scan';
+  if (images(body) > 0) return header === 'quick' ? 'quick' : 'scan';
   if (body.tools) return 'prices';
   return header === 'chat' || header === 'options' ? header : 'ideas';
 }
 
 // ── Cost ────────────────────────────────────────────────────────────────────
 
-/** Usage in Claude's words, whichever company answered. */
+/** Our name for a model, however the answer spells it ("anthropic/claude-sonnet-5.6"). */
+export function known(name) {
+  const plain = String(name ?? '').replace(/^.*\//, '');
+  const spelled = plain.startsWith('claude-') ? plain.replaceAll('.', '-') : plain;
+  return PRICES[spelled] ? spelled : Object.keys(PRICES).find((k) => spelled.startsWith(k)) ?? null;
+}
+
+/** Usage in Claude's words, whichever company answered. A model we don't know counts as the dearest one. */
 export function cost(name, usage = {}) {
-  const [input, output, write, hit] = PRICES[name] ?? PRICES[Object.keys(PRICES).find((k) => String(name).startsWith(k))] ?? PRICES['claude-opus-5-6'];
+  const [input, output, write, hit] = PRICES[known(name) ?? 'claude-opus-5-5'];
   const tokens = (usage.input_tokens ?? 0) * input + (usage.output_tokens ?? 0) * output
     + (usage.cache_creation_input_tokens ?? 0) * write + (usage.cache_read_input_tokens ?? 0) * hit;
   return tokens / 1e6 + (usage.server_tool_use?.web_search_requests ?? 0) * SEARCH_PRICE;

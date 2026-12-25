@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Kitchen Brain test</title>
+<style>
+:root{color-scheme:light}*{box-sizing:border-box}
+body{font:16px/1.5 -apple-system,system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1.25rem 4rem;color:#1c1b1a;background:#fff}
+h1{font-size:1.8rem;margin:0 0 1rem}h2{font-size:1.15rem;margin:2.25rem 0 .5rem}
+input,button{font:inherit;border-radius:14px;padding:.7rem 1rem;border:1px solid #cfcac4}input{width:100%;margin:.5rem 0}
+button{background:#1c1b1a;color:#fff;border-color:#1c1b1a;cursor:pointer}button.quiet{background:#fff;color:#1c1b1a}
+.big{font-size:1.4rem;font-weight:600}.soft{color:#6b655f}.note{border-top:1px solid #ebe7e2;padding:.75rem 0;white-space:pre-wrap;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.45rem .25rem;border-top:1px solid #ebe7e2;font-variant-numeric:tabular-nums}th{font-weight:600;border:0}
+.filters button{padding:.35rem .8rem;margin:0 .35rem .35rem 0}[hidden]{display:none}
+</style>
+<h1>Kitchen Brain test</h1>
+<form id="enter"><label for="code">Your owner code</label><input id="code" type="password" autocomplete="current-password"><button>Open</button></form>
+<p id="problem" role="alert"></p>
+<main id="page" hidden>
+  <p><span class="big" id="spent"></span><br><span class="soft" id="scans"></span></p>
+  <button id="try">Test the AI</button> <button class="quiet" id="again">Refresh</button>
+  <div id="tried" role="status"></div>
+  <h2>What testers say</h2>
+  <div class="filters" id="filters"></div><div id="notes"></div>
+  <h2>Each house</h2>
+  <table><thead><tr><th>House<th>Full<th>Quick<th>Spent</tr></thead><tbody id="houses"></tbody></table>
+</main>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const NAMES = { missing: 'Missing', wrong: 'Wrong', liked: 'Liked', disliked: 'Disliked' };
+const money = (n) => '$' + n.toFixed(2);
+let data; let shown = '';
+let code = ''; try { code = localStorage.getItem('kb-owner') ?? ''; } catch {}
+const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
+
+async function ask(method) {
+  const r = await fetch('/v1/owner', { method, headers: { 'x-owner-code': code } });
+  if (r.status === 401) throw new Error('That code is not right.');
+  if (!r.ok) throw new Error('The server did not answer. Try again.');
+  return r.json();
+}
+function drawNotes() {
+  $('filters').replaceChildren(...['', ...Object.keys(NAMES)].map((k) => {
+    const n = data.notes.filter((x) => !k || x.kind === k).length;
+    const b = el('button', `${NAMES[k] ?? 'All'} ${n}`, k === shown ? '' : 'quiet');
+    b.setAttribute('aria-pressed', String(k === shown)); b.onclick = () => { shown = k; drawNotes(); }; return b;
+  }));
+  const list = data.notes.filter((x) => !shown || x.kind === shown).map((x) => {
+    const d = el('div', '', 'note');
+    d.append(el('strong', NAMES[x.kind] ?? x.kind), el('span', `  ${x.house}, ${new Date(x.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`, 'soft'), el('div', x.text));
+    return d;
+  });
+  $('notes').replaceChildren(...(list.length ? list : [el('p', 'No notes yet.', 'soft')]));
+}
+async function open() {
+  $('problem').textContent = '';
+  try { data = await ask('GET'); } catch (e) { $('problem').textContent = e.message; $('enter').hidden = false; $('page').hidden = true; return; }
+  try { localStorage.setItem('kb-owner', code); } catch {}
+  $('enter').hidden = true; $('page').hidden = false;
+  const sum = (k) => data.houses.reduce((n, h) => n + h[k], 0);
+  $('spent').textContent = `${money(data.dollars)} of ${money(data.budget)} used`;
+  $('scans').textContent = `${sum('full_scans')} full and ${sum('quick_scans')} quick scans so far. Each house gets ${data.counts.scan} full and ${data.counts.quick} quick.`;
+  $('houses').replaceChildren(...data.houses.map((h) => { const r = document.createElement('tr'); r.append(el('td', h.house), el('td', h.full_scans), el('td', h.quick_scans), el('td', money(h.dollars))); return r; }));
+  drawNotes();
+}
+$('enter').onsubmit = (e) => { e.preventDefault(); code = $('code').value.trim(); open(); };
+$('again').onclick = open;
+$('try').onclick = async () => {
+  $('tried').textContent = 'Asking the AI for one word…';
+  try {
+    const { tried } = await ask('POST');
+    $('tried').replaceChildren(...(tried.every((t) => t.works) ? [el('p', 'It works. Testers can use the AI.')] : tried.filter((t) => !t.works).map((t) => el('p', `Not working yet: ${t.why}`))));
+  } catch (e) { $('tried').textContent = e.message; }
+};
+if (code) open();
+</script>
+</html>

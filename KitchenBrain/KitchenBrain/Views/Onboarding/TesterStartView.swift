@@ -162,15 +162,32 @@ struct SettingsTesterSection: View {
     @State private var percent = KitchenServer.percentUsed
     @State private var entering = false
     @State private var confirming = false
+    @State private var telling = false
+    @AppStorage(KitchenServer.fullLeftKey) private var fullLeft = 0
+    @AppStorage(KitchenServer.quickLeftKey) private var quickLeft = 0
+
+    #if DEBUG
+    /// Screenshot shots: a working code, with nothing read or sent.
+    init(shotActive: Bool) {
+        _active = State(initialValue: shotActive)
+        shot = shotActive
+    }
+    #endif
+    init() {}
+    private var shot = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SectionHeader(TesterText.settingsHead, kind: SettingsLook.head)
             VStack(alignment: .leading, spacing: 0) {
                 if active {
-                    SettingsInfoRow(title: TesterText.share, value: TesterText.used(percent)).settingsLeadRow()
+                    SettingsInfoRow(title: TesterText.fullScans, value: TesterText.left(fullLeft)).settingsLeadRow()
+                    SettingsInfoRow(title: TesterText.quickScans, value: TesterText.left(quickLeft))
+                    SettingsInfoRow(title: TesterText.share, value: TesterText.used(percent))
                     SettingsInfoRow(title: TesterText.answeredBy, value: TesterText.names(KitchenServer.agreedTo))
+                    SettingsLinkRow(title: TesterText.tellUs) { telling = true }
                     SettingsLinkRow(title: TesterText.turnOff) { confirming = true }
+                    SettingsNoteLine(text: TesterText.usedUp).padding(.top, PilotSpace.s)
                 } else {
                     SettingsLinkRow(title: TesterText.enterCode) { entering = true }.settingsLeadRow()
                 }
@@ -179,9 +196,11 @@ struct SettingsTesterSection: View {
             .padding(.top, PilotSpace.m)
         }
         .task {
+            guard !shot else { return }
             await KitchenServer.refresh()
             reload()
         }
+        .sheet(isPresented: $telling) { TellUsView().pilotSheet() }
         .sheet(isPresented: $entering) {
             TesterStartView {
                 entering = false
@@ -232,6 +251,11 @@ enum TesterText {
 
     static let settingsHead = "Sous"
     static let enterCode = "Enter your tester code"
+    static let fullScans = "Full scans"
+    static let quickScans = "Quick scans"
+    static func left(_ count: Int) -> String { "\(max(count, 0)) left" }
+    static let usedUp = "When your scans run out, you can still type food in. When the whole share is used, the cookbook, kitchen, plan and lists keep working."
+    static let tellUs = "Tell us what you think"
     static let share = "Your share of the test"
     static let answeredBy = "Answers by"
     static let turnOff = "Turn off AI"

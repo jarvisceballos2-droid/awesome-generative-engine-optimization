@@ -167,6 +167,8 @@ private struct ScanCrops: @unchecked Sendable {
     private(set) var coverFrame = 0
     /// One line of advice after a video (the AI's tip, or "too dark" from the frames); nil when all was fine.
     private(set) var coaching: String?
+    /// True when the last scan went out as a tester's quick one: the results then say it can miss things.
+    private var wasQuick = false
     /// Flagged items the cook opened or changed: no longer "Check this", and added as confirmed.
     private(set) var checked: Set<UUID> = []
 
@@ -659,6 +661,7 @@ private struct ScanCrops: @unchecked Sendable {
             return
         }
         phase = .sending
+        wasQuick = KitchenServer.isActive && KitchenServer.scanKind == .quick
         startClock(attempt: mine)
         do {
             let answer: ScanResult
@@ -738,6 +741,7 @@ private struct ScanCrops: @unchecked Sendable {
         cropNames = [:]
         checked = []
         coaching = answer.coaching ?? (isVideoScan && clipIsDark ? ScanText.videoTooDark : nil)
+            ?? (wasQuick && !answer.isSample ? TesterText.quickNote : nil)
         // 7.4: `.replace` for a fridge photo, else `.add`. The sample always adds: it only puts in new rows
         // (`ScanSampleRule`), so it has no mode choice.
         mode = answer.isFridgePhoto && !answer.isSample ? .replace : .add

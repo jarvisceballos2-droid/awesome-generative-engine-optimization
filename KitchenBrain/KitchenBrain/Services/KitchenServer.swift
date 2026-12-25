@@ -12,15 +12,27 @@ import FoundationNetworking
 #endif
 
 enum KitchenServer {
-    /// The server's address, like "https://kitchen-brain-api.vercel.app". Fill it in once the server is live, then
-    /// build. While it is empty the app has no tester codes and asks for none.
-    static let address = ""
+    /// The server's address. While it is empty the app has no tester codes and asks for none.
+    static let address: String = {
+        #if DEBUG
+        // The checks run the app's own requests against a server on the same computer (KitchenBrain/checks).
+        if let other = ProcessInfo.processInfo.environment["KB_SERVER"] { return other }
+        #endif
+        return "https://kitchen-brain-beta-5tz8.vercel.app"
+    }()
 
     static var isOn: Bool { url("") != nil }
 
     static func url(_ path: String) -> URL? {
-        guard address.hasPrefix("https://"), let base = URL(string: address), base.host != nil else { return nil }
+        guard isSafe(address), let base = URL(string: address), base.host != nil else { return nil }
         return path.isEmpty ? base : base.appendingPathComponent(path)
+    }
+
+    private static func isSafe(_ address: String) -> Bool {
+        #if DEBUG
+        if address.hasPrefix("http://127.0.0.1:") { return true }
+        #endif
+        return address.hasPrefix("https://")
     }
 
     /// What a tester adds in Settings to get real answers, for sentences.
@@ -45,11 +57,99 @@ enum KitchenServer {
         var instacart: Bool
         /// The companies whose AI answers, like ["Anthropic"].
         var ai: [String]
+        /// Scans this code has left in the whole test.
+        var fullScansLeft: Int
+        var quickScansLeft: Int
+        /// True when the server keeps testers' notes.
+        var notes: Bool
 
         enum CodingKeys: String, CodingKey {
-            case percentUsed = "percent_used", instacart, ai
+            case percentUsed = "percent_used", instacart, ai, notes
+            case fullScansLeft = "full_scans_left", quickScansLeft = "quick_scans_left"
+        }
+
+        init(percentUsed: Int = 0, instacart: Bool = false, ai: [String], fullScansLeft: Int = 4, quickScansLeft: Int = 96,
+             notes: Bool = true) {
+            self.percentUsed = percentUsed
+            self.instacart = instacart
+            self.ai = ai
+            self.fullScansLeft = fullScansLeft
+            self.quickScansLeft = quickScansLeft
+            self.notes = notes
+        }
+
+        /// Lenient: an answer that leaves something out still counts.
+        init(from decoder: Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            ai = try box.decode([String].self, forKey: .ai)
+            percentUsed = (try? box.decode(Int.self, forKey: .percentUsed)) ?? 0
+            instacart = (try? box.decode(Bool.self, forKey: .instacart)) ?? false
+            fullScansLeft = (try? box.decode(Int.self, forKey: .fullScansLeft)) ?? 0
+            quickScansLeft = (try? box.decode(Int.self, forKey: .quickScansLeft)) ?? 0
+            notes = (try? box.decode(Bool.self, forKey: .notes)) ?? false
         }
     }
+
+    // MARK: Scans
+
+    /// A full scan finds the most and costs about ten times as much, so each code gets a few. Quick ones are for
+    /// every other day.
+    enum ScanKind: String, Sendable {
+        case full, quick
+    }
+
+    static let fullLeftKey = "tester.fullScansLeft"
+    static let quickLeftKey = "tester.quickScansLeft"
+    static let kindKey = "tester.scanKind"
+
+    static var fullScansLeft: Int { UserDefaults.standard.integer(forKey: fullLeftKey) }
+    static var quickScansLeft: Int { UserDefaults.standard.integer(forKey: quickLeftKey) }
+
+    /// The next scan's kind: what the tester picked, or a full one first and quick ones after it.
+    static var scanKind: ScanKind {
+        guard fullScansLeft > 0 else { return .quick }
+        return ScanKind(rawValue: UserDefaults.standard.string(forKey: kindKey) ?? "") ?? .full
+    }
+
+    /// What the scan tells the server it is.
+    static var scanJob: String { scanKind == .full ? "scan" : "quick" }
+
+    /// A scan worked: the next one starts as a quick one, and the numbers are read again.
+    static func scanned(_ job: String) {
+        let defaults = UserDefaults.standard
+        let key = job == "quick" ? quickLeftKey : fullLeftKey
+        defaults.set(max(0, defaults.integer(forKey: key) - 1), forKey: key)
+        defaults.set(ScanKind.quick.rawValue, forKey: kindKey)
+        Task.detached(priority: .utility) { await refresh() }
+    }
+
+    // MARK: Notes
+
+    /// What a tester can tell us, in the server's words.
+    enum NoteKind: String, CaseIterable, Identifiable, Sendable {
+        case missing, wrong, liked, disliked
+        var id: String { rawValue }
+    }
+
+    /// Sends one note with the tester's code. False when it didn't arrive.
+    static func sendNote(_ kind: NoteKind, _ text: String, code given: String? = nil, session: URLSession = .shared) async -> Bool {
+        let saved = await Task.detached(priority: .userInitiated) { activeCode() }.value
+        let code = given ?? saved
+        guard let code, let url = Self.url("v1/feedback") else { return false }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.setValue(code, forHTTPHeaderField: "x-api-key")
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["kind": kind.rawValue, "text": text, "app": version])
+        guard let (_, response) = try? await session.data(for: request) else { return false }
+        return (response as? HTTPURLResponse)?.statusCode == 200
+    }
+
+    /// True when notes can be sent.
+    static var takesNotes: Bool { isActive && UserDefaults.standard.bool(forKey: notesKey) }
+    private static let notesKey = "tester.notes"
 
     enum CheckResult: Equatable, Sendable {
         case valid(Status)
@@ -120,7 +220,7 @@ enum KitchenServer {
     /// "Turn off AI": forgets the agreement and the code.
     static func turnOff() {
         KeychainStore.delete(account)
-        for key in [agreedKey, percentKey, instacartKey] { UserDefaults.standard.removeObject(forKey: key) }
+        for key in [agreedKey, percentKey, instacartKey, fullLeftKey, quickLeftKey, kindKey, notesKey] { UserDefaults.standard.removeObject(forKey: key) }
         AIPause.clear()
     }
 
@@ -138,6 +238,9 @@ enum KitchenServer {
     private static func note(_ status: Status) {
         UserDefaults.standard.set(min(max(status.percentUsed, 0), 100), forKey: percentKey)
         UserDefaults.standard.set(status.instacart, forKey: instacartKey)
+        UserDefaults.standard.set(status.fullScansLeft, forKey: fullLeftKey)
+        UserDefaults.standard.set(status.quickScansLeft, forKey: quickLeftKey)
+        UserDefaults.standard.set(status.notes, forKey: notesKey)
     }
 
     // MARK: Requests

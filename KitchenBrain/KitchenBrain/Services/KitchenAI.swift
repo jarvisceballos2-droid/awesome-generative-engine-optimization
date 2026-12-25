@@ -392,8 +392,6 @@ enum KitchenPrompts {
             "unit": JSONSchema.string("e.g. 'lb', 'oz', 'pack', or empty."),
             "category": JSONSchema.enumeration(FoodCategory.allCases.map(\.rawValue)),
             "location": JSONSchema.enumeration(StorageLocation.allCases.map(\.rawValue)),
-            "x": JSONSchema.number("Horizontal center of the item in the photo, 0 (left) to 1 (right); -1 for a receipt."),
-            "y": JSONSchema.number("Vertical center of the item in the photo, 0 (top) to 1 (bottom); -1 for a receipt."),
             "box": JSONSchema.array(JSONSchema.number(), "[ymin, xmin, ymax, xmax] of the item in the photo, each 0-1000; empty array for receipts"),
             "brand": JSONSchema.string("Brand read on the package, or empty."),
             "variety": JSONSchema.string("Exact type, e.g. 'Large cage-free brown eggs', or empty."),
@@ -474,6 +472,7 @@ struct ClaudeKitchenAI: KitchenAIService {
         var scanner = client
         scanner.retries = 0
         scanner.timeout = 40
+        scanner.job = KitchenServer.scanJob
         let blocks = [ClaudeContent.jpeg(jpeg), ClaudeContent.text(KitchenPrompts.scan)]
         let start = Date()
         do {
@@ -485,6 +484,7 @@ struct ClaudeKitchenAI: KitchenAIService {
                 effort: "low"
             )
             logAttempt(start, ScanLog.note(model: scanner.model.rawValue, attempt: 1, bytes: jpeg.count, error: nil))
+            if KitchenServer.isCode(client.apiKey) { KitchenServer.scanned(scanner.job) }
             return result
         } catch {
             logAttempt(start, ScanLog.note(model: scanner.model.rawValue, attempt: 1, bytes: jpeg.count, error: error))
@@ -528,6 +528,7 @@ struct ClaudeKitchenAI: KitchenAIService {
         var scanner = client
         scanner.retries = 0
         scanner.timeout = 60
+        scanner.job = KitchenServer.scanJob
         var blocks = picked.map { ClaudeContent.jpeg($0) }
         blocks.append(ClaudeContent.text(KitchenPrompts.videoScan(frameCount: picked.count)))
         let bytes = picked.reduce(0) { $0 + $1.count }
@@ -541,6 +542,7 @@ struct ClaudeKitchenAI: KitchenAIService {
                 effort: "low"
             )
             logAttempt(start, ScanLog.note(model: scanner.model.rawValue, attempt: 1, bytes: bytes, error: nil))
+            if KitchenServer.isCode(client.apiKey) { KitchenServer.scanned(scanner.job) }
             return result
         } catch {
             logAttempt(start, ScanLog.note(model: scanner.model.rawValue, attempt: 1, bytes: bytes, error: error))
@@ -558,6 +560,7 @@ struct ClaudeKitchenAI: KitchenAIService {
         scanner.model = ClaudeModel.scanModel
         scanner.retries = 1
         scanner.timeout = 90
+        scanner.job = KitchenServer.scanJob
         var blocks: [[String: Any]] = []
         for (index, photo) in picked.enumerated() {
             blocks.append(ClaudeContent.text("Photo \(index + 1):"))
@@ -575,6 +578,7 @@ struct ClaudeKitchenAI: KitchenAIService {
                 effort: "medium"
             )
             logAttempt(start, ScanLog.note(model: scanner.model.rawValue, attempt: 1, bytes: bytes, error: nil))
+            if KitchenServer.isCode(client.apiKey) { KitchenServer.scanned(scanner.job) }
             return result
         } catch {
             logAttempt(start, ScanLog.note(model: scanner.model.rawValue, attempt: 1, bytes: bytes, error: error))
@@ -740,6 +744,7 @@ struct GeminiKitchenAI: KitchenAIService {
         var scanner = client
         scanner.retries = 0
         scanner.timeout = 60
+        scanner.job = KitchenServer.scanJob
         let bytes = picked.reduce(0) { $0 + $1.count }
         let start = Date()
         do {
@@ -772,6 +777,7 @@ struct GeminiKitchenAI: KitchenAIService {
         var scanner = client
         scanner.retries = 1
         scanner.timeout = 90
+        scanner.job = KitchenServer.scanJob
         let bytes = picked.reduce(0) { $0 + $1.count }
         let start = Date()
         do {

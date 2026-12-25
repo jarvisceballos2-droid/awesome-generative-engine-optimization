@@ -177,6 +177,7 @@ struct SousSurface: View {
                     .padding(.top, 24)
                 SousPromptGrid(prompts: prompts) { send($0) }
                     .padding(.top, 12)
+                if KitchenServer.takesNotes { TellUsButton().padding(.top, 20) }
             }
             .padding(.horizontal, PilotLayout.margin)
             .padding(.bottom, 24)

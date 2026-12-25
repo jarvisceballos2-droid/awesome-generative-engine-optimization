@@ -330,7 +330,7 @@ private struct CameraChrome: View {
     private var scrimExtra: CGFloat {
         switch mode {
         case .video: return 40
-        case .photos: return shots.isEmpty && pendingShots == 0 ? 0 : 150
+        case .photos: return shots.isEmpty && pendingShots == 0 ? 0 : (KitchenServer.isActive ? 210 : 150)
         case .photo: return 0
         }
     }
@@ -511,6 +511,10 @@ private struct PhotosBottomBar: View {
                 ShutterButton(count: total, action: onShutter)
                     .disabled(!canShoot || isFull)
                     .opacity(isFull ? 0.5 : 1)
+            }
+            if total > 0, KitchenServer.isActive {
+                ScanKindPicker()
+                    .transition(.opacity)
             }
             if total > 0 {
                 Button(ScanText.readKey(max(shots.count, 1)), action: onRead)

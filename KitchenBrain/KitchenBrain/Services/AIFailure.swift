@@ -155,6 +155,12 @@ enum AIFailure: Error, Equatable, Sendable {
             if lower.contains("your share") {
                 return .other("You’ve used your share of the AI in this test. The cookbook, kitchen, plan and lists still work.")
             }
+            if lower.contains("your scans") {
+                return .other("You’ve used all your scans in this test. You can still type food in, and Sous still answers.")
+            }
+            if lower.contains("price checks") {
+                return .other("You’ve used your price checks in this test. Everything else still works.")
+            }
             if lower.contains("test budget") {
                 return .other("The AI budget for this test is used up. The cookbook, kitchen, plan and lists still work.")
             }

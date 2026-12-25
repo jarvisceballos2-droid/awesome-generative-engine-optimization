@@ -1,7 +1,8 @@
 // POST /v1/instacart: a grocery list in, the link of an Instacart shopping-list page out.
 // The body follows Instacart's "Create shopping list page": measurements go in line_item_measurements (quantity and
 // unit on the line itself are deprecated), and enable_pantry_items is left out because it only works for recipes.
-import { add, fail, read, settings, tester, today } from '../../lib/core.js';
+import { fail, settings, tester, today } from '../../lib/core.js';
+import { add, read } from '../../lib/store.js';
 
 const clean = (value, max) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 

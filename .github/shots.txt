@@ -3,6 +3,9 @@
 default
 tester-code
 tester-agree
+tester-settings
+tester-tell-us
+tester-scan
 home
 recipe
 plan

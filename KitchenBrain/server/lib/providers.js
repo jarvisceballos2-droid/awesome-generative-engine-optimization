@@ -6,12 +6,39 @@ import { provider } from './core.js';
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 const parts = (content) => (Array.isArray(content) ? content : [{ type: 'text', text: String(content ?? '') }]);
 
+const MAKER = { claude: 'anthropic', openai: 'openai', gemini: 'google' };
+
+/** Our model's name in Vercel's AI Gateway: "claude-sonnet-5-6" → "anthropic/claude-sonnet-5.6". */
+export const gatewayName = (model) => `${MAKER[provider(model)]}/${model.replace(/-(\d+)-(\d+)$/, '-$1.$2')}`;
+
+/** How this model can be paid for: its company's own key when there is one here, else the AI Gateway credit. Vercel
+ *  gives every request to this server a short-lived pass for the gateway, so there is no key to keep. */
+export function way(model, s, request) {
+  if (s.keys[provider(model)]) return { kind: 'key' };
+  const pass = request?.headers.get('x-vercel-oidc-token') || process.env.VERCEL_OIDC_TOKEN;
+  return pass ? { kind: 'gateway', pass } : null;
+}
+
 /** { url, headers, body } for the company behind `model`. */
-export function outgoing(body, { model, job, s }) {
+export function outgoing(body, { model, job, s, by = { kind: 'key' } }) {
   const company = provider(model);
   const effort = s.effort[job] ?? body.output_config?.effort ?? 'low';
   const schema = body.output_config?.format?.schema;
   const headers = { 'content-type': 'application/json' };
+
+  if (by.kind === 'gateway') {
+    // The gateway speaks Claude's language for every company's model.
+    headers.authorization = `Bearer ${by.pass}`;
+    headers['anthropic-version'] = '2023-06-01';
+    const { fallbacks, ...rest } = body;
+    const out = {
+      ...rest, model: gatewayName(model), output_config: { ...body.output_config, effort },
+      // The company itself, never a reseller, and only on terms where it keeps nothing.
+      providerOptions: { gateway: { only: [MAKER[company]], zeroDataRetention: true } },
+    };
+    if (out.tools) out.tools = [{ type: 'web_search_20250305', name: 'web_search', max_uses: s.searches }];
+    return { url: `${s.urls.gateway}/v1/messages`, headers, body: out };
+  }
 
   if (company === 'claude') {
     const out = { ...body, model, output_config: { ...body.output_config, effort } };

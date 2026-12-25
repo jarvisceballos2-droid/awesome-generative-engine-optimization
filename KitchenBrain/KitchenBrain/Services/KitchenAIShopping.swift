@@ -661,8 +661,7 @@ extension KitchenPrompts {
         freezer or pantry. List each distinct food or household item once, even when it shows in several frames. \
         Use the plain name a person would write on a list. Use the quantity and unit when you can see them, \
         otherwise 1 and an empty unit. Choose where it is stored. Set frame to the 0-based frame that shows the item best, and box to \
-        [ymin, xmin, ymax, xmax] around it in that frame, each from 0 to 1000 with 0, 0 at the top left. Set x and y to \
-        its center in that frame, from 0 to 1. Set kind to "fridge".
+        [ymin, xmin, ymax, xmax] around it in that frame, each from 0 to 1000 with 0, 0 at the top left. Set kind to "fridge".
         \(specifics)
         In tip, write one short, friendly instruction when the frames were hard to read, like "Slow down and hold \
         each shelf for a second.", "Turn on a light or open the door wider." or "Move a little closer to the \
@@ -683,8 +682,7 @@ extension KitchenPrompts {
         it is clearly two packages. Use the plain name a person would write on a list. Use the quantity and unit when \
         you can see them, otherwise 1 and an empty unit. Choose where it is stored from what the photo shows. Set frame \
         to the 0-based index of the photo that shows the item best (Photo 1 is 0), and box to [ymin, xmin, ymax, xmax] \
-        around it in that photo, each from 0 to 1000 with 0, 0 at the top left. Set x and y to its center in that \
-        photo, from 0 to 1. Set kind to "fridge".
+        around it in that photo, each from 0 to 1000 with 0, 0 at the top left. Set kind to "fridge".
         \(specifics)
         In tip, write one short, friendly instruction when photos were hard to read, like "Turn on a light or open the \
         door wider.", "Step back so the whole shelf fits." or "Hold still for a sharper photo."; leave tip empty when \
